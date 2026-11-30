@@ -27,6 +27,7 @@ use flox_core::hook_actions::{
 use flox_rust_sdk::flox::Flox;
 use flox_rust_sdk::models::environment::find_all_dot_flox;
 use indoc::formatdoc;
+use nix::unistd::getppid;
 use shell_gen::{GenerateShell, SetVar, Shell, ShellWithPath, UnsetVar};
 use tracing::debug;
 
@@ -36,7 +37,7 @@ use super::deactivate::{deactivation_target, emit_deactivate_script, flox_activa
 use crate::subcommand_metric;
 use crate::utils::active_environments::ActiveEnvironment;
 use crate::utils::dialog::{Confirm, Dialog};
-use crate::utils::message;
+use crate::utils::{FLOX_BIN_FOR_SHELL, message};
 
 #[derive(Debug, Clone, Bpaf)]
 pub struct HookEnv {
@@ -70,10 +71,31 @@ pub struct HookEnv {
     /// its hook exports the short-lived variable around this call.
     #[bpaf(long("invocation-types-from-env"), switch)]
     invocation_types_from_env: bool,
+
+    /// Do nothing when a forked subshell is evaluating the hook.
+    ///
+    /// A fork of the interactive shell (`( cd .. )`, a command substitution)
+    /// still expands `$$` to the interactive shell's PID, so `--shell-pid`
+    /// alone can't tell the two apart. A hook that passes this flag `exec`s
+    /// `hook-env`, which makes the shell evaluating the hook this process's
+    /// parent: a parent other than `--shell-pid` is a fork. Used by tcsh; the
+    /// zsh hook checks `ZSH_SUBSHELL` itself.
+    #[bpaf(long("skip-in-forked-subshell"), switch)]
+    skip_in_forked_subshell: bool,
 }
 
 impl HookEnv {
     pub async fn handle(self, config: Config, flox: Flox) -> Result<()> {
+        // Checked before anything else: even reading this shell's pending
+        // prompt-hook actions would consume them on the fork's behalf.
+        if self.skip_in_forked_subshell && getppid().as_raw() != self.shell_pid {
+            debug!(
+                shell_pid = self.shell_pid,
+                "hook is running in a forked subshell, doing nothing"
+            );
+            return Ok(());
+        }
+
         let mut writer = BufWriter::new(stdout());
 
         // Read the shell's exported prompt-hook version once and thread it
@@ -977,30 +999,33 @@ async fn prompt_for_auto_activation(project_dirs: &[PathBuf]) -> Result<AutoActi
 /// The emitted command is itself evaluated by the shell's prompt hook, and
 /// runs `flox activate` with stdout captured — which selects in-place mode —
 /// so this reuses the full activation path (hooks, services, attach
-/// semantics) of `eval "$(flox activate)"`.
+/// semantics) of `eval "$(flox activate)"`. `--from-hook` marks the
+/// activation as launched by the hook rather than typed by the user.
+///
+/// It runs flox through [`FLOX_BIN_FOR_SHELL`], the same command the hook
+/// used to start this process. `command` (`exec` in tcsh) keeps a user
+/// function or alias named `flox` out of the way, as in the hook itself.
 fn write_activate_command(shell: Shell, project_dir: &Path, writer: &mut impl Write) -> Result<()> {
-    let flox_bin = std::env::current_exe().context("failed to determine flox executable path")?;
-    let flox_bin = flox_bin.to_string_lossy().to_string();
-    let escaped_bin = shell_escape::escape(Cow::Borrowed(&*flox_bin));
+    let escaped_bin = shell_escape::escape(Cow::Borrowed(FLOX_BIN_FOR_SHELL.as_str()));
     let dir = project_dir.to_string_lossy().to_string();
     let escaped_dir = shell_escape::escape(Cow::Borrowed(&*dir));
     match shell {
         Shell::Bash | Shell::Zsh => {
             writeln!(
                 writer,
-                r#"eval "$({escaped_bin} activate --dir {escaped_dir})";"#
+                r#"eval "$(command {escaped_bin} activate --dir {escaped_dir} --from-hook)";"#
             )?;
         },
         Shell::Fish => {
             writeln!(
                 writer,
-                "{escaped_bin} activate --dir {escaped_dir} | source;"
+                "command {escaped_bin} activate --dir {escaped_dir} --from-hook | source;"
             )?;
         },
         Shell::Tcsh => {
             writeln!(
                 writer,
-                r#"eval "`{escaped_bin} activate --dir {escaped_dir}`";"#
+                r#"eval "`exec {escaped_bin} activate --dir {escaped_dir} --from-hook`";"#
             )?;
         },
     }
@@ -1817,21 +1842,40 @@ mod tests {
         });
     }
 
+    // The directory is passed through `shell_escape` (a space is the canonical
+    // needs-quoting case; the crate's own tests cover the rest), and the
+    // activation is marked `--from-hook` in each shell's wrapping.
     #[test]
-    fn activate_command_is_shell_escaped() {
-        // A smoke test that the directory is passed through `shell_escape` and
-        // the `eval "$(...)"` wrapping stays intact; a space is the canonical
-        // needs-quoting case. The full range of shell-significant characters
-        // (`&`, `;`, `$`, quotes, globs, ...) is exercised by the
-        // `shell-escape` crate's own tests, not re-tested here.
+    fn activate_command_bash_is_shell_escaped_and_marked_from_hook() {
+        let bin = shell_escape::escape(Cow::Borrowed(FLOX_BIN_FOR_SHELL.as_str()));
         let mut buf = Vec::new();
         write_activate_command(Shell::Bash, Path::new("/home/user/my proj"), &mut buf).unwrap();
-        let script = String::from_utf8(buf).unwrap();
-        assert!(
-            script.contains("activate --dir '/home/user/my proj'"),
-            "{script}"
+        assert_eq!(
+            String::from_utf8(buf).unwrap(),
+            format!("eval \"$(command {bin} activate --dir '/home/user/my proj' --from-hook)\";\n")
         );
-        assert!(script.starts_with(r#"eval "$("#), "{script}");
+    }
+
+    #[test]
+    fn activate_command_fish_is_shell_escaped_and_marked_from_hook() {
+        let bin = shell_escape::escape(Cow::Borrowed(FLOX_BIN_FOR_SHELL.as_str()));
+        let mut buf = Vec::new();
+        write_activate_command(Shell::Fish, Path::new("/home/user/my proj"), &mut buf).unwrap();
+        assert_eq!(
+            String::from_utf8(buf).unwrap(),
+            format!("command {bin} activate --dir '/home/user/my proj' --from-hook | source;\n")
+        );
+    }
+
+    #[test]
+    fn activate_command_tcsh_is_shell_escaped_and_marked_from_hook() {
+        let bin = shell_escape::escape(Cow::Borrowed(FLOX_BIN_FOR_SHELL.as_str()));
+        let mut buf = Vec::new();
+        write_activate_command(Shell::Tcsh, Path::new("/home/user/my proj"), &mut buf).unwrap();
+        assert_eq!(
+            String::from_utf8(buf).unwrap(),
+            format!("eval \"`exec {bin} activate --dir '/home/user/my proj' --from-hook`\";\n")
+        );
     }
 
     #[test]

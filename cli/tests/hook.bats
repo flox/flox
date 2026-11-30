@@ -314,6 +314,82 @@ EXPIRED_FLOXHUB_TOKEN="eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJodHRwczovL2Zsb3gu
   assert_output --partial "$(realpath "$PROJECT2_DIR")"
 }
 
+# ---------------------------------------------------------------------------- #
+# The hook embeds the command the user invoked rather than the store path of
+# the running binary, so a shell that is already open follows an upgrade. Each
+# test activates by the bare name `flox` through a PATH entry, then swaps that
+# entry for a wrapper that logs its runs (standing in for the upgraded binary)
+# and checks that the hook's next run goes through it.
+
+# Stage a PATH directory whose `flox` is a symlink to the real binary, plus the
+# "upgraded" replacement next to it. The replacement keeps the bare name as
+# argv[0], as an installed wrapper does. The hook embeds the PATH entry: not
+# the bare name, which an environment's own `flox` could shadow, and not the
+# symlink target, which an upgrade does not replace.
+upgradeable_flox_setup() {
+  export FLOX_PATH_DIR="${BATS_TEST_TMPDIR?}/path-${BATS_TEST_NUMBER?}"
+  export FLOX_UPGRADE_LOG="${BATS_TEST_TMPDIR?}/upgraded-flox-ran"
+  mkdir -p "$FLOX_PATH_DIR"
+  ln -s "$FLOX_BIN" "$FLOX_PATH_DIR/flox"
+  cat > "$FLOX_PATH_DIR/flox.upgraded" << EOF
+#!/usr/bin/env bash
+echo "\$1" >> "$FLOX_UPGRADE_LOG"
+exec -a flox "$FLOX_BIN" "\$@"
+EOF
+  chmod +x "$FLOX_PATH_DIR/flox.upgraded"
+}
+
+# bats test_tags=hook:auto-activate:upgrade:bash
+@test "bash: hook follows a flox upgrade when flox was invoked by name" {
+  project_setup
+  project2_setup
+  upgradeable_flox_setup
+  "$FLOX_BIN" activate allow -d "$PROJECT2_DIR"
+
+  run --separate-stderr bash -c "
+    export PATH=\"$FLOX_PATH_DIR:\$PATH\"
+    export FLOX_SHELL=\$(which bash)
+    eval \"\$(flox activate -d $PROJECT_DIR)\"
+    declare -f _flox_hook | grep -F \"command $FLOX_PATH_DIR/flox hook-env\"
+    mv $FLOX_PATH_DIR/flox.upgraded $FLOX_PATH_DIR/flox
+    cd $PROJECT2_DIR
+    _flox_hook
+    echo \"var2:\$TEST_VAR2\"
+  "
+  assert_success
+  assert_output --partial "command $FLOX_PATH_DIR/flox hook-env"
+  assert_output --partial "var2:auto2"
+  # Both the hook's `hook-env` and the activation it emitted ran the new flox.
+  run cat "$FLOX_UPGRADE_LOG"
+  assert_line "hook-env"
+  assert_line "activate"
+}
+
+# bats test_tags=hook:auto-activate:upgrade:zsh
+@test "zsh: hook follows a flox upgrade when flox was invoked by name" {
+  project_setup
+  project2_setup
+  upgradeable_flox_setup
+  "$FLOX_BIN" activate allow -d "$PROJECT2_DIR"
+
+  run --separate-stderr zsh -c "
+    export PATH=\"$FLOX_PATH_DIR:\$PATH\"
+    export FLOX_SHELL=\$(which zsh)
+    eval \"\$(flox activate -d $PROJECT_DIR)\"
+    which _flox_hook | grep -F \"command $FLOX_PATH_DIR/flox hook-env\"
+    mv $FLOX_PATH_DIR/flox.upgraded $FLOX_PATH_DIR/flox
+    cd $PROJECT2_DIR
+    _flox_hook
+    echo \"var2:\$TEST_VAR2\"
+  "
+  assert_success
+  assert_output --partial "command $FLOX_PATH_DIR/flox hook-env"
+  assert_output --partial "var2:auto2"
+  run cat "$FLOX_UPGRADE_LOG"
+  assert_line "hook-env"
+  assert_line "activate"
+}
+
 # bats test_tags=hook:auto-activate:fish
 @test "fish: hook auto-activates a discovered environment on cd" {
   project_setup
@@ -534,6 +610,269 @@ EXPIRED_FLOXHUB_TOKEN="eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJodHRwczovL2Zsb3gu
   assert_success
   assert_output --partial "out:unset"
   assert_output --partial "back:auto2"
+}
+
+# ---------------------------------------------------------------------------- #
+# PROMPT_COMMAND registration must keep the user's own prompt callbacks.
+# Bash 5.1+ runs every element of a PROMPT_COMMAND array; older Bash, such as
+# macOS's /bin/bash 3.2, runs only element zero.
+# ---------------------------------------------------------------------------- #
+
+# bats test_tags=hook:prompt-command:bash
+@test "bash 5.1+: repeated in-place activation keeps PROMPT_COMMAND array entries and registers once" {
+  if ! bash -c '(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501 ))'; then
+    skip "bash on PATH is older than 5.1"
+  fi
+  project_setup
+  project2_setup
+  export PROJECT_DIR PROJECT2_DIR
+
+  run --separate-stderr bash --noprofile --norc -c '
+    set -e
+    export FLOX_SHELL=$(command -v bash)
+    user_prompt() { :; }
+    user_tail() { :; }
+    other_hook() { :; }
+    PROMPT_COMMAND=(user_prompt user_tail)
+    eval "$("$FLOX_BIN" activate -d "$PROJECT_DIR")"
+    eval "$("$FLOX_BIN" activate -d "$PROJECT2_DIR")"
+    echo "count:${#PROMPT_COMMAND[@]} 0:${PROMPT_COMMAND[0]} 1:${PROMPT_COMMAND[1]} 2:${PROMPT_COMMAND[2]}"
+    # Another tool prepends its own element; Bash 5.1+ still runs the hook in
+    # element one, so registration must not add it again.
+    PROMPT_COMMAND=(other_hook "${PROMPT_COMMAND[@]}")
+    eval "$("$FLOX_BIN" activate -d "$PROJECT_DIR")"
+    echo "count:${#PROMPT_COMMAND[@]} 0:${PROMPT_COMMAND[0]} 1:${PROMPT_COMMAND[1]}"
+  '
+  assert_success
+  assert_line "count:3 0:_flox_hook 1:user_prompt 2:user_tail"
+  assert_line "count:4 0:other_hook 1:_flox_hook"
+}
+
+# Bash runs PROMPT_COMMAND only before an interactive prompt, so this test feeds
+# commands on stdin to an interactive /bin/bash. It must stay pinned to Bash 3:
+# when the suite has a controlling terminal, Bash 5 `-i` started from a
+# background process group stops it (see activate.bats); Bash 3.2 does not.
+# bats test_tags=hook:prompt-command:bash3
+@test "bash 3: in-place activation keeps the user's PROMPT_COMMAND callback running" {
+  if ! /bin/bash --version | grep -q "GNU bash, version 3"; then
+    skip "No bash 3 at /bin/bash"
+  fi
+  project_setup
+  export PROJECT_DIR
+
+  cat > "$BATS_TEST_TMPDIR/commands" <<'EOF'
+export FLOX_SHELL=/bin/bash
+user_prompt() { echo USER_PROMPT; }
+PROMPT_COMMAND=(user_prompt)
+eval "$("$FLOX_BIN" activate -d "$PROJECT_DIR")"
+echo after-registration
+echo "element0:${PROMPT_COMMAND[0]}"
+EOF
+  run --separate-stderr bash -c '/bin/bash --noprofile --norc -i < "$1"' _ "$BATS_TEST_TMPDIR/commands"
+  assert_success
+  assert_output --regexp "after-registration"$'\n'"USER_PROMPT"
+  assert_line "element0:_flox_hook;user_prompt"
+}
+
+# bats test_tags=hook:prompt-command:bash3
+@test "bash 3: repeated in-place activation registers once and re-registers when another element displaced the hook" {
+  if ! /bin/bash --version | grep -q "GNU bash, version 3"; then
+    skip "No bash 3 at /bin/bash"
+  fi
+  project_setup
+  project2_setup
+  export PROJECT_DIR PROJECT2_DIR
+
+  run --separate-stderr /bin/bash --noprofile --norc -c '
+    set -e
+    export FLOX_SHELL=/bin/bash
+    user_prompt() { :; }
+    other_hook() { :; }
+    PROMPT_COMMAND=(user_prompt)
+    eval "$("$FLOX_BIN" activate -d "$PROJECT_DIR")"
+    eval "$("$FLOX_BIN" activate -d "$PROJECT2_DIR")"
+    echo "count:${#PROMPT_COMMAND[@]} 0:${PROMPT_COMMAND[0]}"
+    PROMPT_COMMAND=(other_hook "${PROMPT_COMMAND[@]}")
+    eval "$("$FLOX_BIN" activate -d "$PROJECT2_DIR")"
+    echo "count:${#PROMPT_COMMAND[@]} 0:${PROMPT_COMMAND[0]}"
+  '
+  assert_success
+  assert_line "count:1 0:_flox_hook;user_prompt"
+  assert_line "count:2 0:_flox_hook;other_hook"
+}
+
+# Prompt integrations rewrite PROMPT_COMMAND after the hook registers. Registers
+# twice in each layout and prints the resulting PROMPT_COMMAND, with newlines
+# shown as `|`.
+# Usage: assert_registered_layouts <bash>
+assert_registered_layouts() {
+  project_setup
+  export PROJECT_DIR
+  cat > "$BATS_TEST_TMPDIR/layouts" <<'EOF_LAYOUTS'
+set -eu
+export FLOX_SHELL=$BASH
+register() {
+  eval "$("$FLOX_BIN" activate -d "$PROJECT_DIR")"
+  eval "$("$FLOX_BIN" activate -d "$PROJECT_DIR")"
+  echo "$1: ${PROMPT_COMMAND//$'\n'/|}"
+}
+# The first line differs between bash-preexec versions.
+PROMPT_COMMAND=$'__bp_precmd_invoke_cmd "$_"\n_flox_hook\n__bp_interactive_mode'
+register bash-preexec
+PROMPT_COMMAND=$'__bp_precmd_invoke_cmd\n_flox_hook\n__bp_interactive_mode'
+register old-bash-preexec
+PROMPT_COMMAND='history -a; _flox_hook'
+register space
+# Only a whole command counts.
+PROMPT_COMMAND=my_flox_hook
+register similar-name
+__vsc_original_prompt_command='_flox_hook;user_prompt'
+PROMPT_COMMAND=__vsc_prompt_cmd_original
+register vscode
+# The saved commands no longer run once the wrapper is replaced.
+PROMPT_COMMAND=user_prompt
+register vscode-replaced
+unset PROMPT_COMMAND __vsc_original_prompt_command
+register unset
+EOF_LAYOUTS
+  run --separate-stderr "$1" --noprofile --norc "$BATS_TEST_TMPDIR/layouts"
+  assert_success
+  assert_output - <<'EOF_OUTPUT'
+bash-preexec: __bp_precmd_invoke_cmd "$_"|_flox_hook|__bp_interactive_mode
+old-bash-preexec: __bp_precmd_invoke_cmd|_flox_hook|__bp_interactive_mode
+space: history -a; _flox_hook
+similar-name: _flox_hook;my_flox_hook
+vscode: __vsc_prompt_cmd_original
+vscode-replaced: _flox_hook;user_prompt
+unset: _flox_hook
+EOF_OUTPUT
+}
+
+# bats test_tags=hook:prompt-command:bash
+@test "bash: registration finds the hook behind prompt integrations" {
+  assert_registered_layouts bash
+}
+
+# bats test_tags=hook:prompt-command:bash3
+@test "bash 3: registration finds the hook behind prompt integrations" {
+  if ! /bin/bash --version | grep -q "GNU bash, version 3"; then
+    skip "No bash 3 at /bin/bash"
+  fi
+  assert_registered_layouts /bin/bash
+}
+
+# bash-preexec uses an array on Bash 5.1+.
+# bats test_tags=hook:prompt-command:bash
+@test "bash 5.1+: registration finds the hook inside a multi-line array entry" {
+  if ! bash -c '(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501 ))'; then
+    skip "bash on PATH is older than 5.1"
+  fi
+  project_setup
+  export PROJECT_DIR
+  cat > "$BATS_TEST_TMPDIR/array" <<'EOF_ARRAY'
+set -e
+export FLOX_SHELL=$BASH
+PROMPT_COMMAND=($'__bp_precmd_invoke_cmd "$_"\n_flox_hook' __bp_interactive_mode)
+eval "$("$FLOX_BIN" activate -d "$PROJECT_DIR")"
+echo "count:${#PROMPT_COMMAND[@]}"
+EOF_ARRAY
+  run --separate-stderr bash --noprofile --norc "$BATS_TEST_TMPDIR/array"
+  assert_success
+  assert_line "count:2"
+}
+
+# The hook runs ahead of the user's callback in the same PROMPT_COMMAND
+# element, so it must hand `$?` through. This drives a real interactive shell,
+# which is where PROMPT_COMMAND runs. The shell starts inside a second allowed
+# project, which must be active by the first prompt.
+# Usage: assert_callback_sees_exit_status <bash>
+assert_callback_sees_exit_status() {
+  project_setup
+  project2_setup
+  export PROJECT_DIR PROJECT2_DIR
+  "$FLOX_BIN" activate allow -d "$PROJECT2_DIR"
+  export PROJECT2_REAL="$(realpath "$PROJECT2_DIR")"
+  export PROMPT_RCFILE="$TESTS_DIR/activate/hook-prompt-callback.bashrc"
+  export FLOX_SHELL="$1"
+
+  run expect "$TESTS_DIR/activate/hook-prompt-callback.exp"
+  assert_success
+}
+
+# bats test_tags=hook:prompt-command:bash
+@test "bash: prompt callback sees the exit status after the hook ran" {
+  assert_callback_sees_exit_status "$(command -v bash)"
+}
+
+# bats test_tags=hook:prompt-command:bash3
+@test "bash 3: prompt callback sees the exit status after the hook ran" {
+  if ! /bin/bash --version | grep -q "GNU bash, version 3"; then
+    skip "No bash 3 at /bin/bash"
+  fi
+  assert_callback_sees_exit_status /bin/bash
+}
+
+# ---------------------------------------------------------------------------- #
+# Forked subshells: zsh's chpwd functions and tcsh's cwdcmd alias also run when
+# a fork of the shell changes directory, and `$$` there is still the parent's
+# PID. The hook must do nothing in the fork, or it detaches the parent shell
+# from an activation it is still using (DEV-415)
+# ---------------------------------------------------------------------------- #
+
+# Each test auto-activates PROJECT2_DIR by cd'ing into it, leaves it from a
+# `( ... )` subshell and from a command substitution, and then checks that the
+# shell's own PID is still attached before it leaves for real.
+
+# bats test_tags=hook:forked-subshell:zsh
+@test "zsh: cd in a forked subshell does not detach the parent's activation" {
+  project_setup
+  project2_setup
+  # Auto-activation is opt-in; allow the target before entering it.
+  "$FLOX_BIN" activate allow -d "$PROJECT2_DIR"
+  STATE_JSON="$("$FLOX_BIN" activation-state -d "$PROJECT2_DIR")/state.json"
+
+  run --separate-stderr zsh -c "
+    export FLOX_SHELL=\$(which zsh)
+    eval \"\$($FLOX_BIN activate -d $PROJECT_DIR)\"
+    cd $PROJECT2_DIR
+    ( cd $BATS_TEST_TMPDIR )
+    : \$(cd $BATS_TEST_TMPDIR)
+    jq -e --arg pid \$\$ '.attached_pids | has(\$pid)' $STATE_JSON > /dev/null && echo attached
+    echo \"during:\$TEST_VAR2\"
+    cd $BATS_TEST_TMPDIR
+    echo \"after:\${TEST_VAR2:-unset}\"
+  "
+  assert_success
+  assert_output --partial "attached"
+  assert_output --partial "during:auto2"
+  assert_output --partial "after:unset"
+  refute_regex "$stderr" "is not attached to the activation"
+}
+
+# bats test_tags=hook:forked-subshell:tcsh
+@test "tcsh: cd in a forked subshell does not detach the parent's activation" {
+  project_setup
+  project2_setup
+  # Auto-activation is opt-in; allow the target before entering it.
+  "$FLOX_BIN" activate allow -d "$PROJECT2_DIR"
+  STATE_JSON="$("$FLOX_BIN" activation-state -d "$PROJECT2_DIR")/state.json"
+
+  run --separate-stderr tcsh -c "
+    eval \"\`$FLOX_BIN activate -d $PROJECT_DIR\`\"
+    cd $PROJECT2_DIR
+    ( cd $BATS_TEST_TMPDIR )
+    set unused = \`cd $BATS_TEST_TMPDIR\`
+    jq -e --arg pid \$\$ '.attached_pids | has(\$pid)' $STATE_JSON > /dev/null && echo attached
+    echo \"during:\$TEST_VAR2\"
+    cd $BATS_TEST_TMPDIR
+    if ( \$?TEST_VAR2 ) echo 'after:set'
+    if ( ! \$?TEST_VAR2 ) echo 'after:unset'
+  "
+  assert_success
+  assert_output --partial "attached"
+  assert_output --partial "during:auto2"
+  assert_output --partial "after:unset"
+  refute_regex "$stderr" "is not attached to the activation"
 }
 
 # ---------------------------------------------------------------------------- #

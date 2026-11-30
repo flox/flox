@@ -37,7 +37,233 @@ pub mod types {
             }
         }
     }
-    ///`AttrPathItem`
+    ///A repository URL and the revision locked from it.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "BuildInputSource",
+    ///  "description": "A repository URL and the revision locked from it.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "rev",
+    ///    "url"
+    ///  ],
+    ///  "properties": {
+    ///    "rev": {
+    ///      "title": "Rev",
+    ///      "description": "The revision locked from it.",
+    ///      "type": "string"
+    ///    },
+    ///    "url": {
+    ///      "title": "Url",
+    ///      "description": "The repository's URL.",
+    ///      "type": "string"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct BuildInputSource {
+        ///The revision locked from it.
+        pub rev: ::std::string::String,
+        ///The repository's URL.
+        pub url: ::std::string::String,
+    }
+    impl ::std::convert::From<&BuildInputSource> for BuildInputSource {
+        fn from(value: &BuildInputSource) -> Self {
+            value.clone()
+        }
+    }
+    ///An output of the derivation a run published.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "BuildOutput",
+    ///  "description": "An output of the derivation a run published.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "is_default",
+    ///    "name",
+    ///    "store_path"
+    ///  ],
+    ///  "properties": {
+    ///    "closure_size": {
+    ///      "title": "Closure Size",
+    ///      "description": "Total size in bytes of the NARs in the store path's closure. Null when none has been recorded. The base-catalog crawler records none, so a base-catalog store path has one only when a publish recorded it as part of a closure.",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "is_default": {
+    ///      "title": "Is Default",
+    ///      "description": "Whether the output is installed by default: it is named in the derivation's `outputs_to_install`.",
+    ///      "type": "boolean"
+    ///    },
+    ///    "name": {
+    ///      "title": "Name",
+    ///      "type": "string"
+    ///    },
+    ///    "nar_size": {
+    ///      "title": "Nar Size",
+    ///      "description": "Size in bytes of the store path's NAR. Null when no size has been recorded: the publish has not finished uploading, failed to record it, or went to a store that records no sizes. On a base-catalog store path, also null when the crawler has not recorded the path or cache.nixos.org has no NAR for it.",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "store_path": {
+    ///      "title": "Store Path",
+    ///      "type": "string"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct BuildOutput {
+        ///Total size in bytes of the NARs in the store path's closure. Null when none has been recorded. The base-catalog crawler records none, so a base-catalog store path has one only when a publish recorded it as part of a closure.
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub closure_size: ::std::option::Option<i64>,
+        ///Whether the output is installed by default: it is named in the derivation's `outputs_to_install`.
+        pub is_default: bool,
+        pub name: ::std::string::String,
+        ///Size in bytes of the store path's NAR. Null when no size has been recorded: the publish has not finished uploading, failed to record it, or went to a store that records no sizes. On a base-catalog store path, also null when the crawler has not recorded the path or cache.nixos.org has no NAR for it.
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub nar_size: ::std::option::Option<i64>,
+        pub store_path: ::std::string::String,
+    }
+    impl ::std::convert::From<&BuildOutput> for BuildOutput {
+        fn from(value: &BuildOutput) -> Self {
+            value.clone()
+        }
+    }
+    ///A catalog package locked as one of a run's inputs.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CatalogInput",
+    ///  "description": "A catalog package locked as one of a run's inputs.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "name",
+    ///    "rev",
+    ///    "url"
+    ///  ],
+    ///  "properties": {
+    ///    "name": {
+    ///      "title": "Name",
+    ///      "description": "The input's catalog and attribute path, as `<catalog>/<attr_path>`.",
+    ///      "type": "string"
+    ///    },
+    ///    "rev": {
+    ///      "title": "Rev",
+    ///      "description": "The revision locked from it.",
+    ///      "type": "string"
+    ///    },
+    ///    "url": {
+    ///      "title": "Url",
+    ///      "description": "The repository's URL.",
+    ///      "type": "string"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct CatalogInput {
+        ///The input's catalog and attribute path, as `<catalog>/<attr_path>`.
+        pub name: ::std::string::String,
+        ///The revision locked from it.
+        pub rev: ::std::string::String,
+        ///The repository's URL.
+        pub url: ::std::string::String,
+    }
+    impl ::std::convert::From<&CatalogInput> for CatalogInput {
+        fn from(value: &CatalogInput) -> Self {
+            value.clone()
+        }
+    }
+    ///Window summary for one catalog.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "CatalogRunStats",
+    ///  "description": "Window summary for one catalog.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "catalog",
+    ///    "completed_seconds",
+    ///    "counts"
+    ///  ],
+    ///  "properties": {
+    ///    "catalog": {
+    ///      "title": "Catalog",
+    ///      "type": "string"
+    ///    },
+    ///    "completed_seconds": {
+    ///      "title": "Completed Seconds",
+    ///      "type": "integer"
+    ///    },
+    ///    "counts": {
+    ///      "$ref": "#/components/schemas/RunStatusCounts"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct CatalogRunStats {
+        pub catalog: ::std::string::String,
+        pub completed_seconds: i64,
+        pub counts: RunStatusCounts,
+    }
+    impl ::std::convert::From<&CatalogRunStats> for CatalogRunStats {
+        fn from(value: &CatalogRunStats) -> Self {
+            value.clone()
+        }
+    }
+    /**JSON body returned for all error responses on the runs and
+stats endpoints.*/
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "ErrorResponse",
+    ///  "description": "JSON body returned for all error responses on the runs and\nstats endpoints.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "detail"
+    ///  ],
+    ///  "properties": {
+    ///    "detail": {
+    ///      "title": "Detail",
+    ///      "type": "string"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct ErrorResponse {
+        pub detail: ::std::string::String,
+    }
+    impl ::std::convert::From<&ErrorResponse> for ErrorResponse {
+        fn from(value: &ErrorResponse) -> Self {
+            value.clone()
+        }
+    }
+    ///`PkgPathItem`
     ///
     /// <details><summary>JSON schema</summary>
     ///
@@ -50,24 +276,24 @@ pub mod types {
     /// </details>
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[serde(transparent)]
-    pub struct AttrPathItem(::std::string::String);
-    impl ::std::ops::Deref for AttrPathItem {
+    pub struct PkgPathItem(::std::string::String);
+    impl ::std::ops::Deref for PkgPathItem {
         type Target = ::std::string::String;
         fn deref(&self) -> &::std::string::String {
             &self.0
         }
     }
-    impl ::std::convert::From<AttrPathItem> for ::std::string::String {
-        fn from(value: AttrPathItem) -> Self {
+    impl ::std::convert::From<PkgPathItem> for ::std::string::String {
+        fn from(value: PkgPathItem) -> Self {
             value.0
         }
     }
-    impl ::std::convert::From<&AttrPathItem> for AttrPathItem {
-        fn from(value: &AttrPathItem) -> Self {
+    impl ::std::convert::From<&PkgPathItem> for PkgPathItem {
+        fn from(value: &PkgPathItem) -> Self {
             value.clone()
         }
     }
-    impl ::std::str::FromStr for AttrPathItem {
+    impl ::std::str::FromStr for PkgPathItem {
         type Err = self::error::ConversionError;
         fn from_str(
             value: &str,
@@ -78,7 +304,7 @@ pub mod types {
             Ok(Self(value.to_string()))
         }
     }
-    impl ::std::convert::TryFrom<&str> for AttrPathItem {
+    impl ::std::convert::TryFrom<&str> for PkgPathItem {
         type Error = self::error::ConversionError;
         fn try_from(
             value: &str,
@@ -86,7 +312,7 @@ pub mod types {
             value.parse()
         }
     }
-    impl ::std::convert::TryFrom<&::std::string::String> for AttrPathItem {
+    impl ::std::convert::TryFrom<&::std::string::String> for PkgPathItem {
         type Error = self::error::ConversionError;
         fn try_from(
             value: &::std::string::String,
@@ -94,7 +320,7 @@ pub mod types {
             value.parse()
         }
     }
-    impl ::std::convert::TryFrom<::std::string::String> for AttrPathItem {
+    impl ::std::convert::TryFrom<::std::string::String> for PkgPathItem {
         type Error = self::error::ConversionError;
         fn try_from(
             value: ::std::string::String,
@@ -102,7 +328,7 @@ pub mod types {
             value.parse()
         }
     }
-    impl<'de> ::serde::Deserialize<'de> for AttrPathItem {
+    impl<'de> ::serde::Deserialize<'de> for PkgPathItem {
         fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
         where
             D: ::serde::Deserializer<'de>,
@@ -114,105 +340,103 @@ pub mod types {
                 })
         }
     }
-    ///Paginated list of builds.
+    ///The catalog package a run published.
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
-    ///  "title": "BuildListResponse",
-    ///  "description": "Paginated list of builds.",
+    ///  "title": "PublishedPackage",
+    ///  "description": "The catalog package a run published.",
     ///  "type": "object",
     ///  "required": [
-    ///    "builds",
-    ///    "page",
-    ///    "page_size",
-    ///    "total"
+    ///    "derivation",
+    ///    "description",
+    ///    "license",
+    ///    "name",
+    ///    "source_rev_count",
+    ///    "version"
     ///  ],
     ///  "properties": {
-    ///    "builds": {
-    ///      "title": "Builds",
-    ///      "type": "array",
-    ///      "items": {
-    ///        "$ref": "#/components/schemas/BuildResponse"
-    ///      }
+    ///    "derivation": {
+    ///      "title": "Derivation",
+    ///      "description": "The published derivation's path, as environment locks record it.",
+    ///      "type": "string"
     ///    },
-    ///    "page": {
-    ///      "title": "Page",
+    ///    "description": {
+    ///      "title": "Description",
+    ///      "description": "The published derivation's description, null when it has none.",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "license": {
+    ///      "title": "License",
+    ///      "description": "The published derivation's license as the catalog records it, such as `MIT` or `[ MIT, Apache-2.0 ]`; null when it has none.",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "name": {
+    ///      "title": "Name",
+    ///      "description": "The published derivation's name, such as `hello-2.12.1`.",
+    ///      "type": "string"
+    ///    },
+    ///    "source_rev_count": {
+    ///      "title": "Source Rev Count",
+    ///      "description": "The revision count of the source page the package was built from. One part of the catalog build's coordinate: builds of the same source revision with different locked inputs or base page share it.",
     ///      "type": "integer"
     ///    },
-    ///    "page_size": {
-    ///      "title": "Page Size",
-    ///      "type": "integer"
-    ///    },
-    ///    "total": {
-    ///      "title": "Total",
-    ///      "type": "integer"
+    ///    "version": {
+    ///      "title": "Version",
+    ///      "description": "The published derivation's version, null when it has none.",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
     ///    }
     ///  }
     ///}
     /// ```
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
-    pub struct BuildListResponse {
-        pub builds: ::std::vec::Vec<BuildResponse>,
-        pub page: i64,
-        pub page_size: i64,
-        pub total: i64,
+    pub struct PublishedPackage {
+        ///The published derivation's path, as environment locks record it.
+        pub derivation: ::std::string::String,
+        ///The published derivation's description, null when it has none.
+        pub description: ::std::option::Option<::std::string::String>,
+        ///The published derivation's license as the catalog records it, such as `MIT` or `[ MIT, Apache-2.0 ]`; null when it has none.
+        pub license: ::std::option::Option<::std::string::String>,
+        ///The published derivation's name, such as `hello-2.12.1`.
+        pub name: ::std::string::String,
+        ///The revision count of the source page the package was built from. One part of the catalog build's coordinate: builds of the same source revision with different locked inputs or base page share it.
+        pub source_rev_count: i64,
+        ///The published derivation's version, null when it has none.
+        pub version: ::std::option::Option<::std::string::String>,
     }
-    impl ::std::convert::From<&BuildListResponse> for BuildListResponse {
-        fn from(value: &BuildListResponse) -> Self {
+    impl ::std::convert::From<&PublishedPackage> for PublishedPackage {
+        fn from(value: &PublishedPackage) -> Self {
             value.clone()
         }
     }
-    /**Build-specific details with optional task sub-object.
-
-The task field is None for undispatched builds (task_id IS NULL
-in factory_builds).
-
-The status field is the build's effective current status — the
-EffectiveBuildStatus vocabulary — computed server-side from the
-freshest authoritative source:
-
-- Pre-dispatch (task_id IS NULL): computed from
-  factory_builds.cancelled_at — ``"cancelled"`` when set, else
-  ``"pending"``. Neither word is stored; the timestamp is the only
-  persisted pre-dispatch state.
-- Dispatched: tasks.status (``"running"``, ``"completed"``,
-  ``"failed"``, ``"cancelled"``), with ``"timed_out"``
-  reconstructed from the persisted footprint of an execution
-  timeout (status='failed' + error_class='timeout'). A submit-time
-  ``dispatch_timeout`` is a different failure — the build never
-  observably started — and reads as ``"failed"``.
-- On cancel responses: Build Coordinator's returned status, which
-  is fresher than the local row (which lags until BC's callback
-  lands), put through the same derivation — BC's ``timed_out``
-  surfaces as ``"timed_out"``, agreeing with what a subsequent GET
-  reconstructs once the callback persists the footprint. The field
-  never carries a word outside the effective vocabulary.
-
-Staleness: after handoff the field tracks tasks.status, which only
-advances when Build Coordinator's terminal callback lands. When
-callbacks are disabled (no callback base URL configured — a
-supported worker configuration), the post-handoff status stays at
-the last persisted value (typically ``"running"``) indefinitely;
-a cancel response is then the only place a fresher
-coordinator-reported status appears.*/
+    ///A single run, with the outputs of the derivation it published.
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
-    ///  "title": "BuildResponse",
-    ///  "description": "Build-specific details with optional task sub-object.\n\nThe task field is None for undispatched builds (task_id IS NULL\nin factory_builds).\n\nThe status field is the build's effective current status — the\nEffectiveBuildStatus vocabulary — computed server-side from the\nfreshest authoritative source:\n\n- Pre-dispatch (task_id IS NULL): computed from\n  factory_builds.cancelled_at — ``\"cancelled\"`` when set, else\n  ``\"pending\"``. Neither word is stored; the timestamp is the only\n  persisted pre-dispatch state.\n- Dispatched: tasks.status (``\"running\"``, ``\"completed\"``,\n  ``\"failed\"``, ``\"cancelled\"``), with ``\"timed_out\"``\n  reconstructed from the persisted footprint of an execution\n  timeout (status='failed' + error_class='timeout'). A submit-time\n  ``dispatch_timeout`` is a different failure — the build never\n  observably started — and reads as ``\"failed\"``.\n- On cancel responses: Build Coordinator's returned status, which\n  is fresher than the local row (which lags until BC's callback\n  lands), put through the same derivation — BC's ``timed_out``\n  surfaces as ``\"timed_out\"``, agreeing with what a subsequent GET\n  reconstructs once the callback persists the footprint. The field\n  never carries a word outside the effective vocabulary.\n\nStaleness: after handoff the field tracks tasks.status, which only\nadvances when Build Coordinator's terminal callback lands. When\ncallbacks are disabled (no callback base URL configured — a\nsupported worker configuration), the post-handoff status stays at\nthe last persisted value (typically ``\"running\"``) indefinitely;\na cancel response is then the only place a fresher\ncoordinator-reported status appears.",
+    ///  "title": "RunDetailResponse",
+    ///  "description": "A single run, with the outputs of the derivation it published.",
     ///  "type": "object",
     ///  "required": [
     ///    "attr_path",
-    ///    "build_id",
     ///    "build_type",
     ///    "catalog_name",
     ///    "created_at",
     ///    "nixpkgs_revision",
+    ///    "run_id",
     ///    "source_commit_sha",
     ///    "source_repo_url",
     ///    "status",
@@ -222,10 +446,6 @@ coordinator-reported status appears.*/
     ///    "attr_path": {
     ///      "title": "Attr Path",
     ///      "type": "string"
-    ///    },
-    ///    "build_id": {
-    ///      "title": "Build Id",
-    ///      "type": "integer"
     ///    },
     ///    "build_type": {
     ///      "title": "Build Type",
@@ -251,6 +471,33 @@ coordinator-reported status appears.*/
     ///      "title": "Nixpkgs Revision",
     ///      "type": "string"
     ///    },
+    ///    "outputs": {
+    ///      "title": "Outputs",
+    ///      "description": "Every output of the derivation the run published, with its recorded sizes. Empty when no published package is linked to the run.",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "$ref": "#/components/schemas/BuildOutput"
+    ///      }
+    ///    },
+    ///    "published_package": {
+    ///      "description": "The package the run published, null when no publish is linked.",
+    ///      "oneOf": [
+    ///        {
+    ///          "type": "null"
+    ///        },
+    ///        {
+    ///          "allOf": [
+    ///            {
+    ///              "$ref": "#/components/schemas/PublishedPackage"
+    ///            }
+    ///          ]
+    ///        }
+    ///      ]
+    ///    },
+    ///    "run_id": {
+    ///      "title": "Run Id",
+    ///      "type": "integer"
+    ///    },
     ///    "source_commit_sha": {
     ///      "title": "Source Commit Sha",
     ///      "type": "string"
@@ -260,7 +507,7 @@ coordinator-reported status appears.*/
     ///      "type": "string"
     ///    },
     ///    "status": {
-    ///      "$ref": "#/components/schemas/EffectiveBuildStatus"
+    ///      "$ref": "#/components/schemas/EffectiveRunStatus"
     ///    },
     ///    "system": {
     ///      "title": "System",
@@ -281,50 +528,329 @@ coordinator-reported status appears.*/
     ///      ]
     ///    },
     ///    "trigger": {
-    ///      "$ref": "#/components/schemas/BuildTrigger"
+    ///      "$ref": "#/components/schemas/RunTrigger"
     ///    }
     ///  }
     ///}
     /// ```
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
-    pub struct BuildResponse {
+    pub struct RunDetailResponse {
         pub attr_path: ::std::string::String,
-        pub build_id: i64,
         pub build_type: ::std::string::String,
         pub catalog_name: ::std::string::String,
         pub created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub exit_code: ::std::option::Option<i64>,
         pub nixpkgs_revision: ::std::string::String,
+        ///Every output of the derivation the run published, with its recorded sizes. Empty when no published package is linked to the run.
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub outputs: ::std::vec::Vec<BuildOutput>,
+        ///The package the run published, null when no publish is linked.
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub published_package: ::std::option::Option<PublishedPackage>,
+        pub run_id: i64,
         pub source_commit_sha: ::std::string::String,
         pub source_repo_url: ::std::string::String,
-        pub status: crate::status::EffectiveBuildStatus,
+        pub status: crate::status::EffectiveRunStatus,
         pub system: ::std::string::String,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub task: ::std::option::Option<TaskResponse>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub trigger: ::std::option::Option<BuildTrigger>,
+        pub trigger: ::std::option::Option<RunTrigger>,
     }
-    impl ::std::convert::From<&BuildResponse> for BuildResponse {
-        fn from(value: &BuildResponse) -> Self {
+    impl ::std::convert::From<&RunDetailResponse> for RunDetailResponse {
+        fn from(value: &RunDetailResponse) -> Self {
             value.clone()
         }
     }
-    /**The builds created in a window, summarized per system and per
-catalog.
+    /**Package inputs associated with a run.
 
-``systems`` lists every system the catalog knows, sorted by name and
-zero-padded. ``catalogs`` lists only the catalogs with at least one
-build in the window, sorted by name. The two lists partition the
-same builds, so their per-status sums agree.*/
+The run's source is on ``RunResponse``.*/
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
-    ///  "title": "BuildStatsResponse",
-    ///  "description": "The builds created in a window, summarized per system and per\ncatalog.\n\n``systems`` lists every system the catalog knows, sorted by name and\nzero-padded. ``catalogs`` lists only the catalogs with at least one\nbuild in the window, sorted by name. The two lists partition the\nsame builds, so their per-status sums agree.",
+    ///  "title": "RunInputsResponse",
+    ///  "description": "Package inputs associated with a run.\n\nThe run's source is on ``RunResponse``.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "base_catalog",
+    ///    "catalog_inputs"
+    ///  ],
+    ///  "properties": {
+    ///    "base_catalog": {
+    ///      "description": "The base catalog page recorded when the run published its package. For a NEF run with no publish linked, the base catalog revision it was dispatched with. Null when neither is recorded.",
+    ///      "oneOf": [
+    ///        {
+    ///          "type": "null"
+    ///        },
+    ///        {
+    ///          "allOf": [
+    ///            {
+    ///              "$ref": "#/components/schemas/BuildInputSource"
+    ///            }
+    ///          ]
+    ///        }
+    ///      ]
+    ///    },
+    ///    "catalog_inputs": {
+    ///      "title": "Catalog Inputs",
+    ///      "description": "Every catalog package locked when the run published its package, directly or through another input, at the revision recorded then, sorted by name, then revision. Empty when none was locked; null when no publish is linked.",
+    ///      "type": [
+    ///        "array",
+    ///        "null"
+    ///      ],
+    ///      "items": {
+    ///        "$ref": "#/components/schemas/CatalogInput"
+    ///      }
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct RunInputsResponse {
+        ///The base catalog page recorded when the run published its package. For a NEF run with no publish linked, the base catalog revision it was dispatched with. Null when neither is recorded.
+        pub base_catalog: ::std::option::Option<BuildInputSource>,
+        ///Every catalog package locked when the run published its package, directly or through another input, at the revision recorded then, sorted by name, then revision. Empty when none was locked; null when no publish is linked.
+        pub catalog_inputs: ::std::option::Option<::std::vec::Vec<CatalogInput>>,
+    }
+    impl ::std::convert::From<&RunInputsResponse> for RunInputsResponse {
+        fn from(value: &RunInputsResponse) -> Self {
+            value.clone()
+        }
+    }
+    ///Paginated list of runs.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "RunListResponse",
+    ///  "description": "Paginated list of runs.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "page",
+    ///    "page_size",
+    ///    "runs",
+    ///    "total"
+    ///  ],
+    ///  "properties": {
+    ///    "page": {
+    ///      "title": "Page",
+    ///      "type": "integer"
+    ///    },
+    ///    "page_size": {
+    ///      "title": "Page Size",
+    ///      "type": "integer"
+    ///    },
+    ///    "runs": {
+    ///      "title": "Runs",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "$ref": "#/components/schemas/RunResponse"
+    ///      }
+    ///    },
+    ///    "total": {
+    ///      "title": "Total",
+    ///      "type": "integer"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct RunListResponse {
+        pub page: i64,
+        pub page_size: i64,
+        pub runs: ::std::vec::Vec<RunResponse>,
+        pub total: i64,
+    }
+    impl ::std::convert::From<&RunListResponse> for RunListResponse {
+        fn from(value: &RunListResponse) -> Self {
+            value.clone()
+        }
+    }
+    /**Run-specific details with optional task sub-object.
+
+The task field is None for undispatched runs (task_id IS NULL
+in factory_runs).
+
+The status field is the run's effective current status — the
+EffectiveRunStatus vocabulary — computed server-side from the
+freshest authoritative source:
+
+- Pre-dispatch (task_id IS NULL): computed from
+  factory_runs.cancelled_at — ``"cancelled"`` when set, else
+  ``"pending"``. Neither word is stored; the timestamp is the only
+  persisted pre-dispatch state.
+- Dispatched: tasks.status (``"running"``, ``"completed"``,
+  ``"failed"``, ``"cancelled"``), with ``"timed_out"``
+  reconstructed from the persisted footprint of an execution
+  timeout (status='failed' + error_class='timeout'). A running
+  task the coordinator has not yet started (no started_at), such
+  as one waiting in its queue, reads as ``"pending"``. A
+  submit-time ``dispatch_timeout`` is a different failure — the
+  run never observably started — and reads as ``"failed"``.
+- On cancel responses: Build Coordinator's returned status, which
+  is fresher than the local row (which lags until BC's callback
+  lands), put through the same derivation — BC's ``timed_out``
+  surfaces as ``"timed_out"``, agreeing with what a subsequent GET
+  reconstructs once the callback persists the footprint. The field
+  never carries a word outside the effective vocabulary.
+
+Staleness: after handoff the field tracks the task, which advances
+when Build Coordinator's start and terminal callbacks land, or when
+the reconciler reads a status whose callback never came. Between
+the two, a cancel response is the only place a fresher
+coordinator-reported status appears.*/
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "RunResponse",
+    ///  "description": "Run-specific details with optional task sub-object.\n\nThe task field is None for undispatched runs (task_id IS NULL\nin factory_runs).\n\nThe status field is the run's effective current status — the\nEffectiveRunStatus vocabulary — computed server-side from the\nfreshest authoritative source:\n\n- Pre-dispatch (task_id IS NULL): computed from\n  factory_runs.cancelled_at — ``\"cancelled\"`` when set, else\n  ``\"pending\"``. Neither word is stored; the timestamp is the only\n  persisted pre-dispatch state.\n- Dispatched: tasks.status (``\"running\"``, ``\"completed\"``,\n  ``\"failed\"``, ``\"cancelled\"``), with ``\"timed_out\"``\n  reconstructed from the persisted footprint of an execution\n  timeout (status='failed' + error_class='timeout'). A running\n  task the coordinator has not yet started (no started_at), such\n  as one waiting in its queue, reads as ``\"pending\"``. A\n  submit-time ``dispatch_timeout`` is a different failure — the\n  run never observably started — and reads as ``\"failed\"``.\n- On cancel responses: Build Coordinator's returned status, which\n  is fresher than the local row (which lags until BC's callback\n  lands), put through the same derivation — BC's ``timed_out``\n  surfaces as ``\"timed_out\"``, agreeing with what a subsequent GET\n  reconstructs once the callback persists the footprint. The field\n  never carries a word outside the effective vocabulary.\n\nStaleness: after handoff the field tracks the task, which advances\nwhen Build Coordinator's start and terminal callbacks land, or when\nthe reconciler reads a status whose callback never came. Between\nthe two, a cancel response is the only place a fresher\ncoordinator-reported status appears.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "attr_path",
+    ///    "build_type",
+    ///    "catalog_name",
+    ///    "created_at",
+    ///    "nixpkgs_revision",
+    ///    "run_id",
+    ///    "source_commit_sha",
+    ///    "source_repo_url",
+    ///    "status",
+    ///    "system"
+    ///  ],
+    ///  "properties": {
+    ///    "attr_path": {
+    ///      "title": "Attr Path",
+    ///      "type": "string"
+    ///    },
+    ///    "build_type": {
+    ///      "title": "Build Type",
+    ///      "type": "string"
+    ///    },
+    ///    "catalog_name": {
+    ///      "title": "Catalog Name",
+    ///      "type": "string"
+    ///    },
+    ///    "created_at": {
+    ///      "title": "Created At",
+    ///      "type": "string",
+    ///      "format": "date-time"
+    ///    },
+    ///    "exit_code": {
+    ///      "title": "Exit Code",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "nixpkgs_revision": {
+    ///      "title": "Nixpkgs Revision",
+    ///      "type": "string"
+    ///    },
+    ///    "published_package": {
+    ///      "description": "The package the run published, null when no publish is linked.",
+    ///      "oneOf": [
+    ///        {
+    ///          "type": "null"
+    ///        },
+    ///        {
+    ///          "allOf": [
+    ///            {
+    ///              "$ref": "#/components/schemas/PublishedPackage"
+    ///            }
+    ///          ]
+    ///        }
+    ///      ]
+    ///    },
+    ///    "run_id": {
+    ///      "title": "Run Id",
+    ///      "type": "integer"
+    ///    },
+    ///    "source_commit_sha": {
+    ///      "title": "Source Commit Sha",
+    ///      "type": "string"
+    ///    },
+    ///    "source_repo_url": {
+    ///      "title": "Source Repo Url",
+    ///      "type": "string"
+    ///    },
+    ///    "status": {
+    ///      "$ref": "#/components/schemas/EffectiveRunStatus"
+    ///    },
+    ///    "system": {
+    ///      "title": "System",
+    ///      "type": "string"
+    ///    },
+    ///    "task": {
+    ///      "oneOf": [
+    ///        {
+    ///          "type": "null"
+    ///        },
+    ///        {
+    ///          "allOf": [
+    ///            {
+    ///              "$ref": "#/components/schemas/TaskResponse"
+    ///            }
+    ///          ]
+    ///        }
+    ///      ]
+    ///    },
+    ///    "trigger": {
+    ///      "$ref": "#/components/schemas/RunTrigger"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct RunResponse {
+        pub attr_path: ::std::string::String,
+        pub build_type: ::std::string::String,
+        pub catalog_name: ::std::string::String,
+        pub created_at: ::chrono::DateTime<::chrono::offset::Utc>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub exit_code: ::std::option::Option<i64>,
+        pub nixpkgs_revision: ::std::string::String,
+        ///The package the run published, null when no publish is linked.
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub published_package: ::std::option::Option<PublishedPackage>,
+        pub run_id: i64,
+        pub source_commit_sha: ::std::string::String,
+        pub source_repo_url: ::std::string::String,
+        pub status: crate::status::EffectiveRunStatus,
+        pub system: ::std::string::String,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub task: ::std::option::Option<TaskResponse>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub trigger: ::std::option::Option<RunTrigger>,
+    }
+    impl ::std::convert::From<&RunResponse> for RunResponse {
+        fn from(value: &RunResponse) -> Self {
+            value.clone()
+        }
+    }
+    /**The runs created in a window, summarized per system and per
+catalog.
+
+``systems`` lists every system the catalog knows, sorted by name and
+zero-padded. ``catalogs`` lists only the catalogs with at least one
+run in the window, sorted by name. The two lists partition the
+same runs, so their per-status sums agree.*/
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "RunStatsResponse",
+    ///  "description": "The runs created in a window, summarized per system and per\ncatalog.\n\n``systems`` lists every system the catalog knows, sorted by name and\nzero-padded. ``catalogs`` lists only the catalogs with at least one\nrun in the window, sorted by name. The two lists partition the\nsame runs, so their per-status sums agree.",
     ///  "type": "object",
     ///  "required": [
     ///    "catalogs",
@@ -335,14 +861,14 @@ same builds, so their per-status sums agree.*/
     ///      "title": "Catalogs",
     ///      "type": "array",
     ///      "items": {
-    ///        "$ref": "#/components/schemas/CatalogBuildStats"
+    ///        "$ref": "#/components/schemas/CatalogRunStats"
     ///      }
     ///    },
     ///    "systems": {
     ///      "title": "Systems",
     ///      "type": "array",
     ///      "items": {
-    ///        "$ref": "#/components/schemas/SystemBuildStats"
+    ///        "$ref": "#/components/schemas/SystemRunStats"
     ///      }
     ///    }
     ///  }
@@ -350,26 +876,26 @@ same builds, so their per-status sums agree.*/
     /// ```
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
-    pub struct BuildStatsResponse {
-        pub catalogs: ::std::vec::Vec<CatalogBuildStats>,
-        pub systems: ::std::vec::Vec<SystemBuildStats>,
+    pub struct RunStatsResponse {
+        pub catalogs: ::std::vec::Vec<CatalogRunStats>,
+        pub systems: ::std::vec::Vec<SystemRunStats>,
     }
-    impl ::std::convert::From<&BuildStatsResponse> for BuildStatsResponse {
-        fn from(value: &BuildStatsResponse) -> Self {
+    impl ::std::convert::From<&RunStatsResponse> for RunStatsResponse {
+        fn from(value: &RunStatsResponse) -> Self {
             value.clone()
         }
     }
-    /**How many builds sit in each effective status.
+    /**How many runs sit in each effective status.
 
-The fields are named exactly as the build feed's ``status`` filter
+The fields are named exactly as the run feed's ``status`` filter
 values, so each count links into the feed under its own key.*/
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
-    ///  "title": "BuildStatusCounts",
-    ///  "description": "How many builds sit in each effective status.\n\nThe fields are named exactly as the build feed's ``status`` filter\nvalues, so each count links into the feed under its own key.",
+    ///  "title": "RunStatusCounts",
+    ///  "description": "How many runs sit in each effective status.\n\nThe fields are named exactly as the run feed's ``status`` filter\nvalues, so each count links into the feed under its own key.",
     ///  "type": "object",
     ///  "required": [
     ///    "cancelled",
@@ -409,7 +935,7 @@ values, so each count links into the feed under its own key.*/
     /// ```
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
-    pub struct BuildStatusCounts {
+    pub struct RunStatusCounts {
         pub cancelled: i64,
         pub completed: i64,
         pub failed: i64,
@@ -417,23 +943,23 @@ values, so each count links into the feed under its own key.*/
         pub running: i64,
         pub timed_out: i64,
     }
-    impl ::std::convert::From<&BuildStatusCounts> for BuildStatusCounts {
-        fn from(value: &BuildStatusCounts) -> Self {
+    impl ::std::convert::From<&RunStatusCounts> for RunStatusCounts {
+        fn from(value: &RunStatusCounts) -> Self {
             value.clone()
         }
     }
-    ///What scheduled a build.
+    ///What scheduled a run.
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
-    ///  "title": "BuildTrigger",
-    ///  "description": "What scheduled a build.",
+    ///  "title": "RunTrigger",
+    ///  "description": "What scheduled a run.",
     ///  "type": "object",
     ///  "properties": {
     ///    "kind": {
-    ///      "description": "What scheduled the build: `source_push`, a push to the package's source repository; `base_catalog_push`, a push to the base catalog; `cascade`, a publish of one of the package's dependencies; `fill_in`, a publish of the package itself on another system. Other values may be added. Null when the Factory cannot tell.",
+    ///      "description": "What scheduled the run: `source_push`, a push to the package's source repository; `base_catalog_push`, a push to the base catalog; `cascade`, a publish of one of the package's dependencies; `fill_in`, a publish of the package itself on another system. Other values may be added. Null when the Factory cannot tell.",
     ///      "oneOf": [
     ///        {
     ///          "type": "null"
@@ -441,7 +967,7 @@ values, so each count links into the feed under its own key.*/
     ///        {
     ///          "allOf": [
     ///            {
-    ///              "$ref": "#/components/schemas/BuildTriggerKind"
+    ///              "$ref": "#/components/schemas/RunTriggerKind"
     ///            }
     ///          ]
     ///        }
@@ -449,7 +975,7 @@ values, so each count links into the feed under its own key.*/
     ///    },
     ///    "stabilities": {
     ///      "title": "Stabilities",
-    ///      "description": "The stabilities that named this build's nixpkgs revision when the build was scheduled. Empty when none did, as for a manifest build, which does not build against the revision. Not the revision's current stabilities, which can move after scheduling.",
+    ///      "description": "The stabilities that named this run's nixpkgs revision when the run was scheduled. Empty when none did, as for a manifest run, which does not build against the revision. Not the revision's current stabilities, which can move after scheduling.",
     ///      "type": "array",
     ///      "items": {
     ///        "type": "string"
@@ -460,20 +986,20 @@ values, so each count links into the feed under its own key.*/
     /// ```
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
-    pub struct BuildTrigger {
-        ///What scheduled the build: `source_push`, a push to the package's source repository; `base_catalog_push`, a push to the base catalog; `cascade`, a publish of one of the package's dependencies; `fill_in`, a publish of the package itself on another system. Other values may be added. Null when the Factory cannot tell.
+    pub struct RunTrigger {
+        ///What scheduled the run: `source_push`, a push to the package's source repository; `base_catalog_push`, a push to the base catalog; `cascade`, a publish of one of the package's dependencies; `fill_in`, a publish of the package itself on another system. Other values may be added. Null when the Factory cannot tell.
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub kind: ::std::option::Option<BuildTriggerKind>,
-        ///The stabilities that named this build's nixpkgs revision when the build was scheduled. Empty when none did, as for a manifest build, which does not build against the revision. Not the revision's current stabilities, which can move after scheduling.
+        pub kind: ::std::option::Option<RunTriggerKind>,
+        ///The stabilities that named this run's nixpkgs revision when the run was scheduled. Empty when none did, as for a manifest run, which does not build against the revision. Not the revision's current stabilities, which can move after scheduling.
         #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
         pub stabilities: ::std::vec::Vec<::std::string::String>,
     }
-    impl ::std::convert::From<&BuildTrigger> for BuildTrigger {
-        fn from(value: &BuildTrigger) -> Self {
+    impl ::std::convert::From<&RunTrigger> for RunTrigger {
+        fn from(value: &RunTrigger) -> Self {
             value.clone()
         }
     }
-    impl ::std::default::Default for BuildTrigger {
+    impl ::std::default::Default for RunTrigger {
         fn default() -> Self {
             Self {
                 kind: Default::default(),
@@ -481,13 +1007,13 @@ values, so each count links into the feed under its own key.*/
             }
         }
     }
-    ///`BuildTriggerKind`
+    ///`RunTriggerKind`
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
-    ///  "title": "BuildTriggerKind",
+    ///  "title": "RunTriggerKind",
     ///  "type": "string"
     ///}
     /// ```
@@ -504,108 +1030,136 @@ values, so each count links into the feed under its own key.*/
         PartialOrd
     )]
     #[serde(transparent)]
-    pub struct BuildTriggerKind(pub ::std::string::String);
-    impl ::std::ops::Deref for BuildTriggerKind {
+    pub struct RunTriggerKind(pub ::std::string::String);
+    impl ::std::ops::Deref for RunTriggerKind {
         type Target = ::std::string::String;
         fn deref(&self) -> &::std::string::String {
             &self.0
         }
     }
-    impl ::std::convert::From<BuildTriggerKind> for ::std::string::String {
-        fn from(value: BuildTriggerKind) -> Self {
+    impl ::std::convert::From<RunTriggerKind> for ::std::string::String {
+        fn from(value: RunTriggerKind) -> Self {
             value.0
         }
     }
-    impl ::std::convert::From<&BuildTriggerKind> for BuildTriggerKind {
-        fn from(value: &BuildTriggerKind) -> Self {
+    impl ::std::convert::From<&RunTriggerKind> for RunTriggerKind {
+        fn from(value: &RunTriggerKind) -> Self {
             value.clone()
         }
     }
-    impl ::std::convert::From<::std::string::String> for BuildTriggerKind {
+    impl ::std::convert::From<::std::string::String> for RunTriggerKind {
         fn from(value: ::std::string::String) -> Self {
             Self(value)
         }
     }
-    impl ::std::str::FromStr for BuildTriggerKind {
+    impl ::std::str::FromStr for RunTriggerKind {
         type Err = ::std::convert::Infallible;
         fn from_str(value: &str) -> ::std::result::Result<Self, Self::Err> {
             Ok(Self(value.to_string()))
         }
     }
-    impl ::std::fmt::Display for BuildTriggerKind {
+    impl ::std::fmt::Display for RunTriggerKind {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             self.0.fmt(f)
         }
     }
-    ///Window summary for one catalog.
+    ///The runtime closure of a run's output store paths.
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
-    ///  "title": "CatalogBuildStats",
-    ///  "description": "Window summary for one catalog.",
+    ///  "title": "RuntimeDependenciesResponse",
+    ///  "description": "The runtime closure of a run's output store paths.",
     ///  "type": "object",
     ///  "required": [
-    ///    "catalog",
-    ///    "completed_seconds",
-    ///    "counts"
+    ///    "nodes",
+    ///    "truncated"
     ///  ],
     ///  "properties": {
-    ///    "catalog": {
-    ///      "title": "Catalog",
-    ///      "type": "string"
+    ///    "nodes": {
+    ///      "title": "Nodes",
+    ///      "description": "Every store path of the closure, keyed by store path. Empty when the run has no recorded outputs.",
+    ///      "type": "object",
+    ///      "additionalProperties": {
+    ///        "$ref": "#/components/schemas/RuntimeDependencyNode"
+    ///      }
     ///    },
-    ///    "completed_seconds": {
-    ///      "title": "Completed Seconds",
-    ///      "type": "integer"
-    ///    },
-    ///    "counts": {
-    ///      "$ref": "#/components/schemas/BuildStatusCounts"
+    ///    "truncated": {
+    ///      "title": "Truncated",
+    ///      "description": "True when the walk hit the node cap, so some references are not keys in `nodes`.",
+    ///      "type": "boolean"
     ///    }
     ///  }
     ///}
     /// ```
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
-    pub struct CatalogBuildStats {
-        pub catalog: ::std::string::String,
-        pub completed_seconds: i64,
-        pub counts: BuildStatusCounts,
+    pub struct RuntimeDependenciesResponse {
+        ///Every store path of the closure, keyed by store path. Empty when the run has no recorded outputs.
+        pub nodes: ::std::collections::HashMap<
+            ::std::string::String,
+            RuntimeDependencyNode,
+        >,
+        ///True when the walk hit the node cap, so some references are not keys in `nodes`.
+        pub truncated: bool,
     }
-    impl ::std::convert::From<&CatalogBuildStats> for CatalogBuildStats {
-        fn from(value: &CatalogBuildStats) -> Self {
+    impl ::std::convert::From<&RuntimeDependenciesResponse>
+    for RuntimeDependenciesResponse {
+        fn from(value: &RuntimeDependenciesResponse) -> Self {
             value.clone()
         }
     }
-    /**JSON body returned for all error responses on the builds and
-stats endpoints.*/
+    /**One store path of a run's runtime closure.
+
+Both fields are required and nullable, so a generated client types them
+as `T | null` and an absent key cannot be mistaken for a recorded empty
+value.*/
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
-    ///  "title": "ErrorResponse",
-    ///  "description": "JSON body returned for all error responses on the builds and\nstats endpoints.",
+    ///  "title": "RuntimeDependencyNode",
+    ///  "description": "One store path of a run's runtime closure.\n\nBoth fields are required and nullable, so a generated client types them\nas `T | null` and an absent key cannot be mistaken for a recorded empty\nvalue.",
     ///  "type": "object",
     ///  "required": [
-    ///    "detail"
+    ///    "nar_size",
+    ///    "references"
     ///  ],
     ///  "properties": {
-    ///    "detail": {
-    ///      "title": "Detail",
-    ///      "type": "string"
+    ///    "nar_size": {
+    ///      "title": "Nar Size",
+    ///      "description": "NAR size in bytes, or null when no size is recorded.",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "references": {
+    ///      "title": "References",
+    ///      "description": "Store paths this path references, sorted, without itself. An empty list means it references nothing. Null means no references are recorded for it.",
+    ///      "type": [
+    ///        "array",
+    ///        "null"
+    ///      ],
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
     ///    }
     ///  }
     ///}
     /// ```
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
-    pub struct ErrorResponse {
-        pub detail: ::std::string::String,
+    pub struct RuntimeDependencyNode {
+        ///NAR size in bytes, or null when no size is recorded.
+        pub nar_size: ::std::option::Option<i64>,
+        ///Store paths this path references, sorted, without itself. An empty list means it references nothing. Null means no references are recorded for it.
+        pub references: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
     }
-    impl ::std::convert::From<&ErrorResponse> for ErrorResponse {
-        fn from(value: &ErrorResponse) -> Self {
+    impl ::std::convert::From<&RuntimeDependencyNode> for RuntimeDependencyNode {
+        fn from(value: &RuntimeDependencyNode) -> Self {
             value.clone()
         }
     }
@@ -686,47 +1240,6 @@ stats endpoints.*/
                 })
         }
     }
-    ///Window summary for one system.
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "title": "SystemBuildStats",
-    ///  "description": "Window summary for one system.",
-    ///  "type": "object",
-    ///  "required": [
-    ///    "completed_seconds",
-    ///    "counts",
-    ///    "system"
-    ///  ],
-    ///  "properties": {
-    ///    "completed_seconds": {
-    ///      "title": "Completed Seconds",
-    ///      "type": "integer"
-    ///    },
-    ///    "counts": {
-    ///      "$ref": "#/components/schemas/BuildStatusCounts"
-    ///    },
-    ///    "system": {
-    ///      "title": "System",
-    ///      "type": "string"
-    ///    }
-    ///  }
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
-    pub struct SystemBuildStats {
-        pub completed_seconds: i64,
-        pub counts: BuildStatusCounts,
-        pub system: ::std::string::String,
-    }
-    impl ::std::convert::From<&SystemBuildStats> for SystemBuildStats {
-        fn from(value: &SystemBuildStats) -> Self {
-            value.clone()
-        }
-    }
     ///`SystemItem`
     ///
     /// <details><summary>JSON schema</summary>
@@ -804,6 +1317,47 @@ stats endpoints.*/
                 })
         }
     }
+    ///Window summary for one system.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "SystemRunStats",
+    ///  "description": "Window summary for one system.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "completed_seconds",
+    ///    "counts",
+    ///    "system"
+    ///  ],
+    ///  "properties": {
+    ///    "completed_seconds": {
+    ///      "title": "Completed Seconds",
+    ///      "type": "integer"
+    ///    },
+    ///    "counts": {
+    ///      "$ref": "#/components/schemas/RunStatusCounts"
+    ///    },
+    ///    "system": {
+    ///      "title": "System",
+    ///      "type": "string"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct SystemRunStats {
+        pub completed_seconds: i64,
+        pub counts: RunStatusCounts,
+        pub system: ::std::string::String,
+    }
+    impl ::std::convert::From<&SystemRunStats> for SystemRunStats {
+        fn from(value: &SystemRunStats) -> Self {
+            value.clone()
+        }
+    }
     /**Diagnostic class of a failed task.
 
 Mirrors the ``ck_task_error_class`` CHECK as of migration 1.8.2:
@@ -811,12 +1365,13 @@ error_class IN ('transient', 'permanent', 'timeout',
 'dispatch_timeout'); the column is NULL for non-failure
 terminals.
 
-- TRANSIENT: retry-able by the sweeper.
+- TRANSIENT: says nothing of the run itself, such as a run
+  the coordinator lost or gave no status for.
 - PERMANENT: will not improve on retry.
 - TIMEOUT: the coordinator reported an execution timeout — a
-  build that ran and overran its limit.
+  run that ran and overran its limit.
 - DISPATCH_TIMEOUT: the submit HTTP call to the coordinator
-  itself timed out, so the build's handoff never observably
+  itself timed out, so the run's handoff never observably
   started.
 
 The last two are kept distinct so the read surface shows an
@@ -828,7 +1383,7 @@ failed.*/
     /// ```json
     ///{
     ///  "title": "TaskErrorClass",
-    ///  "description": "Diagnostic class of a failed task.\n\nMirrors the ``ck_task_error_class`` CHECK as of migration 1.8.2:\nerror_class IN ('transient', 'permanent', 'timeout',\n'dispatch_timeout'); the column is NULL for non-failure\nterminals.\n\n- TRANSIENT: retry-able by the sweeper.\n- PERMANENT: will not improve on retry.\n- TIMEOUT: the coordinator reported an execution timeout — a\n  build that ran and overran its limit.\n- DISPATCH_TIMEOUT: the submit HTTP call to the coordinator\n  itself timed out, so the build's handoff never observably\n  started.\n\nThe last two are kept distinct so the read surface shows an\nexecution timeout as timed_out while a submit timeout reads as\nfailed.",
+    ///  "description": "Diagnostic class of a failed task.\n\nMirrors the ``ck_task_error_class`` CHECK as of migration 1.8.2:\nerror_class IN ('transient', 'permanent', 'timeout',\n'dispatch_timeout'); the column is NULL for non-failure\nterminals.\n\n- TRANSIENT: says nothing of the run itself, such as a run\n  the coordinator lost or gave no status for.\n- PERMANENT: will not improve on retry.\n- TIMEOUT: the coordinator reported an execution timeout — a\n  run that ran and overran its limit.\n- DISPATCH_TIMEOUT: the submit HTTP call to the coordinator\n  itself timed out, so the run's handoff never observably\n  started.\n\nThe last two are kept distinct so the read surface shows an\nexecution timeout as timed_out while a submit timeout reads as\nfailed.",
     ///  "type": "string",
     ///  "enum": [
     ///    "transient",
@@ -918,17 +1473,19 @@ failed.*/
 
 The status field carries the task vocabulary — the persisted
 lifecycle words, distinct from the derived effective vocabulary
-on BuildResponse.status. The task sub-object reports the stored
+on RunResponse.status. The task sub-object reports the stored
 footprint the top-level status is derived from: a timed-out
-build's task still reads status='failed' + error_class='timeout'
-while the build-level status reads 'timed_out'.*/
+run's task still reads status='failed' + error_class='timeout'
+while the run-level status reads 'timed_out', and a run waiting
+in the coordinator's queue has a 'running' task with no
+``started_at`` while the run-level status reads 'pending'.*/
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
     ///  "title": "TaskResponse",
-    ///  "description": "Generic task lifecycle — same shape for all operation types.\n\nThe status field carries the task vocabulary — the persisted\nlifecycle words, distinct from the derived effective vocabulary\non BuildResponse.status. The task sub-object reports the stored\nfootprint the top-level status is derived from: a timed-out\nbuild's task still reads status='failed' + error_class='timeout'\nwhile the build-level status reads 'timed_out'.",
+    ///  "description": "Generic task lifecycle — same shape for all operation types.\n\nThe status field carries the task vocabulary — the persisted\nlifecycle words, distinct from the derived effective vocabulary\non RunResponse.status. The task sub-object reports the stored\nfootprint the top-level status is derived from: a timed-out\nrun's task still reads status='failed' + error_class='timeout'\nwhile the run-level status reads 'timed_out', and a run waiting\nin the coordinator's queue has a 'running' task with no\n``started_at`` while the run-level status reads 'pending'.",
     ///  "type": "object",
     ///  "required": [
     ///    "created_at",
@@ -1028,8 +1585,9 @@ while the build-level status reads 'timed_out'.*/
 Mirrors the CHECK constraint as of migration 1.8.0:
 status IN ('running', 'completed', 'failed', 'cancelled').
 
-The claim CTE inserts tasks directly as 'running' (the claim is
-the dispatch; there is no separate queued phase). The three
+The claim CTE inserts tasks directly as 'running', and the task
+stays 'running' while the coordinator queues the run; its
+``started_at`` records when the run actually started. The three
 terminal values are written by ``process_callback`` and
 ``mark_task_failed``.*/
     ///
@@ -1038,7 +1596,7 @@ terminal values are written by ``process_callback`` and
     /// ```json
     ///{
     ///  "title": "TaskStatus",
-    ///  "description": "Valid status values for tasks.\n\nMirrors the CHECK constraint as of migration 1.8.0:\nstatus IN ('running', 'completed', 'failed', 'cancelled').\n\nThe claim CTE inserts tasks directly as 'running' (the claim is\nthe dispatch; there is no separate queued phase). The three\nterminal values are written by ``process_callback`` and\n``mark_task_failed``.",
+    ///  "description": "Valid status values for tasks.\n\nMirrors the CHECK constraint as of migration 1.8.0:\nstatus IN ('running', 'completed', 'failed', 'cancelled').\n\nThe claim CTE inserts tasks directly as 'running', and the task\nstays 'running' while the coordinator queues the run; its\n``started_at`` records when the run actually started. The three\nterminal values are written by ``process_callback`` and\n``mark_task_failed``.",
     ///  "type": "string",
     ///  "enum": [
     ///    "running",
@@ -1187,24 +1745,25 @@ impl ClientInfo<crate::hooks::RequestHooks> for Client {
 impl ClientHooks<crate::hooks::RequestHooks> for &Client {}
 #[allow(clippy::all)]
 impl Client {
-    /**List Builds
+    /**List Runs
 
-Return a paginated list of builds, newest first.
+Return a paginated list of runs, newest first.
 
-The ``status`` filter matches builds by an effective status derived
-from the build's lifecycle (never stored), drawn from a six-value
+The ``status`` filter matches runs by an effective status derived
+from the run's lifecycle (never stored), drawn from a six-value
 vocabulary:
 
-- ``pending``: accepted but not yet dispatched to a builder.
-- ``running``: dispatched and building.
+- ``pending``: accepted but not yet building, whether waiting for
+  dispatch or in the build coordinator's queue.
+- ``running``: building.
 - ``completed``: finished successfully.
-- ``failed``: finished unsuccessfully. Excludes timed-out builds,
+- ``failed``: finished unsuccessfully. Excludes timed-out runs,
   which match ``timed_out``.
 - ``timed_out``: terminated for exceeding its time budget.
 - ``cancelled``: cancelled, whether before or after dispatch.
 
 These six values are both the filter vocabulary and the response
-vocabulary: a timed-out build matches ``?status=timed_out`` and
+vocabulary: a timed-out run matches ``?status=timed_out`` and
 reports ``status: "timed_out"`` in the response body.
 
 Filters:
@@ -1214,9 +1773,10 @@ Filters:
   server's system vocabulary returns 422 naming the accepted
   values, which are the systems this deployment's catalog holds
   and so may differ between deployments.
-- ``attr_path``: match attr_path by prefix.
+- ``pkg_path``: match pkgPath, ``<catalog>/<attr_path>``, by a
+  case-insensitive substring, as ``flox search`` does.
 - ``source_commit_sha``: match source commit SHA by prefix.
-- ``since``: return builds created at or after this time. An ISO
+- ``since``: return runs created at or after this time. An ISO
   8601 timestamp carrying a UTC offset, e.g.
   ``2026-07-17T08:30:00Z``.
 
@@ -1228,32 +1788,32 @@ repeated parameter accepts at most 50 values.
 ``cursor`` and ``sort`` are reserved for future use and have no
 effect in v1; results are always ordered newest-first.
 
-Sends a `GET` request to `/api/v1/factory/builds`
+Sends a `GET` request to `/api/v1/factory/runs`
 
 Arguments:
-- `attr_path`: Filter by attr_path prefix; repeatable, matched as OR. Values must be non-empty.
 - `cursor`: Reserved for future use; not implemented in v1 (results are always ordered newest-first).
 - `page`
 - `page_size`
-- `since`: Return builds created at or after this time (inclusive). An ISO 8601 timestamp carrying a UTC offset, e.g. '2026-07-17T08:30:00Z'.
+- `pkg_path`: Filter by pkgPath, `<catalog>/<attr_path>`, containing the value, ignoring case; repeatable, matched as OR. Values must be non-empty.
+- `since`: Return runs created at or after this time (inclusive). An ISO 8601 timestamp carrying a UTC offset, e.g. '2026-07-17T08:30:00Z'.
 - `sort`: Reserved for future use; not implemented in v1 (results are always ordered newest-first).
 - `source_commit_sha`: Filter by source commit SHA prefix; repeatable, matched as OR. Values must be non-empty.
 - `status`: Filter by effective status; repeatable, matched as OR. One of pending, running, completed, failed, timed_out, cancelled.
 - `system`: Filter by system, matched exactly; repeatable, matched as OR. Values must be non-empty, and a value outside the server's system vocabulary returns 422 naming the accepted values.
 */
-    pub async fn list_builds_api_v1_factory_builds_get<'a>(
+    pub async fn list_runs_api_v1_factory_runs_get<'a>(
         &'a self,
-        attr_path: Option<&'a ::std::vec::Vec<types::AttrPathItem>>,
         cursor: Option<&'a str>,
         page: Option<i64>,
         page_size: Option<::std::num::NonZeroU64>,
+        pkg_path: Option<&'a ::std::vec::Vec<types::PkgPathItem>>,
         since: Option<&'a ::chrono::DateTime<::chrono::offset::Utc>>,
         sort: Option<&'a str>,
         source_commit_sha: Option<&'a ::std::vec::Vec<types::SourceCommitShaItem>>,
-        status: Option<&'a ::std::vec::Vec<crate::status::EffectiveBuildStatus>>,
+        status: Option<&'a ::std::vec::Vec<crate::status::EffectiveRunStatus>>,
         system: Option<&'a ::std::vec::Vec<types::SystemItem>>,
-    ) -> Result<ResponseValue<types::BuildListResponse>, Error<types::ErrorResponse>> {
-        let url = format!("{}/api/v1/factory/builds", self.baseurl);
+    ) -> Result<ResponseValue<types::RunListResponse>, Error<types::ErrorResponse>> {
+        let url = format!("{}/api/v1/factory/runs", self.baseurl);
         let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
         header_map
             .append(
@@ -1268,10 +1828,10 @@ Arguments:
                 ::reqwest::header::ACCEPT,
                 ::reqwest::header::HeaderValue::from_static("application/json"),
             )
-            .query(&progenitor_client::QueryParam::new("attr_path", &attr_path))
             .query(&progenitor_client::QueryParam::new("cursor", &cursor))
             .query(&progenitor_client::QueryParam::new("page", &page))
             .query(&progenitor_client::QueryParam::new("page_size", &page_size))
+            .query(&progenitor_client::QueryParam::new("pkg_path", &pkg_path))
             .query(&progenitor_client::QueryParam::new("since", &since))
             .query(&progenitor_client::QueryParam::new("sort", &sort))
             .query(
@@ -1285,7 +1845,7 @@ Arguments:
             .headers(header_map)
             .build()?;
         let info = OperationInfo {
-            operation_id: "list_builds_api_v1_factory_builds_get",
+            operation_id: "list_runs_api_v1_factory_runs_get",
         };
         self.pre(&mut request, &info).await?;
         let result = self.exec(request, &info).await;
@@ -1299,21 +1859,21 @@ Arguments:
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
-    /**Get Build
+    /**Get Run
 
-Return a single build by ID with its task sub-object.
+Return a single run by ID with its task sub-object and outputs.
 
-Sends a `GET` request to `/api/v1/factory/builds/{build_id}`
+Sends a `GET` request to `/api/v1/factory/runs/{run_id}`
 
 */
-    pub async fn get_build_api_v1_factory_builds_build_id_get<'a>(
+    pub async fn get_run_api_v1_factory_runs_run_id_get<'a>(
         &'a self,
-        build_id: i64,
-    ) -> Result<ResponseValue<types::BuildResponse>, Error<types::ErrorResponse>> {
+        run_id: i64,
+    ) -> Result<ResponseValue<types::RunDetailResponse>, Error<types::ErrorResponse>> {
         let url = format!(
-            "{}/api/v1/factory/builds/{}",
+            "{}/api/v1/factory/runs/{}",
             self.baseurl,
-            encode_path(&build_id.to_string()),
+            encode_path(&run_id.to_string()),
         );
         let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
         header_map
@@ -1332,7 +1892,7 @@ Sends a `GET` request to `/api/v1/factory/builds/{build_id}`
             .headers(header_map)
             .build()?;
         let info = OperationInfo {
-            operation_id: "get_build_api_v1_factory_builds_build_id_get",
+            operation_id: "get_run_api_v1_factory_runs_run_id_get",
         };
         self.pre(&mut request, &info).await?;
         let result = self.exec(request, &info).await;
@@ -1349,15 +1909,15 @@ Sends a `GET` request to `/api/v1/factory/builds/{build_id}`
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
-    /**Cancel Build
+    /**Cancel Run
 
-Cancel a build.
+Cancel a run.
 
-Handles both active builds (delegated to Build Coordinator) and
-pre-dispatch builds (cancelled FS-only via an atomic row lock).
+Handles both active runs (delegated to Build Coordinator) and
+pre-dispatch runs (cancelled FS-only via an atomic row lock).
 
 The operation is idempotent with respect to terminal state. When
-the build has already reached a terminal state (``cancelled``,
+the run has already reached a terminal state (``cancelled``,
 ``completed``, ``failed``, or ``timed_out``) — whether Build
 Coordinator reports it or the local task row records it — the
 response is still 200 and the ``status`` field carries that
@@ -1368,22 +1928,22 @@ reconstructs from the footprint the callback path persists
 (status='failed' + error_class='timeout'), so the two surfaces
 always agree.
 
-Cancelling a pre-dispatch build permanently retires its identity
-tuple: ``uq_factory_build_identity`` dedup treats the cancelled
-row like any other terminal build, so a later event expanding to
+Cancelling a pre-dispatch run permanently retires its identity
+tuple: the run identity indexes treat the cancelled
+row like any other terminal run, so a later event expanding to
 the same identity inserts nothing. Recovery is manual by design —
 a cancel that ambient event traffic could overturn would not be a
 cancel.
 
 Outcomes:
-    200 — Build cancelled, or already terminal. ``BuildResponse.status``
+    200 — Run cancelled, or already terminal. ``RunResponse.status``
           reflects the effective state.
-    404 — No build with the given ID.
-    409 — The coordinator does not know the build yet because its
+    404 — No run with the given ID.
+    409 — The coordinator does not know the run yet because its
           dispatch is in flight (the worker commits its claim
           before the HTTP submit). Retry with backoff.
     502 — Build Coordinator unreachable or returned an unexpected
-          error; or the coordinator has no record of a build whose
+          error; or the coordinator has no record of a run whose
           dispatch window has long passed (lost to a restart or
           purge, or stranded by a worker that died between claim
           and submit).
@@ -1391,17 +1951,17 @@ Outcomes:
 An audit log line is emitted on every path, including unhandled
 exceptions (``outcome=internal_error``).
 
-Sends a `DELETE` request to `/api/v1/factory/builds/{build_id}`
+Sends a `DELETE` request to `/api/v1/factory/runs/{run_id}`
 
 */
-    pub async fn cancel_build_api_v1_factory_builds_build_id_delete<'a>(
+    pub async fn cancel_run_api_v1_factory_runs_run_id_delete<'a>(
         &'a self,
-        build_id: i64,
-    ) -> Result<ResponseValue<types::BuildResponse>, Error<types::ErrorResponse>> {
+        run_id: i64,
+    ) -> Result<ResponseValue<types::RunResponse>, Error<types::ErrorResponse>> {
         let url = format!(
-            "{}/api/v1/factory/builds/{}",
+            "{}/api/v1/factory/runs/{}",
             self.baseurl,
-            encode_path(&build_id.to_string()),
+            encode_path(&run_id.to_string()),
         );
         let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
         header_map
@@ -1420,7 +1980,7 @@ Sends a `DELETE` request to `/api/v1/factory/builds/{build_id}`
             .headers(header_map)
             .build()?;
         let info = OperationInfo {
-            operation_id: "cancel_build_api_v1_factory_builds_build_id_delete",
+            operation_id: "cancel_run_api_v1_factory_runs_run_id_delete",
         };
         self.pre(&mut request, &info).await?;
         let result = self.exec(request, &info).await;
@@ -1443,9 +2003,72 @@ Sends a `DELETE` request to `/api/v1/factory/builds/{build_id}`
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
-    /**Get Build Logs
+    /**Get Run Inputs
 
-Proxy the log body for a build, source-faithfully.
+Return package inputs associated with a run.
+
+``base_catalog`` is the base catalog page recorded when the run
+published its package. For a NEF run with no publish linked to it, it is the
+base catalog revision the run was dispatched with. A manifest
+run's base is set by its manifest, so it is recorded only by a
+publish. Null means not recorded.
+
+``catalog_inputs`` is every catalog package locked when the run
+published its package, directly or through another input, at the revision
+recorded then, sorted by name, then revision. It is empty when none
+was locked, and null when no publish is linked to the run.
+
+URLs are returned without credentials.
+
+Sends a `GET` request to `/api/v1/factory/runs/{run_id}/inputs`
+
+*/
+    pub async fn get_run_inputs_api_v1_factory_runs_run_id_inputs_get<'a>(
+        &'a self,
+        run_id: i64,
+    ) -> Result<ResponseValue<types::RunInputsResponse>, Error<types::ErrorResponse>> {
+        let url = format!(
+            "{}/api/v1/factory/runs/{}/inputs",
+            self.baseurl,
+            encode_path(&run_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map
+            .append(
+                ::reqwest::header::HeaderName::from_static("api-version"),
+                ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "get_run_inputs_api_v1_factory_runs_run_id_inputs_get",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            404u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
+            422u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Get Run Logs
+
+Proxy the log body for a run, source-faithfully.
 
 Fetches the log content from Build Coordinator and returns it as
 ``text/plain; charset=utf-8`` without modification.  No escape
@@ -1457,23 +2080,23 @@ UTF-8 output and a size-capped read.  No JSON envelope; the body
 
 Returns:
     200 with the log body.
-    404 if the build does not exist, has no Build Coordinator
+    404 if the run does not exist, has no Build Coordinator
         counterpart (task_id IS NULL), or the coordinator itself
         returns 404.
-    500 if an unexpected error occurs (e.g. get_build_by_id raises).
+    500 if an unexpected error occurs (e.g. get_run_by_id raises).
     502 if Build Coordinator is unreachable or returns a 5xx error.
 
-Sends a `GET` request to `/api/v1/factory/builds/{build_id}/logs`
+Sends a `GET` request to `/api/v1/factory/runs/{run_id}/logs`
 
 */
-    pub async fn get_build_logs_api_v1_factory_builds_build_id_logs_get<'a>(
+    pub async fn get_run_logs_api_v1_factory_runs_run_id_logs_get<'a>(
         &'a self,
-        build_id: i64,
+        run_id: i64,
     ) -> Result<ResponseValue<ByteStream>, Error<types::ErrorResponse>> {
         let url = format!(
-            "{}/api/v1/factory/builds/{}/logs",
+            "{}/api/v1/factory/runs/{}/logs",
             self.baseurl,
-            encode_path(&build_id.to_string()),
+            encode_path(&run_id.to_string()),
         );
         let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
         header_map
@@ -1484,7 +2107,7 @@ Sends a `GET` request to `/api/v1/factory/builds/{build_id}/logs`
         #[allow(unused_mut)]
         let mut request = self.client.get(url).headers(header_map).build()?;
         let info = OperationInfo {
-            operation_id: "get_build_logs_api_v1_factory_builds_build_id_logs_get",
+            operation_id: "get_run_logs_api_v1_factory_runs_run_id_logs_get",
         };
         self.pre(&mut request, &info).await?;
         let result = self.exec(request, &info).await;
@@ -1499,6 +2122,66 @@ Sends a `GET` request to `/api/v1/factory/builds/{build_id}/logs`
                 Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
             }
             502u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Get Runtime Dependencies
+
+Return the runtime closure of a run's output store paths.
+
+The response maps every store path in the closure to its recorded NAR
+size and references, up to a cap of 10,000 store paths (`truncated` is
+true when the cap was hit). A run with no linked package returns no
+nodes.
+
+Sends a `GET` request to `/api/v1/factory/runs/{run_id}/runtime-dependencies`
+
+*/
+    pub async fn get_runtime_dependencies_api_v1_factory_runs_run_id_runtime_dependencies_get<
+        'a,
+    >(
+        &'a self,
+        run_id: i64,
+    ) -> Result<
+        ResponseValue<types::RuntimeDependenciesResponse>,
+        Error<types::ErrorResponse>,
+    > {
+        let url = format!(
+            "{}/api/v1/factory/runs/{}/runtime-dependencies",
+            self.baseurl,
+            encode_path(&run_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map
+            .append(
+                ::reqwest::header::HeaderName::from_static("api-version"),
+                ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "get_runtime_dependencies_api_v1_factory_runs_run_id_runtime_dependencies_get",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            404u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
+            422u16 => {
                 Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
             }
             _ => Err(Error::UnexpectedResponse(response)),

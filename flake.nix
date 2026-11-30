@@ -9,7 +9,11 @@
   # cache.flox.dev advertises no priority and would otherwise rank above
   # cache.nixos.org (priority 40) for every path both caches carry.
   # priority=50 restricts it to the paths only it serves: flox closures.
-  nixConfig.extra-substituters = [ "https://cache.flox.dev?priority=50" ];
+  # cache.floxsdlc.com holds what CI builds and is tried last.
+  nixConfig.extra-substituters = [
+    "https://cache.flox.dev?priority=50"
+    "https://cache.floxsdlc.com?priority=60"
+  ];
   nixConfig.extra-trusted-public-keys = [
     "flox-cache-public-1:7F4OyH7ZCnFhcze3fJdfyXYLQw/aV7GEed86nQ7IsOs="
   ];
@@ -59,6 +63,26 @@
 
           process-compose = final.callPackage ./pkgs/process-compose { inherit (prev) process-compose; };
 
+          # brotli < 1.2.1 is affected by CVE-2026-111497 (OOB write in the
+          # decoder). Overriding `brotli` itself would rebuild everything that
+          # links curl or uses python3Packages (rustc, cargo, urllib3, ...),
+          # so the fixed brotli is only threaded through the runtime closure:
+          # nix (pkgs/nix) and the git that Flox packages bake in (overlays.flox).
+          # flox-installers' container takes `curl-brotli-fixed` and
+          # `gitMinimal-brotli-fixed` from `pkgsFor`.
+          # TODO: remove once flox/nixpkgs `stable` carries brotli >= 1.2.1.
+          brotli-fixed = prev.brotli.overrideAttrs (_: rec {
+            version = "1.2.1";
+            src = final.fetchFromGitHub {
+              owner = "google";
+              repo = "brotli";
+              tag = "v${version}";
+              hash = "sha256-llY72cYffDv0ugsH0p89xIPEbElV4L8u7U/Fe8hT3gI=";
+            };
+          });
+          curl-brotli-fixed = prev.curl.override { brotli = final.brotli-fixed; };
+          gitMinimal-brotli-fixed = prev.gitMinimal.override { curl = final.curl-brotli-fixed; };
+
         })
         inputs.fenix.overlays.default
       ];
@@ -67,12 +91,34 @@
       overlays.flox =
         final: prev:
         let
+          # Scoped to flox's packages instead of overlaid on the package set, so
+          # nixpkgs packages that depend on cacert keep their cache.nixos.org paths.
+          # Only packages built with this overlay's callPackage receive it.
+          # nixpkgs' cacert trusts Comodo AAA Services root only for email, and
+          # listing it removes that too.
+          # TODO: drop the emSign roots once nixpkgs' cacert is NSS >= 3.131.1,
+          # which no longer ships them.
+          cacert = prev.cacert.override {
+            blacklist = [
+              "Comodo AAA Services root"
+              "emSign ECC Root CA - G3"
+              "emSign Root CA - C1"
+              "emSign ECC Root CA - C3"
+            ];
+          };
+          # Installers built from flox.passthru.pkgsFor take its cacert, which must
+          # match the bundle compiled into flox.
+          pkgsFor = final // {
+            inherit cacert;
+          };
           callPackage = final.lib.callPackageWith (
             final
             // {
               inherit inputs; # passing in inputs... beware
               inherit (inputs) self;
-              pkgsFor = final;
+              inherit cacert pkgsFor;
+              # Flox packages bake git into their runtime closure.
+              gitMinimal = final.gitMinimal-brotli-fixed;
             }
           );
           nixpkgsInputLockedURL =
@@ -102,13 +148,22 @@
           # Same binaries built from the generated Cargo.nix.
           #
           # `flox-activations` is this package's own build, passed back
-          # through the overlay's fixed point. Only the `flox` crate reads the
-          # resulting path, and building flox-activations does not, so this
-          # does not need a second instantiation of the crate graph.
-          crate2nix-builds = callPackage ./pkgs/crate2nix {
-            inherit nixpkgsInputLockedURL;
-            inherit (final.crate2nix-builds) flox-activations;
-          };
+          # through the overlay's fixed point, and so are the interpreter and
+          # buildenv built on top of it. Without those two, `flox-rust-sdk`
+          # would read the crane `flox-activations` through them, and any
+          # change in the workspace would rebuild the SDK.
+          # Building flox-activations reads none of these paths (it depends
+          # only on flox-core and shell_gen), so this does not need a second
+          # instantiation of the crate graph.
+          crate2nix-builds =
+            let
+              inherit (final.crate2nix-builds) flox-activations;
+              flox-interpreter = final.flox-interpreter.override { inherit flox-activations; };
+            in
+            callPackage ./pkgs/crate2nix {
+              inherit nixpkgsInputLockedURL flox-activations flox-interpreter;
+              flox-buildenv = final.flox-buildenv.override { inherit flox-activations flox-interpreter; };
+            };
 
           # (Linux-only) LD_AUDIT library for using dynamic libraries in Flox envs.
           ld-floxlib = callPackage ./pkgs/ld-floxlib { };
@@ -151,6 +206,7 @@
           in
           prev.lib.makeScope prev.newScope (self: {
             rust-internal-deps = prev.rust-internal-deps.override {
+              flox-activations = null;
               flox-buildenv = null;
               flox-package-builder = null;
               flox-nix-plugins = null;
@@ -209,6 +265,9 @@
         nixos-module = import ./modules/nixos/check.nix {
           inherit pkgs nixpkgs;
           module = import ./modules/nixos pkgsContext;
+        };
+        ca-roots = pkgs.callPackage ./checks/ca-roots.nix {
+          stockCacert = nixpkgs.legacyPackages.${system}.cacert;
         };
       }) pkgsContext;
 

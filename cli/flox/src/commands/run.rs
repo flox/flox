@@ -57,6 +57,7 @@ use crate::commands::ensure_auth;
 use crate::commands::general::{remove_config_key_with_query, update_config_with_query};
 use crate::subcommand_metric;
 use crate::utils::dialog::{Dialog, Select};
+use crate::utils::errors::format_resolve_auth_error;
 use crate::utils::message;
 
 // ---------------------------------------------------------------------------
@@ -148,8 +149,8 @@ pub enum RunError {
     ResolutionMessage(String, String),
 
     /// Resolution requires a valid FloxHub login.
-    #[error(transparent)]
-    Auth(#[from] ResolveAuthError),
+    #[error("{}", format_resolve_auth_error(.0))]
+    Auth(ResolveAuthError),
 
     /// No valid FloxHub login to disambiguate between packages at the prompt.
     /// Carries the message from [`ensure_auth`], which names `flox auth login`.
@@ -815,7 +816,7 @@ async fn exec_run(run_args: RunArgs, flox: &Flox) -> Result<()> {
         .resolve(vec![package_group])
         .await
         .map_err(|err| match err {
-            ResolveError::Auth(err) => RunError::from(err),
+            ResolveError::Auth(err) => RunError::Auth(err),
             ResolveError::FloxhubClientError(_) => RunError::CatalogError(pkg_spec.clone()),
         })?;
 
@@ -982,10 +983,10 @@ async fn exec_run(run_args: RunArgs, flox: &Flox) -> Result<()> {
 
                 debug!(path = ?new_path, "exec via build output PATH");
 
-                let err = std::process::Command::new(&run_args.executable)
-                    .args(&run_args.args)
-                    .env("PATH", &new_path)
-                    .exec();
+                let mut command = std::process::Command::new(&run_args.executable);
+                command.args(&run_args.args).env("PATH", &new_path);
+                flox_core::util::restore_startup_tls_env(&mut command);
+                let err = command.exec();
 
                 return Err(RunError::ExecFailed(
                     run_args.executable.to_string_lossy().into_owned(),
@@ -1002,9 +1003,10 @@ async fn exec_run(run_args: RunArgs, flox: &Flox) -> Result<()> {
     debug!(path = %executable_path.display(), "found executable");
 
     // 8. Exec (replace the flox process).
-    let err = std::process::Command::new(&executable_path)
-        .args(&run_args.args)
-        .exec();
+    let mut command = std::process::Command::new(&executable_path);
+    command.args(&run_args.args);
+    flox_core::util::restore_startup_tls_env(&mut command);
+    let err = command.exec();
 
     // exec only returns on error.
     Err(RunError::ExecFailed(executable_path.display().to_string(), err).into())

@@ -1,5 +1,6 @@
 mod activate;
 mod activation_state;
+mod archive;
 mod auth;
 mod beta;
 mod build;
@@ -33,6 +34,7 @@ pub use send_telemetry::{
 mod services;
 mod services_socket;
 mod show;
+mod unarchive;
 mod uninstall;
 mod upgrade;
 
@@ -42,10 +44,11 @@ use std::path::PathBuf;
 use std::{env, fmt, mem};
 
 use anyhow::{Context, Result, bail};
-use bpaf::{Args, Bpaf, ParseFailure, Parser, ShellComp};
+use bpaf::{Args, Bpaf, Doc, ParseFailure, Parser, ShellComp};
 use flox_config::{Config, EnvironmentTrust, FLOX_DIR_NAME, TokenStorageMode};
 use flox_core::data::environment_ref::{self, DEFAULT_NAME, RemoteEnvironmentRef};
 use flox_core::floxhub::{DEFAULT_FLOXHUB_URL, Floxhub};
+use flox_core::sentry::stop_sentry_reporting;
 use flox_core::vars::FLOX_DISABLE_METRICS_VAR;
 use flox_events::{EventKind, EventsHub};
 use flox_manifest::interfaces::AsLatestSchema;
@@ -166,6 +169,13 @@ impl Verbosity {
     }
 }
 
+/// Whether temporary files kept for diagnosis outlive the command:
+/// `keep_tempdir` is set and debug or verbose logging is enabled.
+/// Verbosity alone is not the opt-in.
+pub fn retains_diagnostic_tempfiles(keep_tempdir: bool, debug: bool, verbosity: Verbosity) -> bool {
+    keep_tempdir && (debug || matches!(verbosity, Verbosity::Verbose(1..)))
+}
+
 impl Default for Verbosity {
     fn default() -> Self {
         Verbosity::Verbose(0)
@@ -267,6 +277,17 @@ pub struct Interrupted;
 impl FloxArgs {
     /// Initialize the command line by creating an initial FloxBuilder
     pub async fn handle(self, config: Config) -> Result<()> {
+        // Sentry was initialized with the device ID that this command deletes,
+        // and a span of the command would be reported under that ID.
+        // Unbind before the handler's span starts; see `is_telemetry_reset_command`.
+        if self
+            .command
+            .as_ref()
+            .is_some_and(|command| is_telemetry_reset_command(command.subcommand_name()))
+        {
+            stop_sentry_reporting();
+        }
+
         // ensure xdg dirs exist
         tokio::fs::create_dir_all(&config.flox.config_dir).await?;
         tokio::fs::create_dir_all(&config.flox.data_dir).await?;
@@ -375,10 +396,8 @@ impl FloxArgs {
             &config.flox.config_dir,
             &config.flox.cache_dir,
         );
-        let uses_token_auth = !matches!(
-            config.flox.floxhub_authn_mode,
-            Some(flox_config::AuthnMode::Kerberos)
-        );
+        let authn_mode = config.effective_authn_mode(&floxhub);
+        let uses_token_auth = matches!(authn_mode, flox_config::AuthnMode::Token);
         let should_store_credentials = uses_token_auth && !self.is_prompt_hook_flow();
         let credential = if should_store_credentials {
             let resolved = stores.resolve(&config);
@@ -394,7 +413,7 @@ impl FloxArgs {
             }
             resolved.context
         } else {
-            auth_context_from_config(&config)
+            auth_context_from_config(&config, &authn_mode)
         };
 
         self.warn_if_logged_out(&config, &credential);
@@ -440,8 +459,10 @@ impl FloxArgs {
             .as_ref()
             .map(Commands::subcommand_name)
             .unwrap_or("help");
-        // Recording is gated by `is_telemetry_flush_command` — see its doc.
+        // Recording is gated by `is_telemetry_flush_command` and
+        // `is_telemetry_reset_command` — see their docs.
         if !is_telemetry_flush_command(v2_subcommand)
+            && !is_telemetry_reset_command(v2_subcommand)
             && let Err(err) = EventsHub::global().record_command_run(v2_subcommand.to_string())
         {
             debug!(error = %err, "Failed to record v2 cli.command_run event");
@@ -452,6 +473,12 @@ impl FloxArgs {
             std::env::var("USER").context("could not determine username from $USER")?;
         let system_hostname = sys_info::hostname().context("could not determine hostname")?;
         let argv = std::env::args().collect();
+
+        let retain_tempfiles = retains_diagnostic_tempfiles(
+            config.flox.keep_tempdir.unwrap_or_default(),
+            self.debug,
+            self.verbosity,
+        );
 
         let flox = Flox {
             cache_dir: config.flox.cache_dir.clone(),
@@ -477,6 +504,7 @@ impl FloxArgs {
                 features
             },
             verbosity: self.verbosity.to_i32(),
+            retain_diagnostic_tempfiles: retain_tempfiles,
             metrics_device_uuid,
         };
         debug!(
@@ -485,7 +513,6 @@ impl FloxArgs {
         );
 
         let signal_handler = async { tokio::signal::ctrl_c().await.unwrap() };
-        let keep_tempfiles = config.flox.keep_tempdir.unwrap_or_default();
 
         let cli_worker = async move {
             // command handled above
@@ -551,7 +578,7 @@ impl FloxArgs {
             .await;
 
         // Remove tempdirs
-        if (self.debug || matches!(self.verbosity, Verbosity::Verbose(1..))) && keep_tempfiles {
+        if retain_tempfiles {
             debug!(temp_dir = ?temp_dir.path(), "leaving process tempdir in place");
             let _ = temp_dir.keep();
         } else {
@@ -582,8 +609,9 @@ impl FloxArgs {
     /// Remind a user who is not logged in — no credential, or one whose `exp`
     /// claim has passed — to run 'flox auth login'. The reminder is suppressed
     /// for `flox auth`, `push`, and `publish` subcommands, the prompt-hook
-    /// flow, invocations nested inside an activation, and when the
-    /// `auth_notifications` config key is set to `false`.
+    /// flow, activations the prompt hook launches, invocations nested inside
+    /// an activation, and when the `auth_notifications` config key is set to
+    /// `false`.
     ///
     /// The credential is not consumed when the configured authn mode does not
     /// use it (e.g. Kerberos), so warning about its state never happens there.
@@ -609,7 +637,10 @@ impl FloxArgs {
                 self.command,
                 Some(Commands::Admin(AdminCommands::Auth(_)))
                     | Some(Commands::Share(
-                        ShareCommands::Push(_) | ShareCommands::Publish(_)
+                        ShareCommands::Push(_)
+                            | ShareCommands::Publish(_)
+                            | ShareCommands::Archive(_)
+                            | ShareCommands::Unarchive(_)
                     ))
             );
             // The outermost activation surfaces the reminder; any `flox`
@@ -620,8 +651,20 @@ impl FloxArgs {
             // shell, including in-place `eval "$(flox activate)"` ones, so
             // it is a reliable signal even across the parent shell.
             let nested = activated_environments().last_active().is_some();
+            // An activation the prompt hook launches on entering a directory
+            // stays quiet as well, whether or not an environment is already
+            // active, as in a shell set up with `flox activate print-hook`.
+            let launched_by_hook = matches!(
+                &self.command,
+                Some(Commands::Use(UseCommands::Activate(activate))) if activate.launched_by_hook()
+            );
             let quieted = !config.flox.auth_notifications.unwrap_or(true);
-            if !reports_auth && !self.is_prompt_hook_flow() && !nested && !quieted {
+            if !reports_auth
+                && !self.is_prompt_hook_flow()
+                && !nested
+                && !launched_by_hook
+                && !quieted
+            {
                 message::warning(
                     "You are not logged in to FloxHub. Run 'flox auth login' to log in.",
                 );
@@ -630,7 +673,8 @@ impl FloxArgs {
     }
 }
 
-/// The credential named by the already-merged config.
+/// The credential named by the already-merged config and the effective
+/// authn mode.
 ///
 /// Kerberos ignores the FloxHub token entirely and resolves a principal from
 /// the ccache instead; every other mode routes the merged `floxhub_token` by
@@ -642,8 +686,8 @@ impl FloxArgs {
 /// it from the environment or a config file — so there is nothing to defer;
 /// the keyring is the expensive case and it is handled by
 /// [CredentialStores::resolve].
-fn auth_context_from_config(config: &Config) -> AuthContext {
-    if let Some(flox_config::AuthnMode::Kerberos) = config.flox.floxhub_authn_mode {
+fn auth_context_from_config(config: &Config, authn_mode: &flox_config::AuthnMode) -> AuthContext {
+    if let flox_config::AuthnMode::Kerberos = authn_mode {
         return AuthContext::new_kerberos();
     }
     AuthContext::new_from_token(
@@ -720,14 +764,8 @@ enum Commands {
     Beta(#[bpaf(external(beta::beta_commands))] beta::BetaCommands),
 
     /// Flox Factory operator commands (hidden; see operator runbook)
-    #[bpaf(command, hide)]
-    Factory(
-        #[bpaf(
-            external(factory::factory_commands),
-            fallback(factory::FactoryCommands::Help)
-        )]
-        factory::FactoryCommands,
-    ),
+    #[bpaf(command, hide, fallback_to_usage)]
+    Factory(#[bpaf(external(factory::factory_commands))] factory::FactoryCommands),
 }
 
 #[derive(Debug, Bpaf, Clone)]
@@ -737,8 +775,13 @@ struct Help {
     cmd: Option<String>,
 }
 
+/// Render generated help consistently for flags, bare groups, and help commands.
+pub fn display_help(doc: &Doc) {
+    print!("{doc:80}");
+}
+
 /// Force `--help` output for `flox` with a given command
-pub fn display_help(cmd: Option<String>) {
+pub fn display_command_help(cmd: Option<String>) {
     // `flox run` uses an unconditional catchall that consumes `--help`, so
     // running `flox_cli().run_inner(["run", "--help"])` would parse OK and
     // hit the `unreachable!()` arm below — a panic. Route to the hand-written
@@ -751,16 +794,16 @@ pub fn display_help(cmd: Option<String>) {
     let mut args = Vec::from_iter(cmd.as_deref());
     args.push("--help");
 
-    match flox_cli().run_inner(&*args) {
+    match flox_cli().run_inner(Args::from(&*args).set_name("flox")) {
         Ok(_) => unreachable!(),
         Err(ParseFailure::Completion(comp)) => print!("{comp:80}"),
-        Err(ParseFailure::Stdout(doc, _)) => message::plain(format!("{doc:80}")),
+        Err(ParseFailure::Stdout(doc, _)) => display_help(&doc),
         Err(ParseFailure::Stderr(err)) => message::error(err),
     }
 }
 impl Help {
     fn handle(self) {
-        display_help(self.cmd);
+        display_command_help(self.cmd);
     }
 }
 
@@ -836,14 +879,8 @@ enum UseCommands {
     Run(#[bpaf(external(run::run))] run::Run),
 
     /// Manage services in an environment
-    #[bpaf(command, long("service"))]
-    Services(
-        #[bpaf(
-            external(services::services_commands),
-            fallback(services::ServicesCommands::Help)
-        )]
-        services::ServicesCommands,
-    ),
+    #[bpaf(command, long("service"), fallback_to_usage)]
+    Services(#[bpaf(external(services::services_commands))] services::ServicesCommands),
 }
 
 impl UseCommands {
@@ -922,14 +959,8 @@ enum ModifyCommands {
     Edit(#[bpaf(external(edit::edit))] edit::Edit),
 
     /// Compose environments together
-    #[bpaf(command)]
-    Include(
-        #[bpaf(
-            external(include::include_commands),
-            fallback(include::IncludeCommands::Help)
-        )]
-        include::IncludeCommands,
-    ),
+    #[bpaf(command, fallback_to_usage)]
+    Include(#[bpaf(external(include::include_commands))] include::IncludeCommands),
 
     /// Upgrade packages in an environment
     #[bpaf(command, long("update"), footer("Run 'man flox-upgrade' for more details."), header(indoc! {"
@@ -959,13 +990,9 @@ enum ModifyCommands {
     Uninstall(#[bpaf(external(uninstall::uninstall))] uninstall::Uninstall),
 
     /// Version control for environments pushed to FloxHub
-    #[bpaf(command, long("generations"), long("generation"))]
+    #[bpaf(command, long("generations"), long("generation"), fallback_to_usage)]
     Generations(
-        #[bpaf(
-            external(generations::generations_commands),
-            fallback(generations::GenerationsCommands::Help)
-        )]
-        generations::GenerationsCommands,
+        #[bpaf(external(generations::generations_commands))] generations::GenerationsCommands,
     ),
 }
 
@@ -1019,6 +1046,20 @@ enum ShareCommands {
     )]
     Publish(#[bpaf(external(publish::publish))] publish::Publish),
 
+    /// Archive a package so that it can no longer be installed by name
+    #[bpaf(
+        command,
+        hide,
+        header(indoc!{"Archive `<catalog>/<package>`, hiding it from search and stopping it from
+                       being installed by name. Environments that already pin it keep working."}),
+        footer("Run 'man flox-archive' for more details.")
+    )]
+    Archive(#[bpaf(external(archive::archive))] archive::Archive),
+
+    /// Unarchive a package so that it can be installed by name again
+    #[bpaf(command, hide, footer("Run 'man flox-unarchive' for more details."))]
+    Unarchive(#[bpaf(external(unarchive::unarchive))] unarchive::Unarchive),
+
     /// Send an environment to FloxHub
     #[bpaf(command, footer("Run 'man flox-push' for more details."))]
     Push(#[bpaf(external(push::push))] push::Push),
@@ -1035,8 +1076,10 @@ enum ShareCommands {
 impl ShareCommands {
     async fn handle(self, config: Config, flox: Flox) -> Result<()> {
         match self {
-            ShareCommands::Build(args) => args.handle(flox).await?,
+            ShareCommands::Build(args) => args.handle(&config, flox).await?,
             ShareCommands::Publish(args) => args.handle(config, flox).await?,
+            ShareCommands::Archive(args) => args.handle(flox).await?,
+            ShareCommands::Unarchive(args) => args.handle(flox).await?,
             ShareCommands::Push(args) => args.handle(flox).await?,
             ShareCommands::Pull(args) => args.handle(flox).await?,
             ShareCommands::Containerize(args) => args.handle(flox).await?,
@@ -1048,6 +1091,8 @@ impl ShareCommands {
         match self {
             ShareCommands::Build(args) => args.subcommand_name(),
             ShareCommands::Publish(_) => "publish",
+            ShareCommands::Archive(_) => "archive",
+            ShareCommands::Unarchive(_) => "unarchive",
             ShareCommands::Push(_) => "push",
             ShareCommands::Pull(_) => "pull",
             ShareCommands::Containerize(_) => "containerize",
@@ -1059,7 +1104,11 @@ impl ShareCommands {
 #[derive(Bpaf, Clone)]
 enum AdminCommands {
     /// FloxHub authentication commands
-    #[bpaf(command, footer("Run 'man flox-auth' for more details."))]
+    #[bpaf(
+        command,
+        fallback_to_usage,
+        footer("Run 'man flox-auth' for more details.")
+    )]
     Auth(#[bpaf(external(auth::auth))] auth::Auth),
 
     /// View and set configuration options
@@ -1106,7 +1155,7 @@ impl AdminCommands {
 #[derive(Bpaf, Clone)]
 #[bpaf(hide)]
 enum InternalCommands {
-    /// Reset the metrics queue (if any), reset metrics ID, and re-prompt for consent
+    /// Delete the telemetry device ID, the unsent telemetry events and the send-telemetry log
     #[bpaf(command("reset-metrics"), hide)]
     ResetMetrics(#[bpaf(external(general::reset_metrics))] general::ResetMetrics),
 
@@ -1196,6 +1245,20 @@ pub fn is_detached_side_effect_command(name: &str) -> bool {
 /// change, so keeping it preserves that telemetry.
 pub fn is_telemetry_flush_command(name: &str) -> bool {
     name == "send-telemetry"
+}
+
+/// Whether `name` deletes the device ID. Such a command must not report
+/// anything under the ID it deletes, nor recreate the files it deleted.
+///
+/// - `FloxArgs::handle` neither records its `cli.command_run` event nor leaves
+///   Sentry bound, because a span or event would carry the old ID.
+/// - `send_telemetry::spawn_if_due_with` does not spawn the `send-telemetry`
+///   child: the flush check recreates `metrics-lock` and the legacy buffer,
+///   and the spawn recreates the send-telemetry log.
+///
+/// The `reset-metrics` handler removes the events client for everything else.
+pub fn is_telemetry_reset_command(name: &str) -> bool {
+    name == "reset-metrics"
 }
 
 /// Special command to check for the presence of the `--prefix` flag.
@@ -1859,7 +1922,14 @@ pub(super) async fn ensure_auth(flox: &mut Flox) -> Result<String> {
             // `plaintext` preference; an explicit `flox auth login` does. This is
             // an accepted limitation; see
             // docs/superpowers/specs/2026-06-22-implicit-reauth-token-storage-followup.md.
-            auth::login_flox(flox, false, false, TokenStorageMode::Keyring).await
+            auth::login_flox(
+                flox,
+                auth::LoginMode::Interactive,
+                false,
+                false,
+                TokenStorageMode::Keyring,
+            )
+            .await
         },
         Err(failure) => {
             let message = match failure {
@@ -1981,6 +2051,30 @@ fn render_composition_manifest(manifest: &Manifest<TypedOnly>) -> Result<String>
 }
 
 #[cfg(test)]
+mod retention_policy_tests {
+    use super::*;
+
+    #[test]
+    fn diagnostic_tempfiles_need_keep_tempdir_and_debug_or_verbose() {
+        let cases = [
+            (false, false, Verbosity::Verbose(0), false),
+            (false, true, Verbosity::Verbose(2), false),
+            (true, false, Verbosity::Verbose(0), false),
+            (true, false, Verbosity::Quiet, false),
+            (true, true, Verbosity::Verbose(0), true),
+            (true, false, Verbosity::Verbose(1), true),
+        ];
+        for (keep_tempdir, debug, verbosity, expected) in cases {
+            assert_eq!(
+                retains_diagnostic_tempfiles(keep_tempdir, debug, verbosity),
+                expected,
+                "keep_tempdir={keep_tempdir} debug={debug} verbosity={verbosity:?}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
 mod detached_predicate_tests {
     use super::*;
 
@@ -2002,6 +2096,21 @@ mod detached_predicate_tests {
         assert!(is_telemetry_flush_command("send-telemetry"));
         assert!(!is_telemetry_flush_command("check-for-upgrades"));
         assert!(!is_telemetry_flush_command("install"));
+    }
+
+    /// The reset exclusion matches the name that the parsed `reset-metrics`
+    /// command derives, so renaming either one cannot silently drop it.
+    #[test]
+    fn reset_exclusion_covers_only_the_reset_command() {
+        let reset = flox_args()
+            .to_options()
+            .run_inner(&["reset-metrics"])
+            .unwrap_or_else(|err| panic!("failed to parse reset-metrics: {err:?}"))
+            .command
+            .expect("expected the reset-metrics subcommand");
+        assert!(is_telemetry_reset_command(reset.subcommand_name()));
+        assert!(!is_telemetry_reset_command("send-telemetry"));
+        assert!(!is_telemetry_reset_command("install"));
     }
 }
 
@@ -2099,6 +2208,12 @@ mod subcommand_name_tests {
     fn activate_deny_uses_parent_child_join_encoding() {
         let command = parse_command(&["activate", "deny"]);
         assert_eq!(command.subcommand_name(), "activate::deny");
+    }
+
+    #[test]
+    fn activate_print_hook_uses_parent_child_join_encoding() {
+        let command = parse_command(&["activate", "print-hook"]);
+        assert_eq!(command.subcommand_name(), "activate::print-hook");
     }
 
     /// `flox build` has three pseudo-subcommands — `clean`,
@@ -2285,18 +2400,13 @@ mod auth_context_from_config_tests {
 
     use super::*;
 
-    fn kerberos_config() -> Config {
-        let mut config = Config::default();
-        config.flox.floxhub_authn_mode = Some(flox_config::AuthnMode::Kerberos);
-        config
-    }
-
     /// Kerberos answers every startup question without a ticket, so the GSSAPI
     /// acquire must not happen until something needs a SPNEGO token. Reaching
     /// the ccache here would also make the test depend on a Kerberized host.
     #[test]
     fn kerberos_defers_the_ccache_read() {
-        let credential = auth_context_from_config(&kerberos_config());
+        let credential =
+            auth_context_from_config(&Config::default(), &flox_config::AuthnMode::Kerberos);
 
         assert_eq!(credential.cached_facts(), CachedFacts {
             logged_in: false,
@@ -2323,7 +2433,7 @@ mod auth_context_from_config_tests {
         let mut config = Config::default();
         config.flox.floxhub_token = Some("flox_pat_config-token".to_string());
 
-        let credential = auth_context_from_config(&config);
+        let credential = auth_context_from_config(&config, &flox_config::AuthnMode::Token);
 
         assert_eq!(credential.token_secret(), Some("flox_pat_config-token"));
     }
@@ -2335,7 +2445,7 @@ mod auth_context_from_config_tests {
         let mut config = Config::default();
         config.flox.floxhub_token = Some(String::new());
 
-        let credential = auth_context_from_config(&config);
+        let credential = auth_context_from_config(&config, &flox_config::AuthnMode::Token);
 
         assert!(!credential.cached_facts().logged_in);
         assert!(credential.is_unauthenticated());

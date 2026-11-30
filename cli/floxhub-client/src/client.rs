@@ -191,11 +191,9 @@ const RESPONSE_PAGE_SIZE: NonZeroU32 = NonZeroU32::new(1000).unwrap();
 /// Query describing a build to check for prior recording/publication via
 /// [`CatalogClientTrait::check_build_already_recorded`].
 ///
-/// Mirrors the server-side `CheckBuildRequest` API type field-by-field
-/// (except `locked_inputs`, which is optional on the wire but always sent),
-/// plus the catalog/package name path segments. Adding a new server-side
-/// field is then a struct-field change here, not a signature change across
-/// the trait, the [`FloxhubClient`] impl, and the mock implementation.
+/// Check the target package against its selected v2 closure and identity.
+/// The ref and directory must describe the target, not one of its inputs
+/// (see flox/floxhub#2609).
 #[derive(Debug, Clone, Copy)]
 pub struct CheckBuildQuery<'a> {
     pub catalog_name: &'a str,
@@ -204,11 +202,19 @@ pub struct CheckBuildQuery<'a> {
     pub source_rev: &'a str,
     pub nixpkgs_rev: &'a str,
     pub system: api_types::PackageSystem,
-    pub locked_inputs: &'a HashMap<String, api_types::LockedInputEntry>,
+    pub locked_inputs: &'a BTreeMap<String, api_types::LockedInputEntry>,
     /// Forwarded, uninterpreted, from the caller's process environment.
-    /// `None` for an ordinary `flox publish`, which is the normal case
-    /// rather than a gap.
-    pub factory_build_token: Option<&'a str>,
+    /// `None` for an ordinary `flox publish`.
+    pub factory_run_token: Option<&'a str>,
+    /// This package's selected root keys, identical to publish's roots.
+    pub direct_inputs: &'a [String],
+    /// The target's full upstream ref, e.g.
+    /// `refs/heads/main`; publish records this as `UserBuildPublish.ref_`.
+    pub source_ref: &'a str,
+    /// Repository-relative path to `.flox`, e.g. `.flox` or `nested/.flox`;
+    /// publish records this as
+    /// `UserBuildPublish.dot_flox_dir`.
+    pub dot_flox_dir: &'a str,
 }
 
 /// The complete catalog API interface.
@@ -269,12 +275,6 @@ pub trait CatalogClientTrait {
         package_name: impl AsRef<str> + Send + Sync,
     ) -> Result<PublishResponse, FloxhubClientError>;
 
-    /// Get all locked sources for a catalog.
-    async fn get_catalog_locked_sources(
-        &self,
-        catalog_name: impl AsRef<str> + Send + Sync,
-    ) -> Result<ResultsPage<LockedSourceItem>, FloxhubClientError>;
-
     /// Look up and lock build inputs for one or more grouped reference sets in
     /// a single batched request (POST /build-inputs/lookup).
     async fn build_inputs_lookup(
@@ -290,13 +290,39 @@ pub trait CatalogClientTrait {
         original_url: impl AsRef<str> + Send + Sync,
     ) -> Result<(), FloxhubClientError>;
 
+    /// Archive a package in a user catalog, recording an optional reason and
+    /// replacement.
+    ///
+    /// Returns whether the package changed, which it does not when it was
+    /// already archived with the same reason and replacement.
+    async fn archive_package(
+        &self,
+        catalog_name: impl AsRef<str> + Send + Sync,
+        package_name: impl AsRef<str> + Send + Sync,
+        reason: Option<String>,
+        replacement: Option<String>,
+    ) -> Result<bool, FloxhubClientError>;
+
+    /// Unarchive a package in a user catalog.
+    ///
+    /// Returns whether the package changed, which it does not when it was
+    /// not archived.
+    async fn unarchive_package(
+        &self,
+        catalog_name: impl AsRef<str> + Send + Sync,
+        package_name: impl AsRef<str> + Send + Sync,
+    ) -> Result<bool, FloxhubClientError>;
+
     /// Publish a build of a user package.
+    ///
+    /// Returns a [`PublishReceipt`] carrying any warnings the server
+    /// returned.
     async fn publish_build(
         &self,
         catalog_name: impl AsRef<str> + Send + Sync,
         package_name: impl AsRef<str> + Send + Sync,
         build_info: &UserBuildPublish,
-    ) -> Result<(), FloxhubClientError>;
+    ) -> Result<PublishReceipt, FloxhubClientError>;
 
     /// Get store info for a list of derivations.
     async fn get_store_info(
@@ -547,6 +573,12 @@ impl CatalogClientTrait for FloxhubClient {
         attr_path: impl AsRef<str> + Send + Sync,
     ) -> Result<PackageDetails, VersionsError> {
         let attr_path = attr_path.as_ref();
+        // The deprecation belongs to the pkg-path, not to a page: the server
+        // takes it from the first row before paginating
+        // (catalog_server/db/catalog_db.py, `show_packages`), so the first
+        // page's is enough.
+        let deprecation = std::sync::Mutex::new(None);
+        let deprecation_ref = &deprecation;
         let stream = make_depaging_stream(
             |page_number, page_size| async move {
                 let response = self
@@ -569,6 +601,10 @@ impl CatalogClientTrait for FloxhubClient {
                     })?;
 
                 let packages = response.into_inner();
+                if page_number == 0 {
+                    *deprecation_ref.lock().expect("deprecation lock poisoned") =
+                        packages.deprecation;
+                }
 
                 Ok::<_, VersionsError>((packages.total_count, packages.items))
             },
@@ -576,41 +612,13 @@ impl CatalogClientTrait for FloxhubClient {
         );
 
         let (count, results) = collect_search_results(stream, None).await?;
-        let search_results = PackageDetails { results, count };
+        let search_results = PackageDetails {
+            results,
+            count,
+            deprecation: deprecation.into_inner().expect("deprecation lock poisoned"),
+        };
 
         Ok(search_results)
-    }
-
-    async fn get_catalog_locked_sources(
-        &self,
-        catalog_name: impl AsRef<str> + Send + Sync,
-    ) -> Result<ResultsPage<LockedSourceItem>, FloxhubClientError> {
-        let catalog_name = catalog_name.as_ref();
-        tracing::debug!(catalog_name, "fetching locked sources");
-
-        let stream = make_depaging_stream(
-            |page_number, page_size| async move {
-                let catalog_name_api = str_to_catalog_name(catalog_name)?;
-                let response = self
-                    .catalog
-                    .get_catalog_locked_sources_api_v1_catalog_catalogs_catalog_name_locked_sources_get(
-                        &catalog_name_api,
-                        Some(page_number),
-                        Some(page_size),
-                    )
-                    .await
-                    .map_api_error()
-                    .await?
-                    .into_inner();
-
-                Ok::<_, FloxhubClientError>((response.total_count, response.items))
-            },
-            RESPONSE_PAGE_SIZE,
-        );
-
-        let (count, results) = collect_all_results(stream).await?;
-
-        Ok(ResultsPage { results, count })
     }
 
     async fn build_inputs_lookup(
@@ -675,15 +683,71 @@ impl CatalogClientTrait for FloxhubClient {
         Ok(())
     }
 
+    async fn archive_package(
+        &self,
+        catalog_name: impl AsRef<str> + Send + Sync,
+        package_name: impl AsRef<str> + Send + Sync,
+        reason: Option<String>,
+        replacement: Option<String>,
+    ) -> Result<bool, FloxhubClientError> {
+        let catalog = str_to_catalog_name(catalog_name)?;
+        let package = str_to_package_name(package_name)?;
+        let invalid = |field: &str, err: api_types::error::ConversionError| {
+            FloxhubClientError::APIError(APIError::InvalidRequest(format!(
+                "{field} does not meet API requirements: {err}."
+            )))
+        };
+        let body = api_types::ArchiveRequest {
+            message: reason
+                .map(api_types::Message::try_from)
+                .transpose()
+                .map_err(|err| invalid("reason", err))?,
+            replacement: replacement
+                .map(api_types::Replacement::try_from)
+                .transpose()
+                .map_err(|err| invalid("replacement", err))?,
+        };
+        let response = self
+            .catalog
+            .archive_catalog_package_api_v1_catalog_catalogs_catalog_name_packages_package_name_archive_put(
+                &catalog,
+                &package,
+                Some(&body),
+            )
+            .await
+            .map_api_error()
+            .await?;
+        Ok(response.into_inner().changed)
+    }
+
+    async fn unarchive_package(
+        &self,
+        catalog_name: impl AsRef<str> + Send + Sync,
+        package_name: impl AsRef<str> + Send + Sync,
+    ) -> Result<bool, FloxhubClientError> {
+        let catalog = str_to_catalog_name(catalog_name)?;
+        let package = str_to_package_name(package_name)?;
+        let response = self
+            .catalog
+            .unarchive_catalog_package_api_v1_catalog_catalogs_catalog_name_packages_package_name_archive_delete(
+                &catalog,
+                &package,
+            )
+            .await
+            .map_api_error()
+            .await?;
+        Ok(response.into_inner().changed)
+    }
+
     async fn publish_build(
         &self,
         catalog_name: impl AsRef<str> + Send + Sync,
         package_name: impl AsRef<str> + Send + Sync,
         build_info: &UserBuildPublish,
-    ) -> Result<(), FloxhubClientError> {
+    ) -> Result<PublishReceipt, FloxhubClientError> {
         let catalog = str_to_catalog_name(catalog_name)?;
         let package = str_to_package_name(package_name)?;
-        self.catalog
+        let response = self.catalog
             .create_package_build_api_v1_catalog_catalogs_catalog_name_packages_package_name_builds_post(
                 &catalog, &package, build_info,
             )
@@ -691,7 +755,7 @@ impl CatalogClientTrait for FloxhubClient {
             .map_api_error()
             .await
             .map_err(FloxhubClientError::classify_publish_error)?;
-        Ok(())
+        Ok(response.into_inner().into())
     }
 
     async fn get_store_info(
@@ -748,13 +812,18 @@ impl CatalogClientTrait for FloxhubClient {
     ) -> Result<CheckBuildResponse, FloxhubClientError> {
         let catalog = str_to_catalog_name(query.catalog_name)?;
         let package = str_to_package_name(query.package_name)?;
+        // Keep the public query ordered for deterministic projections; only
+        // the generated wire request needs the server's HashMap.
         let body = api_types::CheckBuildRequest {
-            factory_build_token: query.factory_build_token.map(str::to_string),
+            factory_run_token: query.factory_run_token.map(str::to_string),
             source_url: query.source_url.to_string(),
             source_rev: query.source_rev.to_string(),
             nixpkgs_rev: query.nixpkgs_rev.to_string(),
             system: query.system,
-            locked_inputs: Some(query.locked_inputs.clone()),
+            locked_inputs: Some(query.locked_inputs.clone().into_iter().collect()),
+            direct_inputs: Some(query.direct_inputs.to_vec()),
+            source_ref: Some(query.source_ref.to_string()),
+            dot_flox_dir: Some(query.dot_flox_dir.to_string()),
         };
         self.catalog
             .check_build_api_v1_catalog_catalogs_catalog_name_packages_package_name_check_build_post(
@@ -779,7 +848,7 @@ pub fn str_to_catalog_name(
 ) -> Result<api_types::CatalogName, FloxhubClientError> {
     api_types::CatalogName::from_str(name.as_ref()).map_err(|_e| {
         FloxhubClientError::APIError(APIError::InvalidRequest(format!(
-            "catalog name {} does not meet API requirements.",
+            "catalog name '{}' does not meet API requirements.",
             name.as_ref()
         )))
     })
@@ -791,7 +860,7 @@ pub fn str_to_package_name(
 ) -> Result<api_types::PackageName, FloxhubClientError> {
     api_types::PackageName::from_str(name.as_ref()).map_err(|_e| {
         FloxhubClientError::APIError(APIError::InvalidRequest(format!(
-            "package name {} does not meet API requirements.",
+            "package name '{}' does not meet API requirements.",
             name.as_ref()
         )))
     })
@@ -1086,7 +1155,186 @@ pub mod tests {
     use super::test_helpers::client_config;
     use super::*;
     use crate::auth::test_helpers::FAKE_EXPIRED_TOKEN;
+    use crate::types::{DeprecationInfo, DeprecationKind};
     const SENTRY_TRACE_HEADER: &str = "sentry-trace";
+
+    #[tokio::test]
+    async fn lookup_reads_not_lockable_from_http_response() {
+        let server = MockServer::start_async().await;
+        let mock = server.mock(|when, then| {
+            when.method("POST")
+                .path("/api/v1/catalog/build-inputs/lookup")
+                .json_body(
+                    json!({"groups": [{"key": "default", "references": ["nixpkgs.hello"]}]}),
+                );
+            then.status(200).json_body(json!({
+                "version": 1,
+                "groups": {"default": {
+                    "lock": {}, "matched": {}, "unresolvable": [],
+                    "not_lockable": {"nixpkgs.hello": {"kind": "base_catalog"}}
+                }}
+            }));
+        });
+        let client = FloxhubClient::new(client_config(server.base_url().as_str())).unwrap();
+        let request: BuildInputsLookupRequest = serde_json::from_value(json!({
+            "groups": [{"key": "default", "references": ["nixpkgs.hello"]}],
+        }))
+        .unwrap();
+
+        let response = client.build_inputs_lookup(request).await.unwrap();
+        mock.assert();
+        assert_eq!(response.version, 1);
+        assert_eq!(
+            response.groups["default"].not_lockable["nixpkgs.hello"].kind,
+            "base_catalog"
+        );
+    }
+
+    #[tokio::test]
+    async fn lookup_defaults_absent_envelope_version() {
+        let server = MockServer::start_async().await;
+        let mock = server.mock(|when, then| {
+            when.method("POST")
+                .path("/api/v1/catalog/build-inputs/lookup");
+            then.status(200).json_body(json!({"groups": {"default": {
+                "lock": {}, "matched": {}, "unresolvable": [], "not_lockable": {}
+            }}}));
+        });
+        let client = FloxhubClient::new(client_config(server.base_url().as_str())).unwrap();
+        let request: BuildInputsLookupRequest = serde_json::from_value(json!({
+            "groups": [{"key": "default", "references": ["nixpkgs.hello"]}],
+        }))
+        .unwrap();
+        let response = client.build_inputs_lookup(request).await.unwrap();
+        assert_eq!(response.version, 1);
+        mock.assert();
+    }
+
+    /// A catalog that reports where a package is available adds `stability`
+    /// and `available_stabilities` to a message's context; one that doesn't
+    /// leaves them out. `not_on_current_stability` is only meaningful with
+    /// them, and reads as `not_in_catalog` without.
+    #[tokio::test]
+    async fn resolve_response_reads_stability_availability() {
+        let json_response = json!({ "items": [{
+            "name": "group",
+            "page": null,
+            "messages": [
+                {
+                    "type": "version_not_found",
+                    "level": "error",
+                    "message": "no 3.12 at lts",
+                    "context": {
+                        "attr_path": "python3",
+                        "install_id": "python3",
+                        "system": "x86_64-linux",
+                        "stability": "lts",
+                        "available_stabilities": "stable,staging,unstable",
+                    },
+                },
+                {
+                    "type": "attr_path_not_found.not_on_current_stability",
+                    "level": "error",
+                    "message": "hello is not at lts",
+                    "context": {
+                        "attr_path": "hello",
+                        "install_id": "hello",
+                        "stability": "lts",
+                        "available_stabilities": "unstable",
+                    },
+                },
+                {
+                    "type": "attr_path_not_found.not_on_current_stability",
+                    "level": "error",
+                    "message": "no context",
+                    "context": {
+                        "attr_path": "hello",
+                        "install_id": "hello",
+                    },
+                },
+                {
+                    "type": "attr_path_not_found.not_in_catalog",
+                    "level": "error",
+                    "message": "no nope",
+                    "context": {
+                        "attr_path": "nope",
+                        "install_id": "nope",
+                    },
+                },
+                {
+                    "type": "version_not_found",
+                    "level": "error",
+                    "message": "no 3.12",
+                    "context": {
+                        "attr_path": "python3",
+                        "install_id": "python3",
+                        "system": "x86_64-linux",
+                    },
+                },
+            ],
+        }]});
+        let server = MockServer::start_async().await;
+        let mock = server.mock(|_when, then| {
+            then.status(200).json_body(json_response);
+        });
+        let client = FloxhubClient::new(client_config(server.base_url().as_str())).unwrap();
+
+        let res = client
+            .resolve(vec![PackageGroup {
+                name: "group".to_string(),
+                descriptors: vec![],
+                stability: None,
+            }])
+            .await
+            .unwrap();
+
+        let lts = |available: &[&str]| StabilityAvailability {
+            stability: "lts".to_string(),
+            available: available.iter().map(|s| s.to_string()).collect(),
+        };
+        assert_eq!(res[0].msgs, vec![
+            ResolutionMessage::VersionNotFound(MsgVersionNotFound {
+                level: MessageLevel::Error,
+                msg: "no 3.12 at lts".to_string(),
+                attr_path: "python3".to_string(),
+                install_id: "python3".to_string(),
+                system: "x86_64-linux".to_string(),
+                stability_availability: Some(lts(&["stable", "staging", "unstable"])),
+            }),
+            ResolutionMessage::AttrPathNotFoundNotOnCurrentStability(
+                MsgAttrPathNotFoundNotOnCurrentStability {
+                    level: MessageLevel::Error,
+                    msg: "hello is not at lts".to_string(),
+                    attr_path: "hello".to_string(),
+                    install_id: "hello".to_string(),
+                    stability_availability: lts(&["unstable"]),
+                }
+            ),
+            // `not_on_current_stability` without stabilities is read as
+            // `not_in_catalog`, keeping the catalog's message.
+            ResolutionMessage::AttrPathNotFoundNotInCatalog(MsgAttrPathNotFoundNotInCatalog {
+                level: MessageLevel::Error,
+                msg: "no context".to_string(),
+                attr_path: "hello".to_string(),
+                install_id: "hello".to_string(),
+            }),
+            ResolutionMessage::AttrPathNotFoundNotInCatalog(MsgAttrPathNotFoundNotInCatalog {
+                level: MessageLevel::Error,
+                msg: "no nope".to_string(),
+                attr_path: "nope".to_string(),
+                install_id: "nope".to_string(),
+            }),
+            ResolutionMessage::VersionNotFound(MsgVersionNotFound {
+                level: MessageLevel::Error,
+                msg: "no 3.12".to_string(),
+                attr_path: "python3".to_string(),
+                install_id: "python3".to_string(),
+                system: "x86_64-linux".to_string(),
+                stability_availability: None,
+            }),
+        ]);
+        mock.assert();
+    }
 
     #[tokio::test]
     async fn resolve_response_with_new_message_type() {
@@ -1502,6 +1750,62 @@ pub mod tests {
         assert!(res.is_ok(), "Expected successful response, got: {:?}", res);
     }
 
+    /// The deprecation the catalog reports for a pkg-path is passed on with
+    /// its builds.
+    #[tokio::test]
+    async fn package_versions_returns_the_deprecation() {
+        let server = MockServer::start_async().await;
+
+        let mock = server.mock(|_, then| {
+            then.status(200)
+                .header("content-type", "application/json")
+                .json_body(json!({
+                    "items": [],
+                    "total_count": 0,
+                    "deprecation": {
+                        "kind": "removed",
+                        "message": "php81 is EOL",
+                        "replacement": null,
+                    },
+                }));
+        });
+
+        let client = FloxhubClient::new(client_config(server.base_url().as_str())).unwrap();
+        let details = client.package_versions("php81").await.unwrap();
+
+        mock.assert();
+        assert_eq!(details, PackageDetails {
+            results: vec![],
+            count: Some(0),
+            deprecation: Some(DeprecationInfo {
+                kind: DeprecationKind::Removed,
+                message: Some("php81 is EOL".to_string()),
+                replacement: None,
+            }),
+        });
+    }
+
+    #[tokio::test]
+    async fn package_versions_without_deprecation() {
+        let server = MockServer::start_async().await;
+
+        let mock = server.mock(|_, then| {
+            then.status(200)
+                .header("content-type", "application/json")
+                .json_body(json!({"items": [], "total_count": 0, "deprecation": null}));
+        });
+
+        let client = FloxhubClient::new(client_config(server.base_url().as_str())).unwrap();
+        let details = client.package_versions("pkg").await.unwrap();
+
+        mock.assert();
+        assert_eq!(details, PackageDetails {
+            results: vec![],
+            count: Some(0),
+            deprecation: None,
+        });
+    }
+
     // region: Error response handling
     //
     // Client errors and response error handling of the progenitor generated client
@@ -1712,16 +2016,32 @@ pub mod tests {
 
     const CHECK_BUILD_PATH: &str = "/api/v1/catalog/catalogs/myorg/packages/mypkg/check-build";
 
-    /// locked_inputs (non-empty map) is serialised into the check-build request
-    /// body so the server can perform a closure-aware dedup match.
+    fn check_build_query<'a>(
+        source_url: &'a Url,
+        locked_inputs: &'a BTreeMap<String, api_types::LockedInputEntry>,
+        direct_inputs: &'a [String],
+    ) -> CheckBuildQuery<'a> {
+        CheckBuildQuery {
+            catalog_name: "myorg",
+            package_name: "mypkg",
+            source_url,
+            source_rev: "deadbeef",
+            nixpkgs_rev: "cafebabe",
+            system: api_types::PackageSystem::X8664Linux,
+            locked_inputs,
+            factory_run_token: None,
+            direct_inputs,
+            source_ref: "refs/heads/main",
+            dot_flox_dir: ".flox",
+        }
+    }
+
     #[tokio::test]
-    async fn check_build_sends_locked_inputs() {
+    async fn check_build_sends_closure_and_target_identity() {
         use catalog_api_v1::types as api_types;
 
         let server = MockServer::start_async().await;
         let mock = server.mock(|when, then| {
-            // Verify key fields are present; inputs=null is omitted by
-            // skip_serializing_if so we don't assert on it here.
             when.method("POST")
                 .path(CHECK_BUILD_PATH)
                 .json_body_includes(
@@ -1731,9 +2051,15 @@ pub mod tests {
                                 "catalog": "nixpkgs",
                                 "attr_path": ["hello"],
                                 "build_type": "manifest",
-                                "locked_inputs_hash": "sha256:aabbcc"
+                                "locked_inputs_hash": "sha256:aabbcc",
+                                "version": null,
+                                "build": null
                             }
-                        }
+                        },
+                        "direct_inputs": ["dep-key"],
+                        "factory_run_token": "factory:abc123",
+                        "source_ref": "refs/heads/release",
+                        "dot_flox_dir": "nested/.flox"
                     })
                     .to_string(),
                 );
@@ -1755,69 +2081,63 @@ pub mod tests {
                 rev: "abc123".to_string(),
                 ref_: "main".to_string(),
                 dir: ".".to_string(),
+                extra: BTreeMap::new(),
             },
             inputs: None,
             locked_inputs_hash: "sha256:aabbcc".to_string(),
+            version: None,
+            build: None,
         };
-        let mut locked_inputs = HashMap::new();
+        let mut locked_inputs = BTreeMap::new();
         locked_inputs.insert("dep-key".to_string(), entry);
+        let direct_inputs = vec!["dep-key".to_string()];
+        let source_url: Url = "https://example.com/repo".parse().unwrap();
 
-        let result = client
-            .check_build_already_recorded(CheckBuildQuery {
-                catalog_name: "myorg",
-                package_name: "mypkg",
-                source_url: &"https://example.com/repo".parse().unwrap(),
-                source_rev: "deadbeef",
-                nixpkgs_rev: "cafebabe",
-                system: api_types::PackageSystem::X8664Linux,
-                locked_inputs: &locked_inputs,
-                factory_build_token: None,
-            })
-            .await;
+        let mut query = check_build_query(&source_url, &locked_inputs, &direct_inputs);
+        query.source_ref = "refs/heads/release";
+        query.dot_flox_dir = "nested/.flox";
+        query.factory_run_token = Some("factory:abc123");
+        let result = client.check_build_already_recorded(query).await;
 
         mock.assert();
         assert_eq!(result.expect("expected Ok"), CheckBuildResponse {
             already_published: false,
+            lineage_changed: false,
             published_at: None,
+            registered_source: None,
             source_rev: None,
             source_rev_date: None,
         });
     }
 
-    /// An empty locked_inputs map serialises as `{}` (not omitted).
+    /// Empty roots must still be present to select v2 on the server.
     #[tokio::test]
-    async fn check_build_sends_empty_locked_inputs_as_object() {
-        use catalog_api_v1::types as api_types;
-
+    async fn check_build_sends_empty_locked_inputs_and_direct_inputs() {
         let server = MockServer::start_async().await;
         let mock = server.mock(|when, then| {
             when.method("POST")
                 .path(CHECK_BUILD_PATH)
-                .json_body_includes(json!({ "locked_inputs": {} }).to_string());
+                .json_body_includes(
+                    json!({ "locked_inputs": {}, "direct_inputs": [] }).to_string(),
+                );
             then.status(200).json_body(json!({
                 "already_published": false
             }));
         });
 
         let client = FloxhubClient::new(client_config(server.base_url().as_str())).unwrap();
+        let source_url: Url = "https://example.com/repo".parse().unwrap();
 
         let result = client
-            .check_build_already_recorded(CheckBuildQuery {
-                catalog_name: "myorg",
-                package_name: "mypkg",
-                source_url: &"https://example.com/repo".parse().unwrap(),
-                source_rev: "deadbeef",
-                nixpkgs_rev: "cafebabe",
-                system: api_types::PackageSystem::X8664Linux,
-                locked_inputs: &HashMap::new(),
-                factory_build_token: None,
-            })
+            .check_build_already_recorded(check_build_query(&source_url, &BTreeMap::new(), &[]))
             .await;
 
         mock.assert();
         assert_eq!(result.expect("expected Ok"), CheckBuildResponse {
             already_published: false,
+            lineage_changed: false,
             published_at: None,
+            registered_source: None,
             source_rev: None,
             source_rev_date: None,
         });
@@ -1826,8 +2146,6 @@ pub mod tests {
     /// already_published=true → Ok with all provenance fields populated.
     #[tokio::test]
     async fn check_build_returns_already_published_true() {
-        use catalog_api_v1::types as api_types;
-
         let server = MockServer::start_async().await;
         let mock = server.mock(|when, then| {
             when.method("POST").path(CHECK_BUILD_PATH);
@@ -1839,18 +2157,10 @@ pub mod tests {
         });
 
         let client = FloxhubClient::new(client_config(server.base_url().as_str())).unwrap();
+        let source_url: Url = "https://example.com/repo".parse().unwrap();
 
         let result = client
-            .check_build_already_recorded(CheckBuildQuery {
-                catalog_name: "myorg",
-                package_name: "mypkg",
-                source_url: &"https://example.com/repo".parse().unwrap(),
-                source_rev: "deadbeef",
-                nixpkgs_rev: "cafebabe",
-                system: api_types::PackageSystem::X8664Linux,
-                locked_inputs: &HashMap::new(),
-                factory_build_token: None,
-            })
+            .check_build_already_recorded(check_build_query(&source_url, &BTreeMap::new(), &[]))
             .await;
 
         mock.assert();
@@ -1866,8 +2176,6 @@ pub mod tests {
     /// A 5xx error from the server is returned as Err, not panicked or swallowed.
     #[tokio::test]
     async fn check_build_server_error_returns_err() {
-        use catalog_api_v1::types as api_types;
-
         let server = MockServer::start_async().await;
         let mock = server.mock(|when, then| {
             when.method("POST").path(CHECK_BUILD_PATH);
@@ -1875,18 +2183,10 @@ pub mod tests {
         });
 
         let client = FloxhubClient::new(client_config(server.base_url().as_str())).unwrap();
+        let source_url: Url = "https://example.com/repo".parse().unwrap();
 
         let result = client
-            .check_build_already_recorded(CheckBuildQuery {
-                catalog_name: "myorg",
-                package_name: "mypkg",
-                source_url: &"https://example.com/repo".parse().unwrap(),
-                source_rev: "deadbeef",
-                nixpkgs_rev: "cafebabe",
-                system: api_types::PackageSystem::X8664Linux,
-                locked_inputs: &HashMap::new(),
-                factory_build_token: None,
-            })
+            .check_build_already_recorded(check_build_query(&source_url, &BTreeMap::new(), &[]))
             .await;
 
         mock.assert();
@@ -1894,16 +2194,16 @@ pub mod tests {
     }
 
     // ---------------------------------------------------------------------------
-    // factory_build_token: forwarded uninterpreted on check-build and
+    // factory_run_token: forwarded uninterpreted on check-build and
     // publish, omitted rather than sent null when absent.
     // ---------------------------------------------------------------------------
 
     const PUBLISH_PATH: &str = "/api/v1/catalog/catalogs/myorg/packages/mypkg/builds";
 
     /// A structurally valid [`UserBuildPublish`] for wire-shape tests. Every
-    /// field but `factory_build_token` is an arbitrary value satisfying the
+    /// field but `factory_run_token` is an arbitrary value satisfying the
     /// schema.
-    fn minimal_build_info(factory_build_token: Option<&str>) -> UserBuildPublish {
+    fn minimal_build_info(factory_run_token: Option<&str>) -> UserBuildPublish {
         use catalog_api_v1::types as api_types;
 
         UserBuildPublish {
@@ -1927,8 +2227,10 @@ pub mod tests {
                 unfree: None,
                 version: None,
             },
+            direct_inputs: None,
             dot_flox_dir: ".flox".to_string(),
-            factory_build_token: factory_build_token.map(str::to_string),
+            expected_registered_source: None,
+            factory_run_token: factory_run_token.map(str::to_string),
             locked_base_catalog_url: None,
             locked_inputs: None,
             narinfos: None,
@@ -1949,12 +2251,12 @@ pub mod tests {
     /// wire covers both; omission is proven separately by the four
     /// existing publish cassettes replaying byte-identical.
     #[tokio::test]
-    async fn publish_build_includes_factory_build_token_when_present() {
+    async fn publish_build_includes_factory_run_token_when_present() {
         let server = MockServer::start_async().await;
         let mock = server.mock(|when, then| {
             when.method("POST")
                 .path(PUBLISH_PATH)
-                .json_body_includes(json!({ "factory_build_token": "factory:abc123" }).to_string());
+                .json_body_includes(json!({ "factory_run_token": "factory:abc123" }).to_string());
             then.status(200).json_body(json!({}));
         });
 
@@ -1967,5 +2269,79 @@ pub mod tests {
             .expect("expected Ok");
 
         mock.assert();
+    }
+
+    const ARCHIVE_PATH: &str = "/api/v1/catalog/catalogs/myorg/packages/mypkg/archive";
+
+    #[tokio::test]
+    async fn archive_package_sends_only_the_given_values() {
+        for (reason, replacement, body) in [
+            (None, None, json!({})),
+            (Some("superseded"), None, json!({ "message": "superseded" })),
+            (
+                None,
+                Some("neworg/mypkg"),
+                json!({ "replacement": "neworg/mypkg" }),
+            ),
+            (None, Some("hello"), json!({ "replacement": "hello" })),
+            (
+                Some("superseded"),
+                Some("neworg/mypkg"),
+                json!({ "message": "superseded", "replacement": "neworg/mypkg" }),
+            ),
+        ] {
+            let server = MockServer::start_async().await;
+            let mock = server.mock(|when, then| {
+                when.method("PUT")
+                    .path(ARCHIVE_PATH)
+                    .json_body(body.clone());
+                then.status(200).json_body(json!({ "changed": true }));
+            });
+            let client = FloxhubClient::new(client_config(server.base_url().as_str())).unwrap();
+
+            let changed = client
+                .archive_package(
+                    "myorg",
+                    "mypkg",
+                    reason.map(str::to_string),
+                    replacement.map(str::to_string),
+                )
+                .await
+                .unwrap();
+
+            mock.assert();
+            assert!(changed, "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn archive_package_rejects_values_over_the_api_limits() {
+        for (reason, replacement, expected) in [
+            (
+                "a".repeat(1025),
+                "hello".to_string(),
+                "Invalid Request: reason does not meet API requirements: longer than 1024 characters.",
+            ),
+            (
+                "superseded".to_string(),
+                "a".repeat(257),
+                "Invalid Request: replacement does not meet API requirements: longer than 256 characters.",
+            ),
+        ] {
+            let server = MockServer::start_async().await;
+            let mock = server.mock(|when, then| {
+                when.method("PUT").path(ARCHIVE_PATH);
+                then.status(200).json_body(json!({ "changed": true }));
+            });
+            let client = FloxhubClient::new(client_config(server.base_url().as_str())).unwrap();
+
+            let result = client
+                .archive_package("myorg", "mypkg", Some(reason), Some(replacement))
+                .await
+                .map_err(|err| err.to_string());
+
+            mock.assert_calls(0);
+            assert_eq!(result, Err(expected.to_string()));
+        }
     }
 }

@@ -9,13 +9,19 @@ use tracing::{debug, instrument};
 
 mod analyze;
 mod attr_path;
+mod deep_overrides;
 mod error;
 mod graph;
 
 pub(crate) use attr_path::AttrPath;
 pub use attr_path::InvalidAttrPath;
+pub use deep_overrides::deep_override_attr_paths_in;
 pub use error::{ImportSite, ScanError};
 use graph::PackageGraph;
+pub(crate) use graph::package_file;
+
+// Must match the pinned base in package-builder/nef/lib/instantiate.nix.
+const BASE_CATALOG_NAME: &str = "nixpkgs";
 
 /// A single catalog attribute-path reference discovered by the scanner,
 /// e.g. `catalogs.myorg.toolkit.readVersion`. Where the walker could not
@@ -56,18 +62,20 @@ pub(crate) enum InvalidCatalogRefKind {
 }
 
 impl CatalogRef {
+    /// Whether this reference names the base catalog supplied by the builder.
+    pub fn is_base(&self) -> bool {
+        self.0.attribute_names()[1] == BASE_CATALOG_NAME
+    }
+
     /// The path this reference locks. Crate-internal: a reference is a
     /// [Display] value to consumers, and the wire form is built from it here.
     pub(crate) fn path(&self) -> &AttrPath {
         &self.0
     }
 
-    /// The catalog-relative rendering of this reference: the path with its
-    /// root dropped, dot-joined — the form the catalog server's lookup
-    /// request takes. NOTE: this is not how a lock's `direct_catalog_inputs`
-    /// is keyed; the server keys results canonically as
-    /// `<catalog>/<attr-path>` (see the `matched` map, which relates the two
-    /// namespaces).
+    /// Render a reference for lookup as `<catalog>.<attr-path>`.
+    /// Lock keys instead use `<catalog>/<attr-path>`; the response's `matched`
+    /// map relates the two namespaces.
     pub(crate) fn wire_key(&self) -> String {
         // A reference always has a root to drop; that is what makes it one.
         self.0
@@ -223,10 +231,7 @@ mod tests {
     use std::{assert_matches, fs};
 
     use super::*;
-
-    fn set(items: &[&str]) -> BTreeSet<CatalogRef> {
-        items.iter().map(|s| CatalogRef::new_unchecked(s)).collect()
-    }
+    use crate::test_helpers::references;
 
     #[test]
     fn catalog_ref_rejects_references_that_cannot_resolve() {
@@ -348,7 +353,7 @@ mod tests {
         // turn it into a failure.
         let base_dir = Path::new("test_data/catalog_refs");
         let got = scan_package(base_dir, Path::new("nixpkgs-arg.nix")).unwrap();
-        assert_eq!(got, set(&["catalogs.myorg.toolkit.readVersion"]));
+        assert_eq!(got, references(&["catalogs.myorg.toolkit.readVersion"]));
     }
 
     #[test]
@@ -359,7 +364,7 @@ mod tests {
         let got = scan_package(base_dir, Path::new("pkg-a.nix")).unwrap();
         assert_eq!(
             got,
-            set(&[
+            references(&[
                 "catalogs.myorg.toolkit.readVersion",
                 "catalogs.myorg.python3Packages.alpha-lib",
             ])
@@ -374,7 +379,7 @@ mod tests {
         let got = scan_package_with_roots(base_dir, Path::new("main.nix"), ["inputs"]).unwrap();
         assert_eq!(
             got,
-            set(&[
+            references(&[
                 "inputs.nixpkgs.lib",
                 "inputs.devtools-flake.packages.default",
             ])
@@ -390,7 +395,7 @@ mod tests {
         let got = scan_package(base_dir, Path::new("dep-entry-wrapped.nix")).unwrap();
         assert_eq!(
             got,
-            set(&[
+            references(&[
                 "catalogs.myorg.toolkit.readVersion",
                 "catalogs.myorg.python3Packages.alpha-lib",
             ])
@@ -406,7 +411,7 @@ mod tests {
         let got = scan_package(base_dir, Path::new("dep-entry.nix")).unwrap();
         assert_eq!(
             got,
-            set(&[
+            references(&[
                 "catalogs.myorg.toolkit.readVersion",
                 "catalogs.myorg.python3Packages.alpha-lib",
             ])
@@ -425,7 +430,7 @@ mod tests {
         let got = scan_package(base_dir, Path::new("entry.nix")).unwrap();
         assert_eq!(
             got,
-            set(&["catalogs.myorg.direct", "catalogs.myorg.helper-ref"]),
+            references(&["catalogs.myorg.direct", "catalogs.myorg.helper-ref"]),
         );
     }
 
@@ -441,7 +446,7 @@ mod tests {
     fn scan_package_follows_alias_to_pkgset_member() {
         let base_dir = Path::new("test_data/catalog_refs/pkgset-member-alias");
         let got = scan_package(base_dir, Path::new("isdr-zk-client.nix")).unwrap();
-        assert_eq!(got, set(&["catalogs.myorg.toolkit.readVersion"]));
+        assert_eq!(got, references(&["catalogs.myorg.toolkit.readVersion"]));
     }
 
     /// A nested file as the scan target resolves dependency_args against the root.
@@ -455,7 +460,7 @@ mod tests {
         let got = scan_package(base_dir, Path::new("foo/bar.nix")).unwrap();
         assert_eq!(
             got,
-            set(&["catalogs.myorg.bar-own", "catalogs.myorg.top-src"]),
+            references(&["catalogs.myorg.bar-own", "catalogs.myorg.top-src"]),
         );
     }
 
@@ -471,7 +476,7 @@ mod tests {
         let got = scan_package(base_dir, Path::new("top.nix")).unwrap();
         assert_eq!(
             got,
-            set(&["catalogs.myorg.widget-src", "catalogs.myorg.helper-lib-src"]),
+            references(&["catalogs.myorg.widget-src", "catalogs.myorg.helper-lib-src"]),
         );
     }
 

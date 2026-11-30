@@ -22,14 +22,13 @@ use floxhub_client::{
     FloxhubClientConfig,
     FloxhubClientError,
     FloxhubMockMode,
-    LockedSourceItem,
     PackageDetails,
     PackageGroup,
     PackageSystem,
+    PublishReceipt,
     PublishResponse,
     ResolveError,
     ResolvedPackageGroup,
-    ResultsPage,
     SearchError,
     SearchLimit,
     SearchResults,
@@ -245,6 +244,7 @@ impl CatalogClientTrait for MockClient {
             Some(Response::Packages(PackageDetails {
                 results: _,
                 count: Some(0),
+                ..
             })) => Ok(SearchResults {
                 results: vec![],
                 count: Some(0),
@@ -344,7 +344,7 @@ impl CatalogClientTrait for MockClient {
         _catalog_name: impl AsRef<str> + Send + Sync,
         _package_name: impl AsRef<str> + Send + Sync,
         build_info: &UserBuildPublish,
-    ) -> Result<(), FloxhubClientError> {
+    ) -> Result<PublishReceipt, FloxhubClientError> {
         *self
             .last_publish_build_info
             .lock()
@@ -355,7 +355,7 @@ impl CatalogClientTrait for MockClient {
             .expect("couldn't acquire mock lock")
             .pop_front();
         match mock_resp {
-            Some(Response::PublishBuild) => Ok(()),
+            Some(Response::PublishBuild) => Ok(PublishReceipt::default()),
             // We don't need to test errors at the moment
             _ => panic!("expected create package response, found {:?}", &mock_resp),
         }
@@ -416,13 +416,6 @@ impl CatalogClientTrait for MockClient {
         }
     }
 
-    async fn get_catalog_locked_sources(
-        &self,
-        _catalog_name: impl AsRef<str> + Send + Sync,
-    ) -> Result<ResultsPage<LockedSourceItem>, FloxhubClientError> {
-        unimplemented!("get_catalog_locked_sources not implemented for MockClient")
-    }
-
     async fn build_inputs_lookup(
         &self,
         _request: BuildInputsLookupRequest,
@@ -438,6 +431,24 @@ impl CatalogClientTrait for MockClient {
         _query: CheckBuildQuery<'_>,
     ) -> Result<CheckBuildResponse, FloxhubClientError> {
         unimplemented!("check_build_already_recorded is not supported in MockClient")
+    }
+
+    async fn archive_package(
+        &self,
+        _catalog_name: impl AsRef<str> + Send + Sync,
+        _package_name: impl AsRef<str> + Send + Sync,
+        _reason: Option<String>,
+        _replacement: Option<String>,
+    ) -> Result<bool, FloxhubClientError> {
+        unimplemented!("archive_package is not supported in MockClient")
+    }
+
+    async fn unarchive_package(
+        &self,
+        _catalog_name: impl AsRef<str> + Send + Sync,
+        _package_name: impl AsRef<str> + Send + Sync,
+    ) -> Result<bool, FloxhubClientError> {
+        unimplemented!("unarchive_package is not supported in MockClient")
     }
 }
 

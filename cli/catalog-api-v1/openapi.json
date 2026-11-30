@@ -207,7 +207,7 @@
           "catalog"
         ],
         "summary": "Shows available packages of a specific package",
-        "description": "Returns a list of versions for a given attr_path\n\nRequired Query Parameters:\n- **attr_path**: The attr_path, must be valid.\n\nOptional Query Parameters:\n- **page**: Optional page number for pagination (def = 0)\n- **pageSize**: Optional page size for pagination (def = 10)\n\nReturns:\n- **PackagesResult**: A list of PackageResolutionInfo and the total result count",
+        "description": "Returns a list of versions for a given attr_path\n\nRequired Query Parameters:\n- **attr_path**: The attr_path, must be valid.\n\nOptional Query Parameters:\n- **page**: Optional page number for pagination (def = 0)\n- **pageSize**: Optional page size for pagination (def = 10)\n\nReturns:\n- **PackagesResult**: A list of PackageVersionInfo and the total result count.\n  Empty, with a total count of 0, when attr_path exists but none of its\n  builds have an accepted stability. Each item's `available_stabilities`\n  lists every stability with a build of that version for that system,\n  strictest first.",
         "operationId": "packages_api_v1_catalog_packages__attr_path__get",
         "security": [
           {
@@ -252,7 +252,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A list of packages attr_path",
+            "description": "Versions of attr_path. Empty, with a total_count of 0, when attr_path exists but none of its builds have an accepted stability.",
             "content": {
               "application/json": {
                 "schema": {
@@ -262,7 +262,7 @@
             }
           },
           "404": {
-            "description": "attr_path was not found.",
+            "description": "attr_path does not exist, or is in a catalog the caller cannot read.",
             "content": {
               "application/json": {
                 "schema": {
@@ -290,7 +290,7 @@
           "catalog"
         ],
         "summary": "Resolve a list of Package Groups",
-        "description": "Resolves a list of package groups, each being a list of package descriptors.\n\nRequired Body:\n- **groups**: An object with an `items` array of PackageGroups to resolve.\n\nOptional Query Parameters:\n- **candidate_pages**: Number of additional candidate pages to return\n  (default: 0)\n\nReturns:\n- **ResolvedPackageGroups**: An object with an `items` array of\n  `ResolvedPackageGroup` items.\n\nResolution Rules:\n- Each `PackageGroup` is resolved independently.\n- Each page that has packages meeting all descriptors in the group is\n  returned.\n- The latest complete page includes full package details.\n- Additional candidate pages are returned without full details.\n\nPackageDescriptor Fields:\n- **install_id**: [required] Reference identifier for the package in the\n  manifest. Used for error messages and result correlation.\n- **attr_path**: [required] The nix attribute path to match exactly.\n- **systems**: [required] List of systems to resolve for (e.g.,\n  x86_64-linux).\n- **version**: [optional] Version constraint. Can be a literal version or\n  semver constraint. Packages whose version cannot be parsed as semver are\n  excluded when using semver constraints.\n- **derivation**: [optional] Specific derivation path to match.\n- **allow_pre_releases**: [optional] Include pre-release versions when using\n  semver constraints (default: False).\n- **allow_broken**: [optional] Include packages marked as broken\n  (default: False).\n- **allow_unfree**: [optional] Include packages with unfree licenses\n  (default: True).\n- **allow_insecure**: [optional] Include packages marked as insecure\n  (default: False).\n- **allowed_licenses**: [optional] List of acceptable license identifiers.\n- **allow_missing_builds**: [optional] Include packages without confirmed\n  build artifacts (default: False). If resolution fails with this\n  constraint, it may be relaxed with a warning message.",
+        "description": "Resolves a list of package groups, each being a list of package descriptors.\n\nRequired Body:\n- **groups**: An object with an `items` array of PackageGroups to resolve.\n\nOptional Query Parameters:\n- **candidate_pages**: Number of additional candidate pages to return\n  (default: 0)\n\nReturns:\n- **ResolvedPackageGroups**: An object with an `items` array of\n  `ResolvedPackageGroup` items.\n\nResolution Rules:\n- Each `PackageGroup` is resolved independently.\n- Each page that has packages meeting all descriptors in the group is\n  returned.\n- The latest complete page includes full package details.\n- Additional candidate pages are returned without full details.\n\nStability:\n- A group that resolves at one stability, its own or the realm default,\n  and fails with a `version_not_found` or\n  `attr_path_not_found.not_on_current_stability` message carries two more\n  context keys on that message: `stability`, the stability it resolved at,\n  and `available_stabilities`, the comma-separated stabilities, strictest\n  first, with a build the descriptor accepts. It is empty when no\n  stability has one.\n\nPackageDescriptor Fields:\n- **install_id**: [required] Reference identifier for the package in the\n  manifest. Used for error messages and result correlation.\n- **attr_path**: [required] The nix attribute path to match exactly.\n- **systems**: [required] List of systems to resolve for (e.g.,\n  x86_64-linux).\n- **version**: [optional] Version constraint. Can be a literal version or\n  semver constraint. Packages whose version cannot be parsed as semver are\n  excluded when using semver constraints.\n- **derivation**: [optional] Specific derivation path to match.\n- **allow_pre_releases**: [optional] Include pre-release versions when using\n  semver constraints (default: False).\n- **allow_broken**: [optional] Include packages marked as broken\n  (default: False).\n- **allow_unfree**: [optional] Include packages with unfree licenses\n  (default: True).\n- **allow_insecure**: [optional] Include packages marked as insecure\n  (default: False).\n- **allowed_licenses**: [optional] List of acceptable license identifiers.\n- **allow_missing_builds**: [optional] Include packages without confirmed\n  build artifacts (default: False). If resolution fails with this\n  constraint, it may be relaxed with a warning message.",
         "operationId": "resolve_api_v1_catalog_resolve_post",
         "security": [
           {
@@ -1011,6 +1011,261 @@
         }
       }
     },
+    "/api/v1/catalog/catalogs/{catalog_name}/packages/{package_name}/archive": {
+      "put": {
+        "tags": [
+          "catalogs"
+        ],
+        "summary": "Archive a package",
+        "description": "Archive a package, so new builds and name resolution stop using it\n\nArchiving an archived package with the same replacement and message\nchanges nothing. Different values are a conflict: unarchive the\npackage first.\n\nPath Parameters:\n- **catalog_name**: The name of the catalog\n- **package_name**: The name of the package\nBody Content (optional):\n- **ArchiveRequest**: The replacement and message to record\n\nReturns:\n- **PackageArchiveResponse**",
+        "operationId": "archive_catalog_package_api_v1_catalog_catalogs__catalog_name__packages__package_name__archive_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "HTTPBasic": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "catalog_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9\\-_]{3,63}$",
+              "title": "Catalog Name",
+              "name": "catalog_name",
+              "example": "mycatalog"
+            }
+          },
+          {
+            "name": "package_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9.\\-_]{1,128}$",
+              "title": "Package Name",
+              "name": "package_name",
+              "example": "curl"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Archive Request",
+                "nullable": true,
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ArchiveRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The package is in the requested state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageArchiveResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The package is in the base catalog, or is a namespace rather than a package, or the replacement was rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller cannot write to the catalog, or is not a user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The catalog or package could not be found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request parameters are invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service is temporarily unavailable, as when the package is busy with a concurrent write; retry after the Retry-After interval",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The package is already archived with a different replacement or message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "catalogs"
+        ],
+        "summary": "Unarchive a package",
+        "description": "Unarchive a package, returning it to ordinary circulation\n\nUnarchiving a package that is not archived changes nothing.\n\nPath Parameters:\n- **catalog_name**: The name of the catalog\n- **package_name**: The name of the package\n\nReturns:\n- **PackageArchiveResponse**",
+        "operationId": "unarchive_catalog_package_api_v1_catalog_catalogs__catalog_name__packages__package_name__archive_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "HTTPBasic": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "catalog_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9\\-_]{3,63}$",
+              "title": "Catalog Name",
+              "name": "catalog_name",
+              "example": "mycatalog"
+            }
+          },
+          {
+            "name": "package_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9.\\-_]{1,128}$",
+              "title": "Package Name",
+              "name": "package_name",
+              "example": "curl"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The package is in the requested state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageArchiveResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The package is in the base catalog, or is a namespace rather than a package",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller cannot write to the catalog, or is not a user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The catalog or package could not be found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request parameters are invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service is temporarily unavailable, as when the package is busy with a concurrent write; retry after the Retry-After interval",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/catalog/catalogs/{catalog_name}/packages/{package_name}/publish/info": {
       "post": {
         "tags": [
@@ -1181,7 +1436,7 @@
             }
           },
           "409": {
-            "description": "The package is registered to a different source repository or ref",
+            "description": "The package is registered to a different source repository or ref, or identical content is already published from another lineage, or its closure conflicts with an existing .flox directory",
             "content": {
               "application/json": {
                 "schema": {
@@ -1294,6 +1549,16 @@
               }
             }
           },
+          "409": {
+            "description": "Identical content is already published from another lineage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "400": {
             "description": "The build cannot be published as requested",
             "content": {
@@ -1401,13 +1666,100 @@
         }
       }
     },
+    "/api/v1/catalog/catalogs/{catalog_name}/packages/{package_name}/builds/{rev_count}": {
+      "get": {
+        "tags": [
+          "catalogs"
+        ],
+        "summary": "Get a package's builds at one revision count",
+        "description": "Get a package's builds at one revision count, with each output's\nrecorded sizes. Builds against the newest base catalog come first. Within\na base catalog, builds are ordered as the resolver prefers them.\n\nPath Parameters:\n- **catalog_name**: The name of the catalog\n- **package_name**: The name of the package\n- **rev_count**: The source revision count of the builds\n\nReturns:\n- **PackageRevisionBuilds**",
+        "operationId": "get_package_revision_builds_api_v1_catalog_catalogs__catalog_name__packages__package_name__builds__rev_count__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "HTTPBasic": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rev_count",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "title": "Rev Count"
+            }
+          },
+          {
+            "name": "catalog_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9\\-_]{3,63}$",
+              "title": "Catalog Name",
+              "name": "catalog_name",
+              "example": "mycatalog"
+            }
+          },
+          {
+            "name": "package_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9.\\-_]{1,128}$",
+              "title": "Package Name",
+              "name": "package_name",
+              "example": "curl"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The builds at the revision count, with recorded output sizes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageRevisionBuilds"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The catalog, package or build could not be found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request parameters are invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/catalog/catalogs/{catalog_name}/packages/{package_name}/check-build": {
       "post": {
         "tags": [
           "catalogs"
         ],
         "summary": "Check if a build already exists",
-        "description": "Check whether a build already exists for the given source tuple.\n\nPath Parameters:\n- **catalog_name**: The name of the catalog\n- **package_name**: The name of the package\n\nRequest Body:\n- **source_url**: Source repository URL\n- **source_rev**: Source revision\n- **nixpkgs_rev**: Nixpkgs revision used for the build\n- **system**: Target system (e.g. x86_64-linux)\n- **locked_inputs**: Optional flat map of DIRECT catalog dependencies,\n  same shape as the locked_inputs field on the publish endpoint.  The\n  check is always closure-aware \u2014 there is no hash-blind path:\n  absent/null/{} \u2192 empty closure (H(\u2205)); {\u2026} \u2192 resolved + Merkle-hashed.\n  Old clients that omit the field are accepted (no 422); they are treated\n  as publishing with an empty closure.\n\nReturns:\n- **CheckBuildResponse** with already_published=true and provenance\n  if a matching build exists, or already_published=false otherwise.",
+        "description": "Check whether a build already exists for the given source tuple.\n\nPath Parameters:\n- **catalog_name**: The name of the catalog\n- **package_name**: The name of the package\n\nRequest Body:\n- **source_url**: Source repository URL\n- **source_rev**: Source revision\n- **nixpkgs_rev**: Nixpkgs revision used for the build\n- **system**: Target system (e.g. x86_64-linux)\n- **locked_inputs**, **direct_inputs**: the same mode-selecting pair as\n  the publish endpoint (build_lock.uses_v2_closure_contract): absent/null\n  direct_inputs is legacy, which always answers\n  already_published=false. Any list,\n  including [], selects v2: locked_inputs must hold the complete\n  closure, which is validated and walked the same way as publish; a\n  well-shaped but unresolvable closure is an advisory miss, never a\n  hard failure.\n- **source_ref**, **dot_flox_dir**: identify the package under check,\n  never a dependency's source. Either absent or unusable is an advisory\n  miss for a v2 check; legacy always misses regardless of these fields.\n\nReturns:\n- **CheckBuildResponse** with already_published=true and provenance\n  if a matching build exists, or already_published=false otherwise.\n  A v2 check also reports **registered_source**, the package's current\n  registration, and **lineage_changed**, whether a publish from\n  source_url and source_ref would replace it. A lineage change is never\n  reported as already published.",
         "operationId": "check_build_api_v1_catalog_catalogs__catalog_name__packages__package_name__check_build_post",
         "security": [
           {
@@ -1466,92 +1818,6 @@
           },
           "404": {
             "description": "Catalog or package not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "The request parameters are invalid",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/catalog/catalogs/{catalog_name}/locked-sources": {
-      "get": {
-        "tags": [
-          "catalogs"
-        ],
-        "summary": "List all packages with their locked source metadata",
-        "description": "Return a flat paginated list of all packages in the catalog with their\nlocked source metadata (url, ref, rev, dir, buildType).\n\nPackages published before source tracking was introduced have\nsource=null and buildType=null.\n\nPath Parameters:\n- **catalog_name**: The name of the catalog\n\nQuery Parameters:\n- **page**: Zero-indexed page number (default: 0)\n- **pageSize**: Items per page (default: 10)\n\nReturns:\n- **LockedSourcesResponse**: Paginated list with total_count",
-        "operationId": "get_catalog_locked_sources_api_v1_catalog_catalogs__catalog_name__locked_sources_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          },
-          {
-            "HTTPBasic": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "catalog_name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-zA-Z0-9\\-_]{3,63}$",
-              "title": "Catalog Name",
-              "name": "catalog_name",
-              "example": "mycatalog"
-            }
-          },
-          {
-            "name": "page",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 0,
-              "title": "Page"
-            }
-          },
-          {
-            "name": "pageSize",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 10,
-              "title": "Pagesize"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Flat paginated list of packages with source metadata",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LockedSourcesResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The catalog could not be found.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1794,6 +2060,37 @@
         }
       }
     },
+    "/api/v1/catalog/info/default-stability": {
+      "get": {
+        "tags": [
+          "info"
+        ],
+        "summary": "Get the default stability",
+        "operationId": "getDefaultStability_api_v1_catalog_info_default_stability_get",
+        "responses": {
+          "200": {
+            "description": "The effective default stability a group with no stability resolves against, and whether a deployment setting configured it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DefaultStabilityInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request could not be processed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/catalog/info/systems": {
       "get": {
         "tags": [
@@ -1808,6 +2105,37 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SystemsResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request could not be processed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalog/info/stabilities": {
+      "get": {
+        "tags": [
+          "info"
+        ],
+        "summary": "List registered stabilities",
+        "operationId": "getStabilities_api_v1_catalog_info_stabilities_get",
+        "responses": {
+          "200": {
+            "description": "The names of every stability registered in the catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StabilitiesResult"
                 }
               }
             }
@@ -2282,6 +2610,28 @@
   },
   "components": {
     "schemas": {
+      "ArchiveRequest": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "description": "Publisher-authored note to show alongside the state. A blank message is recorded as unset.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 1024
+          },
+          "replacement": {
+            "title": "Replacement",
+            "description": "Installable reference to a suggested substitute: catalog_name/attr_path for a catalog package, a bare attr_path for a base-catalog package.",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 256
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ArchiveRequest",
+        "description": "Values recorded with an archive."
+      },
       "BaseCatalogInfo": {
         "properties": {
           "base_url": {
@@ -2342,7 +2692,7 @@
           "groups"
         ],
         "title": "BuildInputsLookupRequest",
-        "description": "Request body for the /build-inputs/lookup endpoint.\n\nA lookup names one or more `groups` of references to resolve, optionally\nanchored at a `reference_point`.\n\nThe response is source revisions plus DAG edges: for each reference, the\nlatest revision of its own source together with the transitive non-base\nsources that revision was built against.  That answer carries no system\nand no nixpkgs base revision, so the request body names neither.  A base\nrevision is selected at build time, against which the same lock may be\nbuilt repeatedly."
+        "description": "Request body for the /build-inputs/lookup endpoint.\n\nA lookup names one or more `groups` of references to resolve, optionally\nanchored at a `reference_point`. Base-catalog references are advisory\nbecause the caller supplies them through pinned evaluation.\n\nThe response is source revisions plus DAG edges: for each reference, the\nlatest revision of its own source together with the transitive non-base\nsources that revision was built against.  That answer carries no system\nand no nixpkgs base revision, so the request body names neither.  A base\nrevision is selected at build time, against which the same lock may be\nbuilt repeatedly."
       },
       "BuildInputsLookupResponse": {
         "properties": {
@@ -2390,41 +2740,6 @@
         ],
         "title": "BuildRef",
         "description": "Reference to a specific build by catalog, attr_path, and revision."
-      },
-      "BuildSource": {
-        "properties": {
-          "type": {
-            "type": "string",
-            "const": "git",
-            "title": "Type",
-            "default": "git"
-          },
-          "url": {
-            "type": "string",
-            "title": "Url"
-          },
-          "ref": {
-            "title": "Ref",
-            "nullable": true,
-            "type": "string"
-          },
-          "rev": {
-            "type": "string",
-            "title": "Rev"
-          },
-          "dir": {
-            "type": "string",
-            "title": "Dir",
-            "default": ".flox"
-          }
-        },
-        "type": "object",
-        "required": [
-          "url",
-          "rev"
-        ],
-        "title": "BuildSource",
-        "description": "Source provenance for a published package."
       },
       "BuildType": {
         "type": "string",
@@ -2757,8 +3072,26 @@
             },
             "type": "object"
           },
-          "factory_build_token": {
-            "title": "Factory Build Token",
+          "factory_run_token": {
+            "title": "Factory Run Token",
+            "nullable": true,
+            "type": "string"
+          },
+          "direct_inputs": {
+            "title": "Direct Inputs",
+            "nullable": true,
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "source_ref": {
+            "title": "Source Ref",
+            "nullable": true,
+            "type": "string"
+          },
+          "dot_flox_dir": {
+            "title": "Dot Flox Dir",
             "nullable": true,
             "type": "string"
           }
@@ -2795,6 +3128,21 @@
             "nullable": true,
             "type": "string",
             "format": "date-time"
+          },
+          "registered_source": {
+            "description": "The package's current source registration, if any.",
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RegisteredSource"
+              }
+            ]
+          },
+          "lineage_changed": {
+            "type": "boolean",
+            "title": "Lineage Changed",
+            "description": "Whether publishing from the requested source would replace `registered_source`.",
+            "default": false
           }
         },
         "type": "object",
@@ -2837,6 +3185,25 @@
           "pname": "binutils",
           "system": "x86_64-linux"
         }
+      },
+      "DefaultStabilityInfo": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "configured": {
+            "type": "boolean",
+            "title": "Configured"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "configured"
+        ],
+        "title": "DefaultStabilityInfo",
+        "description": "The effective default stability a group with no stability resolves against.\n\n`configured` is True when a deployment setting configured the default, and\nFalse when it is the built-in fallback."
       },
       "DeprecationInfo": {
         "properties": {
@@ -2927,6 +3294,13 @@
             "type": "object",
             "title": "Lock"
           },
+          "not_lockable": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/NotLockableEntry"
+            },
+            "type": "object",
+            "title": "Not Lockable"
+          },
           "unresolvable": {
             "items": {
               "$ref": "#/components/schemas/UnresolvableEntry"
@@ -2950,7 +3324,7 @@
           "lock"
         ],
         "title": "GroupResult",
-        "description": "Result for a single LookupGroup.\n\nlock carries the resolved LockedInputs map (full transitive closure).\nunresolvable is scoped INSIDE the group (never at the top-level response).\nKeeping unresolvable entries group-scoped is the contract the lookup\nhandler must respect when building this response.\n\nmatched maps locked-input keys (same namespace as lock \u2014 every matched\nkey must also exist in lock) to the list of raw user-query strings that\ndirectly pulled this entry in.  A direct dep matched by several queries\nhas several entries in its value list; a wildcard query pulling several\ndeps means that query string appears under several keys.  Roots are\nimplicit \u2014 they are the keys of matched.\n\nmatched is response-only; it must NOT appear on the publish request path.\nUse pydantic.Field(default_factory=dict) so an empty match set serializes\ncleanly (mirrors how unresolvable defaults)."
+        "description": "Keep failures scoped to one group; any failure invalidates its lock.\n\nA nonempty `unresolvable` list invalidates the whole lookup group.\n`matched` identifies direct roots and preserves the queries selecting each\nroot; every `matched` key belongs to `lock`. `not_lockable` is advisory:\npinned evaluation supplies base inputs."
       },
       "HealthCheck": {
         "properties": {
@@ -3085,7 +3459,7 @@
           "dir"
         ],
         "title": "LockedGitSource",
-        "description": "A locked git flakeref, in its attribute form.\n\nLocked inputs are only ever tracked as git flakerefs, so this models a git\nsource honestly rather than a generic flakeref: type must equal \"git\", and\nthe four git fields are required \u2014 url (source), rev (commit), ref (the\nexisting CLI lockfile contract), and dir (the subdir holding build\ninstructions).  The CLI needs all of them to rebuild a locked input.  A git\nflakeref is still an open attribute set, so any git-native attribute beyond\nthese (e.g. narHash) flows through unchanged via extra=\"allow\"; the contract\nboundary validates field presence and that type == \"git\", not the\nflakeref's deeper semantics (the downstream publish path parses url + rev\nfor storage identity).\n\nThe round-trip is value/dict-equal: with every named field required there\nare no unset fields to emit as null, and extras serialize verbatim, so the\ndefault model_dump reproduces the input attribute set (no injected nulls).\nKey ORDER is not preserved or relied upon \u2014 the identity hash reads url/rev\nvalues, not the serialized form."
+        "description": "Preserve all git attributes, including unknown source fields, on round-trip.\n\nThe CLI needs the required source fields to rebuild each locked input."
       },
       "LockedInputEntry": {
         "properties": {
@@ -3114,6 +3488,16 @@
             },
             "type": "array"
           },
+          "version": {
+            "title": "Version",
+            "nullable": true,
+            "type": "string"
+          },
+          "build": {
+            "title": "Build",
+            "nullable": true,
+            "type": "string"
+          },
           "locked_inputs_hash": {
             "type": "string",
             "title": "Locked Inputs Hash"
@@ -3141,58 +3525,7 @@
           "locked_inputs_hash"
         ],
         "title": "LockedInputEntry",
-        "description": "An entry in a flat locked-inputs map.\n\nPublish leaves `inputs` as `null` because the server reconstructs the DAG\nfrom `package_inputs`. Lookup supplies direct input keys. An empty list\nmeans no dependencies.\n\n`locked_inputs_hash` is required. Lookup computes it from the closure it\nassembled; publish uses it to select a stored closure. Boundary children,\nincluding redacted or unencodable rows, can contribute to that hash without\nappearing in `inputs`. Lookup can compute a digest no stored row carries,\nwhich publish rejects."
-      },
-      "LockedSourceItem": {
-        "properties": {
-          "attr_path": {
-            "type": "string",
-            "title": "Attr Path"
-          },
-          "attr_path_components": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Attr Path Components"
-          },
-          "source": {
-            "$ref": "#/components/schemas/BuildSource"
-          },
-          "build_type": {
-            "$ref": "#/components/schemas/BuildType"
-          }
-        },
-        "type": "object",
-        "required": [
-          "attr_path",
-          "attr_path_components",
-          "source",
-          "build_type"
-        ],
-        "title": "LockedSourceItem",
-        "description": "A single entry in the /locked-sources response."
-      },
-      "LockedSourcesResponse": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/LockedSourceItem"
-            },
-            "type": "array",
-            "title": "Items"
-          },
-          "total_count": {
-            "type": "integer",
-            "title": "Total Count"
-          }
-        },
-        "type": "object",
-        "required": [
-          "items",
-          "total_count"
-        ],
-        "title": "LockedSourcesResponse"
+        "description": "Require the closure hash and preserve nullable inputs and reserved fields.\n\nLegacy publish ignores child lists; v2 publish requires the reachable closure."
       },
       "LookupGroup": {
         "properties": {
@@ -3216,7 +3549,7 @@
           "references"
         ],
         "title": "LookupGroup",
-        "description": "A named group of reference strings for a build-inputs lookup.\n\nreferences is flat and mixed-kind; the server disambiguates.\nWildcard sentinels are owner-first, like '<owner>.*' (whole\ncatalog) or '<owner>.<pkgset>.*' (package set) \u2014 e.g. 'brantley.*'\n\u2014 and are accepted without validation; the server expands them."
+        "description": "Accept owner-first exact references and wildcards in one group.\n\nExamples: `owner.package`, `owner.*` for the whole catalog, and\n`owner.python3Packages.*` for one package set."
       },
       "MessageLevel": {
         "type": "string",
@@ -3236,6 +3569,7 @@
           "attr_path_not_found",
           "constraints_too_tight",
           "attr_path_not_found.not_in_catalog",
+          "attr_path_not_found.not_on_current_stability",
           "attr_path_not_found.systems_not_on_same_page",
           "attr_path_not_found.not_found_for_all_systems",
           "missing_builds",
@@ -3300,7 +3634,9 @@
           "narSize": {
             "title": "Narsize",
             "nullable": true,
-            "type": "integer"
+            "type": "integer",
+            "maximum": 9.223372036854776e+18,
+            "minimum": 0.0
           },
           "references": {
             "title": "References",
@@ -3351,7 +3687,9 @@
           "closureSize": {
             "title": "Closuresize",
             "nullable": true,
-            "type": "integer"
+            "type": "integer",
+            "maximum": 9.223372036854776e+18,
+            "minimum": 0.0
           },
           "compresssize": {
             "title": "Compresssize",
@@ -3374,6 +3712,35 @@
         },
         "type": "object",
         "title": "NarInfos"
+      },
+      "NotLockableEntry": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "base_catalog",
+            "title": "Kind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "NotLockableEntry",
+        "description": "A requested reference whose catalog is supplied by pinned evaluation."
+      },
+      "PackageArchiveResponse": {
+        "properties": {
+          "changed": {
+            "type": "boolean",
+            "title": "Changed",
+            "description": "False when the package was already in the requested state."
+          }
+        },
+        "type": "object",
+        "required": [
+          "changed"
+        ],
+        "title": "PackageArchiveResponse"
       },
       "PackageBuild": {
         "properties": {
@@ -3441,6 +3808,15 @@
             "title": "Allow Lineage Change",
             "description": "Allow this publish to replace the package's registered source repository or ref.",
             "default": false
+          },
+          "expected_registered_source": {
+            "description": "With `allow_lineage_change`, replace the registration only while it still equals this source.",
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RegisteredSource"
+              }
+            ]
           }
         },
         "type": "object",
@@ -3514,7 +3890,15 @@
         "title": "PackageBuildList"
       },
       "PackageBuildResponse": {
-        "properties": {},
+        "properties": {
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/PublishWarning"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
         "type": "object",
         "title": "PackageBuildResponse"
       },
@@ -3585,6 +3969,15 @@
             "description": "Allow this publish to replace the package's registered source repository or ref.",
             "default": false
           },
+          "expected_registered_source": {
+            "description": "With `allow_lineage_change`, replace the registration only while it still equals this source.",
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RegisteredSource"
+              }
+            ]
+          },
           "narinfos": {
             "nullable": true,
             "allOf": [
@@ -3611,8 +4004,8 @@
             },
             "type": "object"
           },
-          "factory_build_token": {
-            "title": "Factory Build Token",
+          "factory_run_token": {
+            "title": "Factory Run Token",
             "nullable": true,
             "type": "string"
           },
@@ -3628,6 +4021,14 @@
               "minItems": 1
             },
             "type": "array"
+          },
+          "direct_inputs": {
+            "title": "Direct Inputs",
+            "nullable": true,
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "type": "object",
@@ -3639,6 +4040,127 @@
           "derivation"
         ],
         "title": "PackageBuildWithNarInfo",
+        "example": {
+          "base_catalog_rev_count": 11000,
+          "base_catalog_rev_date": "2021-08-15T00:00:00Z",
+          "derivation": {
+            "broken": false,
+            "description": "A command line tool for transferring files with URL syntax",
+            "drv_path": "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-curl-8.5.0.drv",
+            "license": "curl",
+            "name": "curl-8.5.0",
+            "outputs": [
+              {
+                "name": "out",
+                "store_path": "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-curl-8.5.0"
+              },
+              {
+                "name": "man",
+                "store_path": "/nix/store/cccccccccccccccccccccccccccccccc-curl-8.5.0-man"
+              }
+            ],
+            "outputs_to_install": [
+              "out",
+              "man"
+            ],
+            "pname": "curl",
+            "system": "x86_64-linux",
+            "unfree": false,
+            "version": "8.5.0"
+          },
+          "locked_base_catalog_url": "https://github.com/flox/nixpkgs?rev=99dc8785f6a0adac95f5e2ab05cc2e1bf666d172",
+          "rev": "99dc8785f6a0adac95f5e2ab05cc2e1bf666d172",
+          "rev_count": 12345,
+          "rev_date": "2021-09-01T00:00:00Z",
+          "url": "https://github.com/org/example"
+        }
+      },
+      "PackageBuildWithSizes": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "rev": {
+            "type": "string",
+            "title": "Rev"
+          },
+          "rev_count": {
+            "type": "integer",
+            "title": "Rev Count"
+          },
+          "rev_date": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Rev Date"
+          },
+          "locked_base_catalog_url": {
+            "title": "Locked Base Catalog Url",
+            "nullable": true,
+            "type": "string"
+          },
+          "base_catalog_rev_date": {
+            "title": "Base Catalog Rev Date",
+            "nullable": true,
+            "type": "string",
+            "format": "date-time"
+          },
+          "base_catalog_rev_count": {
+            "title": "Base Catalog Rev Count",
+            "nullable": true,
+            "type": "integer"
+          },
+          "derivation": {
+            "$ref": "#/components/schemas/PackageDerivationResponse"
+          },
+          "cache_uri": {
+            "title": "Cache Uri",
+            "nullable": true,
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "nullable": true,
+            "type": "string"
+          },
+          "dot_flox_dir": {
+            "type": "string",
+            "title": "Dot Flox Dir",
+            "default": ".flox"
+          },
+          "build_type": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BuildType"
+              }
+            ]
+          },
+          "allow_lineage_change": {
+            "type": "boolean",
+            "title": "Allow Lineage Change",
+            "description": "Allow this publish to replace the package's registered source repository or ref.",
+            "default": false
+          },
+          "expected_registered_source": {
+            "description": "With `allow_lineage_change`, replace the registration only while it still equals this source.",
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RegisteredSource"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "url",
+          "rev",
+          "rev_count",
+          "rev_date",
+          "derivation"
+        ],
+        "title": "PackageBuildWithSizes",
         "example": {
           "base_catalog_rev_count": 11000,
           "base_catalog_rev_date": "2021-08-15T00:00:00Z",
@@ -3745,6 +4267,107 @@
           "outputs"
         ],
         "title": "PackageDerivation",
+        "example": {
+          "broken": false,
+          "description": "A command line tool for transferring files with URL syntax",
+          "drv_path": "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-curl-8.5.0.drv",
+          "license": "curl",
+          "name": "curl-8.5.0",
+          "outputs": [
+            {
+              "name": "out",
+              "store_path": "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-curl-8.5.0"
+            },
+            {
+              "name": "man",
+              "store_path": "/nix/store/cccccccccccccccccccccccccccccccc-curl-8.5.0-man"
+            }
+          ],
+          "outputs_to_install": [
+            "out",
+            "man"
+          ],
+          "pname": "curl",
+          "system": "x86_64-linux",
+          "unfree": false,
+          "version": "8.5.0"
+        }
+      },
+      "PackageDerivationResponse": {
+        "properties": {
+          "drv_path": {
+            "type": "string",
+            "title": "Drv Path"
+          },
+          "system": {
+            "$ref": "#/components/schemas/PackageSystem"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "outputs": {
+            "items": {
+              "$ref": "#/components/schemas/PackageOutputResponse"
+            },
+            "type": "array",
+            "title": "Outputs"
+          },
+          "outputs_to_install": {
+            "title": "Outputs To Install",
+            "nullable": true,
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": {
+            "title": "Description",
+            "nullable": true,
+            "type": "string"
+          },
+          "pname": {
+            "title": "Pname",
+            "nullable": true,
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "nullable": true,
+            "type": "string"
+          },
+          "license": {
+            "title": "License",
+            "nullable": true,
+            "type": "string"
+          },
+          "licenses": {
+            "title": "Licenses",
+            "nullable": true,
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "broken": {
+            "title": "Broken",
+            "nullable": true,
+            "type": "boolean"
+          },
+          "unfree": {
+            "title": "Unfree",
+            "nullable": true,
+            "type": "boolean"
+          }
+        },
+        "type": "object",
+        "required": [
+          "drv_path",
+          "system",
+          "name",
+          "outputs"
+        ],
+        "title": "PackageDerivationResponse",
         "example": {
           "broken": false,
           "description": "A command line tool for transferring files with URL syntax",
@@ -4095,6 +4718,36 @@
         ],
         "title": "PackageOutput"
       },
+      "PackageOutputResponse": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "store_path": {
+            "type": "string",
+            "title": "Store Path"
+          },
+          "nar_size": {
+            "title": "Nar Size",
+            "description": "Size in bytes of the store path's NAR. Null when no size has been recorded: the publish has not finished uploading, failed to record it, or went to a store that records no sizes. On a base-catalog store path, also null when the crawler has not recorded the path or cache.nixos.org has no NAR for it.",
+            "nullable": true,
+            "type": "integer"
+          },
+          "closure_size": {
+            "title": "Closure Size",
+            "description": "Total size in bytes of the NARs in the store path's closure. Null when none has been recorded. The base-catalog crawler records none, so a base-catalog store path has one only when a publish recorded it as part of a closure.",
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "store_path"
+        ],
+        "title": "PackageOutputResponse"
+      },
       "PackageOutputs": {
         "items": {
           "$ref": "#/components/schemas/PackageOutput"
@@ -4102,7 +4755,81 @@
         "type": "array",
         "title": "PackageOutputs"
       },
-      "PackageResolutionInfo": {
+      "PackageRevisionBuilds": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PackageBuildWithSizes"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "PackageRevisionBuilds",
+        "description": "A package's builds at one revision count, with recorded output sizes."
+      },
+      "PackageSbomRequest": {
+        "properties": {},
+        "type": "object",
+        "title": "PackageSbomRequest",
+        "description": "Request body for package SBOM endpoint (reserved for future extension)."
+      },
+      "PackageSearchResult": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PackageInfoSearch"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total_count": {
+            "type": "integer",
+            "title": "Total Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total_count"
+        ],
+        "title": "PackageSearchResult",
+        "example": {
+          "items": [
+            {
+              "attr_path": "foo.bar.curl",
+              "catalog": "nixpkgs",
+              "description": "A very nice Item",
+              "name": "curl",
+              "pkg_path": "foo.bar.curl",
+              "pname": "curl",
+              "stabilities": [
+                "stable",
+                "unstable"
+              ],
+              "system": "x86_64-linux",
+              "version": "1.0"
+            }
+          ],
+          "total_count": 1
+        }
+      },
+      "PackageSystem": {
+        "type": "string",
+        "enum": [
+          "aarch64-darwin",
+          "aarch64-linux",
+          "x86_64-darwin",
+          "x86_64-linux",
+          "invalid"
+        ],
+        "title": "PackageSystem"
+      },
+      "PackageVersionInfo": {
         "properties": {
           "catalog": {
             "title": "Catalog",
@@ -4212,6 +4939,15 @@
             "title": "Cache Uri",
             "nullable": true,
             "type": "string"
+          },
+          "available_stabilities": {
+            "title": "Available Stabilities",
+            "description": "Every stability with a build of this version for this system, strictest first. `stabilities` names only the stabilities of the page this item's build comes from.",
+            "nullable": true,
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "type": "object",
@@ -4238,70 +4974,14 @@
           "stabilities",
           "scrape_date"
         ],
-        "title": "PackageResolutionInfo"
-      },
-      "PackageSbomRequest": {
-        "properties": {},
-        "type": "object",
-        "title": "PackageSbomRequest",
-        "description": "Request body for package SBOM endpoint (reserved for future extension)."
-      },
-      "PackageSearchResult": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/PackageInfoSearch"
-            },
-            "type": "array",
-            "title": "Items"
-          },
-          "total_count": {
-            "type": "integer",
-            "title": "Total Count"
-          }
-        },
-        "type": "object",
-        "required": [
-          "items",
-          "total_count"
-        ],
-        "title": "PackageSearchResult",
-        "example": {
-          "items": [
-            {
-              "attr_path": "foo.bar.curl",
-              "catalog": "nixpkgs",
-              "description": "A very nice Item",
-              "name": "curl",
-              "pkg_path": "foo.bar.curl",
-              "pname": "curl",
-              "stabilities": [
-                "stable",
-                "unstable"
-              ],
-              "system": "x86_64-linux",
-              "version": "1.0"
-            }
-          ],
-          "total_count": 1
-        }
-      },
-      "PackageSystem": {
-        "type": "string",
-        "enum": [
-          "aarch64-darwin",
-          "aarch64-linux",
-          "x86_64-darwin",
-          "x86_64-linux",
-          "invalid"
-        ],
-        "title": "PackageSystem"
+        "title": "PackageVersionInfo",
+        "description": "One version of a package for one system, as `/packages` lists it."
       },
       "PackagesResult": {
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/PackageResolutionInfo"
+              "$ref": "#/components/schemas/PackageVersionInfo"
             },
             "type": "array",
             "title": "Items"
@@ -4410,6 +5090,30 @@
         ],
         "title": "PublishInfoResponseCatalog"
       },
+      "PublishWarning": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "input": {
+            "type": "string",
+            "title": "Input"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "input",
+          "message"
+        ],
+        "title": "PublishWarning",
+        "description": "A publish diagnostic with an open code and a message for display."
+      },
       "PublishedCatalog": {
         "properties": {
           "name": {
@@ -4512,7 +5216,27 @@
         },
         "type": "object",
         "title": "ReferencePoint",
-        "description": "Temporal anchor for a build-inputs lookup.\n\nAt most one of as_of_date / as_of_build may be set.  When both are\nabsent the server interprets this as \"now\".  Uses a plain optional-\nfields model with a model_validator \u2014 NOT a discriminated union \u2014\nbecause the two anchors carry different value types."
+        "description": "Allow at most one temporal anchor; no anchor means now."
+      },
+      "RegisteredSource": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "ref": {
+            "title": "Ref",
+            "description": "Full ref name, such as `refs/heads/main`.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "title": "RegisteredSource",
+        "description": "The source repository and branch a package is registered to."
       },
       "ResolutionMessageGeneral": {
         "properties": {
@@ -4838,6 +5562,23 @@
         ],
         "title": "SortOrder",
         "description": "Alphabetical sort direction for search results.\n\nWhen set, overrides the default relevance ranking with a case-insensitive\nalphabetical sort on `attr_path`. When absent, the default ordering\n(sort_priority ASC, attr_path_length ASC, attr_path ASC) is preserved."
+      },
+      "StabilitiesResult": {
+        "properties": {
+          "stabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Stabilities"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stabilities"
+        ],
+        "title": "StabilitiesResult",
+        "description": "The name of every stability registered in the catalog."
       },
       "StabilityInfo": {
         "properties": {

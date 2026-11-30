@@ -6,7 +6,7 @@ then:
   status: 200
   header:
   - name: date
-    value: Thu, 08 Oct 2026 22:27:39 GMT
+    value: Fri, 20 Nov 2026 12:31:13 GMT
   - name: content-type
     value: application/json
   - name: content-length
@@ -14,5 +14,5 @@ then:
   - name: server
     value: uvicorn
   - name: apigw-requestid
-    value: E8jSYiLwoAMESMA=
-  body: '{"items":[{"name":"toplevel","page":{"page":1086391,"url":"","packages":[{"catalog":"nixpkgs","attr_path":"glibc","pkg_path":"glibc","derivation":"/nix/store/09d60qm2zsaynsl70arr35zj055zdzl3-glibc-2.44-25.drv","name":"glibc-2.44-25","pname":"glibc","version":"2.44-25","system":"x86_64-linux","outputs":[{"name":"bin","store_path":"/nix/store/srvyqaf88njyqsrs1ajz3hznvdqq8hlw-glibc-2.44-25-bin"},{"name":"dev","store_path":"/nix/store/m38wglsqnh1mrmj2cmqa3pjb6w4yjxdi-glibc-2.44-25-dev"},{"name":"out","store_path":"/nix/store/h4wfwic161kxrr74jlzla5lsm28hgary-glibc-2.44-25"},{"name":"debug","store_path":"/nix/store/n9ngv70q5a964va3cxfrpcp6nh6n6xxa-glibc-2.44-25-debug"},{"name":"getent","store_path":"/nix/store/vmrimyiw0gkkdfx959h7n5p4zsggan9q-glibc-2.44-25-getent"},{"name":"static","store_path":"/nix/store/d8wz7lxwlkxncvmhp9f4f7xsfnslfsmm-glibc-2.44-25-static"}],"outputs_to_install":["bin","bin","bin"],"description":"GNU C Library","license":"LGPL-2.0-or-later","locked_url":"https://github.com/flox/nixpkgs?rev=151fa4e8ddfdd8dd25d945ad94ed54a13de9f6e4","rev":"151fa4e8ddfdd8dd25d945ad94ed54a13de9f6e4","rev_count":1086391,"rev_date":"2026-10-06T04:29:54Z","broken":false,"insecure":false,"unfree":false,"missing_builds":false,"stabilities":["unstable"],"scrape_date":"2026-10-07T06:08:38.502839Z","cache_uri":null,"install_id":"glibc"}],"messages":[],"complete":true},"candidate_pages":null,"messages":[]}]}'
+    value: HI6O0jjNIAMEMRQ=
+  body: '{"items":[{"name":"toplevel","page":{"page":1122823,"url":"","packages":[{"catalog":"nixpkgs","attr_path":"glibc","pkg_path":"glibc","derivation":"/nix/store/chx9ymlffkmlk4jqpvkvyjhgrkskrcax-glibc-2.44-57.drv","name":"glibc-2.44-57","pname":"glibc","version":"2.44-57","system":"x86_64-linux","outputs":[{"name":"bin","store_path":"/nix/store/53wag47axb3bjnwn0imzksh4c9w3mgx7-glibc-2.44-57-bin"},{"name":"dev","store_path":"/nix/store/2f69qaci676cq5kr8svry3gbf6i6iqzi-glibc-2.44-57-dev"},{"name":"out","store_path":"/nix/store/r3hvhzl5fxhrgn0rfy5g7rda17702pj4-glibc-2.44-57"},{"name":"debug","store_path":"/nix/store/vhdknkkcvw941d2dmb8i1p0p0mhac738-glibc-2.44-57-debug"},{"name":"getent","store_path":"/nix/store/0xghrzn59fxqds4c0rny3cqxmsafp82p-glibc-2.44-57-getent"},{"name":"static","store_path":"/nix/store/rcr65j3x3wxcdbbhmpshf745w1bxnxwx-glibc-2.44-57-static"}],"outputs_to_install":["bin","bin","bin"],"description":"GNU C Library","license":"LGPL-2.0-or-later","locked_url":"https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55","rev":"04906337b6d53e8bb0eaf0470ae9f070a4d4eb55","rev_count":1122823,"rev_date":"2026-11-17T04:43:17Z","broken":false,"insecure":false,"unfree":false,"missing_builds":false,"stabilities":["unstable"],"scrape_date":"2026-11-19T06:43:20.584832Z","cache_uri":null,"install_id":"glibc"}],"messages":[],"complete":true},"candidate_pages":null,"messages":[]}]}'

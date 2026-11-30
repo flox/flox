@@ -37,6 +37,62 @@ pub mod types {
             }
         }
     }
+    ///Values recorded with an archive.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "ArchiveRequest",
+    ///  "description": "Values recorded with an archive.",
+    ///  "type": "object",
+    ///  "properties": {
+    ///    "message": {
+    ///      "title": "Message",
+    ///      "description": "Publisher-authored note to show alongside the state. A blank message is recorded as unset.",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "maxLength": 1024
+    ///    },
+    ///    "replacement": {
+    ///      "title": "Replacement",
+    ///      "description": "Installable reference to a suggested substitute: catalog_name/attr_path for a catalog package, a bare attr_path for a base-catalog package.",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "maxLength": 256
+    ///    }
+    ///  },
+    ///  "additionalProperties": false
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    pub struct ArchiveRequest {
+        ///Publisher-authored note to show alongside the state. A blank message is recorded as unset.
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub message: ::std::option::Option<Message>,
+        ///Installable reference to a suggested substitute: catalog_name/attr_path for a catalog package, a bare attr_path for a base-catalog package.
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub replacement: ::std::option::Option<Replacement>,
+    }
+    impl ::std::convert::From<&ArchiveRequest> for ArchiveRequest {
+        fn from(value: &ArchiveRequest) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::default::Default for ArchiveRequest {
+        fn default() -> Self {
+            Self {
+                message: Default::default(),
+                replacement: Default::default(),
+            }
+        }
+    }
     ///`BaseCatalogInfo`
     ///
     /// <details><summary>JSON schema</summary>
@@ -87,7 +143,8 @@ pub mod types {
     /**Request body for the /build-inputs/lookup endpoint.
 
 A lookup names one or more `groups` of references to resolve, optionally
-anchored at a `reference_point`.
+anchored at a `reference_point`. Base-catalog references are advisory
+because the caller supplies them through pinned evaluation.
 
 The response is source revisions plus DAG edges: for each reference, the
 latest revision of its own source together with the transitive non-base
@@ -101,7 +158,7 @@ built repeatedly.*/
     /// ```json
     ///{
     ///  "title": "BuildInputsLookupRequest",
-    ///  "description": "Request body for the /build-inputs/lookup endpoint.\n\nA lookup names one or more `groups` of references to resolve, optionally\nanchored at a `reference_point`.\n\nThe response is source revisions plus DAG edges: for each reference, the\nlatest revision of its own source together with the transitive non-base\nsources that revision was built against.  That answer carries no system\nand no nixpkgs base revision, so the request body names neither.  A base\nrevision is selected at build time, against which the same lock may be\nbuilt repeatedly.",
+    ///  "description": "Request body for the /build-inputs/lookup endpoint.\n\nA lookup names one or more `groups` of references to resolve, optionally\nanchored at a `reference_point`. Base-catalog references are advisory\nbecause the caller supplies them through pinned evaluation.\n\nThe response is source revisions plus DAG edges: for each reference, the\nlatest revision of its own source together with the transitive non-base\nsources that revision was built against.  That answer carries no system\nand no nixpkgs base revision, so the request body names neither.  A base\nrevision is selected at build time, against which the same lock may be\nbuilt repeatedly.",
     ///  "type": "object",
     ///  "required": [
     ///    "groups"
@@ -235,69 +292,6 @@ built repeatedly.*/
     }
     impl ::std::convert::From<&BuildRef> for BuildRef {
         fn from(value: &BuildRef) -> Self {
-            value.clone()
-        }
-    }
-    ///Source provenance for a published package.
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "title": "BuildSource",
-    ///  "description": "Source provenance for a published package.",
-    ///  "type": "object",
-    ///  "required": [
-    ///    "rev",
-    ///    "url"
-    ///  ],
-    ///  "properties": {
-    ///    "dir": {
-    ///      "title": "Dir",
-    ///      "default": ".flox",
-    ///      "type": "string"
-    ///    },
-    ///    "ref": {
-    ///      "title": "Ref",
-    ///      "type": [
-    ///        "string",
-    ///        "null"
-    ///      ]
-    ///    },
-    ///    "rev": {
-    ///      "title": "Rev",
-    ///      "type": "string"
-    ///    },
-    ///    "type": {
-    ///      "title": "Type",
-    ///      "default": "git",
-    ///      "type": "string"
-    ///    },
-    ///    "url": {
-    ///      "title": "Url",
-    ///      "type": "string"
-    ///    }
-    ///  }
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
-    pub struct BuildSource {
-        #[serde(default = "defaults::build_source_dir")]
-        pub dir: ::std::string::String,
-        #[serde(
-            rename = "ref",
-            default,
-            skip_serializing_if = "::std::option::Option::is_none"
-        )]
-        pub ref_: ::std::option::Option<::std::string::String>,
-        pub rev: ::std::string::String,
-        #[serde(rename = "type", default = "defaults::build_source_type")]
-        pub type_: ::std::string::String,
-        pub url: ::std::string::String,
-    }
-    impl ::std::convert::From<&BuildSource> for BuildSource {
-        fn from(value: &BuildSource) -> Self {
             value.clone()
         }
     }
@@ -937,8 +931,25 @@ manifest packages were built via the traditional flox manifest workflow.*/
     ///    "system"
     ///  ],
     ///  "properties": {
-    ///    "factory_build_token": {
-    ///      "title": "Factory Build Token",
+    ///    "direct_inputs": {
+    ///      "title": "Direct Inputs",
+    ///      "type": [
+    ///        "array",
+    ///        "null"
+    ///      ],
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
+    ///    "dot_flox_dir": {
+    ///      "title": "Dot Flox Dir",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "factory_run_token": {
+    ///      "title": "Factory Run Token",
     ///      "type": [
     ///        "string",
     ///        "null"
@@ -958,6 +969,13 @@ manifest packages were built via the traditional flox manifest workflow.*/
     ///      "title": "Nixpkgs Rev",
     ///      "type": "string"
     ///    },
+    ///    "source_ref": {
+    ///      "title": "Source Ref",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
     ///    "source_rev": {
     ///      "title": "Source Rev",
     ///      "type": "string"
@@ -976,12 +994,21 @@ manifest packages were built via the traditional flox manifest workflow.*/
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
     pub struct CheckBuildRequest {
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub factory_build_token: ::std::option::Option<::std::string::String>,
+        pub direct_inputs: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub dot_flox_dir: ::std::option::Option<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub factory_run_token: ::std::option::Option<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub locked_inputs: ::std::option::Option<
-            ::std::collections::HashMap<::std::string::String, LockedInputEntry>,
+            ::std::collections::HashMap<
+                ::std::string::String,
+                crate::types::LockedInputEntry,
+            >,
         >,
         pub nixpkgs_rev: ::std::string::String,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub source_ref: ::std::option::Option<::std::string::String>,
         pub source_rev: ::std::string::String,
         pub source_url: ::std::string::String,
         pub system: PackageSystem,
@@ -1008,6 +1035,12 @@ manifest packages were built via the traditional flox manifest workflow.*/
     ///      "title": "Already Published",
     ///      "type": "boolean"
     ///    },
+    ///    "lineage_changed": {
+    ///      "title": "Lineage Changed",
+    ///      "description": "Whether publishing from the requested source would replace `registered_source`.",
+    ///      "default": false,
+    ///      "type": "boolean"
+    ///    },
     ///    "published_at": {
     ///      "title": "Published At",
     ///      "type": [
@@ -1015,6 +1048,21 @@ manifest packages were built via the traditional flox manifest workflow.*/
     ///        "null"
     ///      ],
     ///      "format": "date-time"
+    ///    },
+    ///    "registered_source": {
+    ///      "description": "The package's current source registration, if any.",
+    ///      "oneOf": [
+    ///        {
+    ///          "type": "null"
+    ///        },
+    ///        {
+    ///          "allOf": [
+    ///            {
+    ///              "$ref": "#/components/schemas/RegisteredSource"
+    ///            }
+    ///          ]
+    ///        }
+    ///      ]
     ///    },
     ///    "source_rev": {
     ///      "title": "Source Rev",
@@ -1038,10 +1086,16 @@ manifest packages were built via the traditional flox manifest workflow.*/
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
     pub struct CheckBuildResponse {
         pub already_published: bool,
+        ///Whether publishing from the requested source would replace `registered_source`.
+        #[serde(default)]
+        pub lineage_changed: bool,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub published_at: ::std::option::Option<
             ::chrono::DateTime<::chrono::offset::Utc>,
         >,
+        ///The package's current source registration, if any.
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub registered_source: ::std::option::Option<RegisteredSource>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub source_rev: ::std::option::Option<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -1184,6 +1238,45 @@ manifest packages were built via the traditional flox manifest workflow.*/
                 .map_err(|e: self::error::ConversionError| {
                     <D::Error as ::serde::de::Error>::custom(e.to_string())
                 })
+        }
+    }
+    /**The effective default stability a group with no stability resolves against.
+
+`configured` is True when a deployment setting configured the default, and
+False when it is the built-in fallback.*/
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "DefaultStabilityInfo",
+    ///  "description": "The effective default stability a group with no stability resolves against.\n\n`configured` is True when a deployment setting configured the default, and\nFalse when it is the built-in fallback.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "configured",
+    ///    "name"
+    ///  ],
+    ///  "properties": {
+    ///    "configured": {
+    ///      "title": "Configured",
+    ///      "type": "boolean"
+    ///    },
+    ///    "name": {
+    ///      "title": "Name",
+    ///      "type": "string"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct DefaultStabilityInfo {
+        pub configured: bool,
+        pub name: ::std::string::String,
+    }
+    impl ::std::convert::From<&DefaultStabilityInfo> for DefaultStabilityInfo {
+        fn from(value: &DefaultStabilityInfo) -> Self {
+            value.clone()
         }
     }
     ///Deprecation metadata for a package from nixpkgs aliases.nix
@@ -1417,30 +1510,19 @@ Attributes:
             value.clone()
         }
     }
-    /**Result for a single LookupGroup.
+    /**Keep failures scoped to one group; any failure invalidates its lock.
 
-lock carries the resolved LockedInputs map (full transitive closure).
-unresolvable is scoped INSIDE the group (never at the top-level response).
-Keeping unresolvable entries group-scoped is the contract the lookup
-handler must respect when building this response.
-
-matched maps locked-input keys (same namespace as lock — every matched
-key must also exist in lock) to the list of raw user-query strings that
-directly pulled this entry in.  A direct dep matched by several queries
-has several entries in its value list; a wildcard query pulling several
-deps means that query string appears under several keys.  Roots are
-implicit — they are the keys of matched.
-
-matched is response-only; it must NOT appear on the publish request path.
-Use pydantic.Field(default_factory=dict) so an empty match set serializes
-cleanly (mirrors how unresolvable defaults).*/
+A nonempty `unresolvable` list invalidates the whole lookup group.
+`matched` identifies direct roots and preserves the queries selecting each
+root; every `matched` key belongs to `lock`. `not_lockable` is advisory:
+pinned evaluation supplies base inputs.*/
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
     ///  "title": "GroupResult",
-    ///  "description": "Result for a single LookupGroup.\n\nlock carries the resolved LockedInputs map (full transitive closure).\nunresolvable is scoped INSIDE the group (never at the top-level response).\nKeeping unresolvable entries group-scoped is the contract the lookup\nhandler must respect when building this response.\n\nmatched maps locked-input keys (same namespace as lock — every matched\nkey must also exist in lock) to the list of raw user-query strings that\ndirectly pulled this entry in.  A direct dep matched by several queries\nhas several entries in its value list; a wildcard query pulling several\ndeps means that query string appears under several keys.  Roots are\nimplicit — they are the keys of matched.\n\nmatched is response-only; it must NOT appear on the publish request path.\nUse pydantic.Field(default_factory=dict) so an empty match set serializes\ncleanly (mirrors how unresolvable defaults).",
+    ///  "description": "Keep failures scoped to one group; any failure invalidates its lock.\n\nA nonempty `unresolvable` list invalidates the whole lookup group.\n`matched` identifies direct roots and preserves the queries selecting each\nroot; every `matched` key belongs to `lock`. `not_lockable` is advisory:\npinned evaluation supplies base inputs.",
     ///  "type": "object",
     ///  "required": [
     ///    "lock"
@@ -1463,6 +1545,13 @@ cleanly (mirrors how unresolvable defaults).*/
     ///        }
     ///      }
     ///    },
+    ///    "not_lockable": {
+    ///      "title": "Not Lockable",
+    ///      "type": "object",
+    ///      "additionalProperties": {
+    ///        "$ref": "#/components/schemas/NotLockableEntry"
+    ///      }
+    ///    },
     ///    "unresolvable": {
     ///      "title": "Unresolvable",
     ///      "type": "array",
@@ -1476,7 +1565,10 @@ cleanly (mirrors how unresolvable defaults).*/
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
     pub struct GroupResult {
-        pub lock: ::std::collections::HashMap<::std::string::String, LockedInputEntry>,
+        pub lock: ::std::collections::HashMap<
+            ::std::string::String,
+            crate::types::LockedInputEntry,
+        >,
         #[serde(
             default,
             skip_serializing_if = ":: std :: collections :: HashMap::is_empty"
@@ -1484,6 +1576,14 @@ cleanly (mirrors how unresolvable defaults).*/
         pub matched: ::std::collections::HashMap<
             ::std::string::String,
             ::std::vec::Vec<::std::string::String>,
+        >,
+        #[serde(
+            default,
+            skip_serializing_if = ":: std :: collections :: HashMap::is_empty"
+        )]
+        pub not_lockable: ::std::collections::HashMap<
+            ::std::string::String,
+            NotLockableEntry,
         >,
         #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
         pub unresolvable: ::std::vec::Vec<UnresolvableEntry>,
@@ -1739,276 +1839,17 @@ without a client release.*/
             self.0.fmt(f)
         }
     }
-    /**A locked git flakeref, in its attribute form.
+    /**Accept owner-first exact references and wildcards in one group.
 
-Locked inputs are only ever tracked as git flakerefs, so this models a git
-source honestly rather than a generic flakeref: type must equal "git", and
-the four git fields are required — url (source), rev (commit), ref (the
-existing CLI lockfile contract), and dir (the subdir holding build
-instructions).  The CLI needs all of them to rebuild a locked input.  A git
-flakeref is still an open attribute set, so any git-native attribute beyond
-these (e.g. narHash) flows through unchanged via extra="allow"; the contract
-boundary validates field presence and that type == "git", not the
-flakeref's deeper semantics (the downstream publish path parses url + rev
-for storage identity).
-
-The round-trip is value/dict-equal: with every named field required there
-are no unset fields to emit as null, and extras serialize verbatim, so the
-default model_dump reproduces the input attribute set (no injected nulls).
-Key ORDER is not preserved or relied upon — the identity hash reads url/rev
-values, not the serialized form.*/
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "title": "LockedGitSource",
-    ///  "description": "A locked git flakeref, in its attribute form.\n\nLocked inputs are only ever tracked as git flakerefs, so this models a git\nsource honestly rather than a generic flakeref: type must equal \"git\", and\nthe four git fields are required — url (source), rev (commit), ref (the\nexisting CLI lockfile contract), and dir (the subdir holding build\ninstructions).  The CLI needs all of them to rebuild a locked input.  A git\nflakeref is still an open attribute set, so any git-native attribute beyond\nthese (e.g. narHash) flows through unchanged via extra=\"allow\"; the contract\nboundary validates field presence and that type == \"git\", not the\nflakeref's deeper semantics (the downstream publish path parses url + rev\nfor storage identity).\n\nThe round-trip is value/dict-equal: with every named field required there\nare no unset fields to emit as null, and extras serialize verbatim, so the\ndefault model_dump reproduces the input attribute set (no injected nulls).\nKey ORDER is not preserved or relied upon — the identity hash reads url/rev\nvalues, not the serialized form.",
-    ///  "type": "object",
-    ///  "required": [
-    ///    "dir",
-    ///    "ref",
-    ///    "rev",
-    ///    "type",
-    ///    "url"
-    ///  ],
-    ///  "properties": {
-    ///    "dir": {
-    ///      "title": "Dir",
-    ///      "type": "string"
-    ///    },
-    ///    "ref": {
-    ///      "title": "Ref",
-    ///      "type": "string"
-    ///    },
-    ///    "rev": {
-    ///      "title": "Rev",
-    ///      "type": "string"
-    ///    },
-    ///    "type": {
-    ///      "title": "Type",
-    ///      "type": "string"
-    ///    },
-    ///    "url": {
-    ///      "title": "Url",
-    ///      "type": "string"
-    ///    }
-    ///  },
-    ///  "additionalProperties": true
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
-    pub struct LockedGitSource {
-        pub dir: ::std::string::String,
-        #[serde(rename = "ref")]
-        pub ref_: ::std::string::String,
-        pub rev: ::std::string::String,
-        #[serde(rename = "type")]
-        pub type_: ::std::string::String,
-        pub url: ::std::string::String,
-    }
-    impl ::std::convert::From<&LockedGitSource> for LockedGitSource {
-        fn from(value: &LockedGitSource) -> Self {
-            value.clone()
-        }
-    }
-    /**An entry in a flat locked-inputs map.
-
-Publish leaves `inputs` as `null` because the server reconstructs the DAG
-from `package_inputs`. Lookup supplies direct input keys. An empty list
-means no dependencies.
-
-`locked_inputs_hash` is required. Lookup computes it from the closure it
-assembled; publish uses it to select a stored closure. Boundary children,
-including redacted or unencodable rows, can contribute to that hash without
-appearing in `inputs`. Lookup can compute a digest no stored row carries,
-which publish rejects.*/
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "title": "LockedInputEntry",
-    ///  "description": "An entry in a flat locked-inputs map.\n\nPublish leaves `inputs` as `null` because the server reconstructs the DAG\nfrom `package_inputs`. Lookup supplies direct input keys. An empty list\nmeans no dependencies.\n\n`locked_inputs_hash` is required. Lookup computes it from the closure it\nassembled; publish uses it to select a stored closure. Boundary children,\nincluding redacted or unencodable rows, can contribute to that hash without\nappearing in `inputs`. Lookup can compute a digest no stored row carries,\nwhich publish rejects.",
-    ///  "type": "object",
-    ///  "required": [
-    ///    "attr_path",
-    ///    "build_type",
-    ///    "catalog",
-    ///    "locked_inputs_hash",
-    ///    "source"
-    ///  ],
-    ///  "properties": {
-    ///    "attr_path": {
-    ///      "title": "Attr Path",
-    ///      "type": "array",
-    ///      "items": {
-    ///        "type": "string"
-    ///      }
-    ///    },
-    ///    "build_type": {
-    ///      "$ref": "#/components/schemas/BuildType"
-    ///    },
-    ///    "catalog": {
-    ///      "title": "Catalog",
-    ///      "type": "string"
-    ///    },
-    ///    "deep_overrides": {
-    ///      "title": "Deep Overrides",
-    ///      "type": [
-    ///        "array",
-    ///        "null"
-    ///      ],
-    ///      "items": {
-    ///        "type": "array",
-    ///        "items": {
-    ///          "type": "string",
-    ///          "minLength": 1
-    ///        },
-    ///        "minItems": 1
-    ///      }
-    ///    },
-    ///    "inputs": {
-    ///      "title": "Inputs",
-    ///      "type": [
-    ///        "array",
-    ///        "null"
-    ///      ],
-    ///      "items": {
-    ///        "type": "string"
-    ///      }
-    ///    },
-    ///    "locked_inputs_hash": {
-    ///      "title": "Locked Inputs Hash",
-    ///      "type": "string"
-    ///    },
-    ///    "source": {
-    ///      "$ref": "#/components/schemas/LockedGitSource"
-    ///    }
-    ///  }
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
-    pub struct LockedInputEntry {
-        pub attr_path: ::std::vec::Vec<::std::string::String>,
-        pub build_type: BuildType,
-        pub catalog: ::std::string::String,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub deep_overrides: ::std::option::Option<
-            ::std::vec::Vec<::std::vec::Vec<DeepOverridesItemItem>>,
-        >,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub inputs: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
-        pub locked_inputs_hash: ::std::string::String,
-        pub source: LockedGitSource,
-    }
-    impl ::std::convert::From<&LockedInputEntry> for LockedInputEntry {
-        fn from(value: &LockedInputEntry) -> Self {
-            value.clone()
-        }
-    }
-    ///A single entry in the /locked-sources response.
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "title": "LockedSourceItem",
-    ///  "description": "A single entry in the /locked-sources response.",
-    ///  "type": "object",
-    ///  "required": [
-    ///    "attr_path",
-    ///    "attr_path_components",
-    ///    "build_type",
-    ///    "source"
-    ///  ],
-    ///  "properties": {
-    ///    "attr_path": {
-    ///      "title": "Attr Path",
-    ///      "type": "string"
-    ///    },
-    ///    "attr_path_components": {
-    ///      "title": "Attr Path Components",
-    ///      "type": "array",
-    ///      "items": {
-    ///        "type": "string"
-    ///      }
-    ///    },
-    ///    "build_type": {
-    ///      "$ref": "#/components/schemas/BuildType"
-    ///    },
-    ///    "source": {
-    ///      "$ref": "#/components/schemas/BuildSource"
-    ///    }
-    ///  }
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
-    pub struct LockedSourceItem {
-        pub attr_path: ::std::string::String,
-        pub attr_path_components: ::std::vec::Vec<::std::string::String>,
-        pub build_type: BuildType,
-        pub source: BuildSource,
-    }
-    impl ::std::convert::From<&LockedSourceItem> for LockedSourceItem {
-        fn from(value: &LockedSourceItem) -> Self {
-            value.clone()
-        }
-    }
-    ///`LockedSourcesResponse`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "title": "LockedSourcesResponse",
-    ///  "type": "object",
-    ///  "required": [
-    ///    "items",
-    ///    "total_count"
-    ///  ],
-    ///  "properties": {
-    ///    "items": {
-    ///      "title": "Items",
-    ///      "type": "array",
-    ///      "items": {
-    ///        "$ref": "#/components/schemas/LockedSourceItem"
-    ///      }
-    ///    },
-    ///    "total_count": {
-    ///      "title": "Total Count",
-    ///      "type": "integer"
-    ///    }
-    ///  }
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
-    pub struct LockedSourcesResponse {
-        pub items: ::std::vec::Vec<LockedSourceItem>,
-        pub total_count: i64,
-    }
-    impl ::std::convert::From<&LockedSourcesResponse> for LockedSourcesResponse {
-        fn from(value: &LockedSourcesResponse) -> Self {
-            value.clone()
-        }
-    }
-    /**A named group of reference strings for a build-inputs lookup.
-
-references is flat and mixed-kind; the server disambiguates.
-Wildcard sentinels are owner-first, like '<owner>.*' (whole
-catalog) or '<owner>.<pkgset>.*' (package set) — e.g. 'brantley.*'
-— and are accepted without validation; the server expands them.*/
+Examples: `owner.package`, `owner.*` for the whole catalog, and
+`owner.python3Packages.*` for one package set.*/
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
     ///  "title": "LookupGroup",
-    ///  "description": "A named group of reference strings for a build-inputs lookup.\n\nreferences is flat and mixed-kind; the server disambiguates.\nWildcard sentinels are owner-first, like '<owner>.*' (whole\ncatalog) or '<owner>.<pkgset>.*' (package set) — e.g. 'brantley.*'\n— and are accepted without validation; the server expands them.",
+    ///  "description": "Accept owner-first exact references and wildcards in one group.\n\nExamples: `owner.package`, `owner.*` for the whole catalog, and\n`owner.python3Packages.*` for one package set.",
     ///  "type": "object",
     ///  "required": [
     ///    "key",
@@ -2040,6 +1881,85 @@ catalog) or '<owner>.<pkgset>.*' (package set) — e.g. 'brantley.*'
     impl ::std::convert::From<&LookupGroup> for LookupGroup {
         fn from(value: &LookupGroup) -> Self {
             value.clone()
+        }
+    }
+    ///Publisher-authored note to show alongside the state. A blank message is recorded as unset.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "Message",
+    ///  "description": "Publisher-authored note to show alongside the state. A blank message is recorded as unset.",
+    ///  "type": "string",
+    ///  "maxLength": 1024
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct Message(::std::string::String);
+    impl ::std::ops::Deref for Message {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<Message> for ::std::string::String {
+        fn from(value: Message) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&Message> for Message {
+        fn from(value: &Message) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::str::FromStr for Message {
+        type Err = self::error::ConversionError;
+        fn from_str(
+            value: &str,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 1024usize {
+                return Err("longer than 1024 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for Message {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &str,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for Message {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for Message {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for Message {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
         }
     }
     ///`MessageLevel`
@@ -2282,7 +2202,9 @@ catalog) or '<owner>.<pkgset>.*' (package set) — e.g. 'brantley.*'
     ///      "type": [
     ///        "integer",
     ///        "null"
-    ///      ]
+    ///      ],
+    ///      "maximum": 9.223372036854776e+18,
+    ///      "minimum": 0.0
     ///    },
     ///    "compression": {
     ///      "title": "Compression",
@@ -2332,7 +2254,9 @@ catalog) or '<owner>.<pkgset>.*' (package set) — e.g. 'brantley.*'
     ///      "type": [
     ///        "integer",
     ///        "null"
-    ///      ]
+    ///      ],
+    ///      "maximum": 9.223372036854776e+18,
+    ///      "minimum": 0.0
     ///    },
     ///    "path": {
     ///      "title": "Path",
@@ -2552,6 +2476,36 @@ catalog) or '<owner>.<pkgset>.*' (package set) — e.g. 'brantley.*'
             Self(value)
         }
     }
+    ///A requested reference whose catalog is supplied by pinned evaluation.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "NotLockableEntry",
+    ///  "description": "A requested reference whose catalog is supplied by pinned evaluation.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "kind"
+    ///  ],
+    ///  "properties": {
+    ///    "kind": {
+    ///      "title": "Kind",
+    ///      "type": "string"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct NotLockableEntry {
+        pub kind: ::std::string::String,
+    }
+    impl ::std::convert::From<&NotLockableEntry> for NotLockableEntry {
+        fn from(value: &NotLockableEntry) -> Self {
+            value.clone()
+        }
+    }
     ///Comma-separated list of output names (e.g., 'out,bin,dev')
     ///
     /// <details><summary>JSON schema</summary>
@@ -2640,6 +2594,37 @@ catalog) or '<owner>.<pkgset>.*' (package set) — e.g. 'brantley.*'
                 .map_err(|e: self::error::ConversionError| {
                     <D::Error as ::serde::de::Error>::custom(e.to_string())
                 })
+        }
+    }
+    ///`PackageArchiveResponse`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "PackageArchiveResponse",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "changed"
+    ///  ],
+    ///  "properties": {
+    ///    "changed": {
+    ///      "title": "Changed",
+    ///      "description": "False when the package was already in the requested state.",
+    ///      "type": "boolean"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct PackageArchiveResponse {
+        ///False when the package was already in the requested state.
+        pub changed: bool,
+    }
+    impl ::std::convert::From<&PackageArchiveResponse> for PackageArchiveResponse {
+        fn from(value: &PackageArchiveResponse) -> Self {
+            value.clone()
         }
     }
     ///`PackageBuild`
@@ -2744,6 +2729,21 @@ catalog) or '<owner>.<pkgset>.*' (package set) — e.g. 'brantley.*'
     ///      "default": ".flox",
     ///      "type": "string"
     ///    },
+    ///    "expected_registered_source": {
+    ///      "description": "With `allow_lineage_change`, replace the registration only while it still equals this source.",
+    ///      "oneOf": [
+    ///        {
+    ///          "type": "null"
+    ///        },
+    ///        {
+    ///          "allOf": [
+    ///            {
+    ///              "$ref": "#/components/schemas/RegisteredSource"
+    ///            }
+    ///          ]
+    ///        }
+    ///      ]
+    ///    },
     ///    "locked_base_catalog_url": {
     ///      "title": "Locked Base Catalog Url",
     ///      "type": [
@@ -2797,6 +2797,9 @@ catalog) or '<owner>.<pkgset>.*' (package set) — e.g. 'brantley.*'
         pub derivation: PackageDerivation,
         #[serde(default = "defaults::package_build_dot_flox_dir")]
         pub dot_flox_dir: ::std::string::String,
+        ///With `allow_lineage_change`, replace the registration only while it still equals this source.
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub expected_registered_source: ::std::option::Option<RegisteredSource>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub locked_base_catalog_url: ::std::option::Option<::std::string::String>,
         #[serde(
@@ -2872,41 +2875,34 @@ catalog) or '<owner>.<pkgset>.*' (package set) — e.g. 'brantley.*'
     /// ```json
     ///{
     ///  "title": "PackageBuildResponse",
-    ///  "type": "object"
+    ///  "type": "object",
+    ///  "properties": {
+    ///    "warnings": {
+    ///      "title": "Warnings",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "$ref": "#/components/schemas/PublishWarning"
+    ///      }
+    ///    }
+    ///  }
     ///}
     /// ```
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
-    #[serde(transparent)]
-    pub struct PackageBuildResponse(
-        pub ::serde_json::Map<::std::string::String, ::serde_json::Value>,
-    );
-    impl ::std::ops::Deref for PackageBuildResponse {
-        type Target = ::serde_json::Map<::std::string::String, ::serde_json::Value>;
-        fn deref(
-            &self,
-        ) -> &::serde_json::Map<::std::string::String, ::serde_json::Value> {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<PackageBuildResponse>
-    for ::serde_json::Map<::std::string::String, ::serde_json::Value> {
-        fn from(value: PackageBuildResponse) -> Self {
-            value.0
-        }
+    pub struct PackageBuildResponse {
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub warnings: ::std::vec::Vec<PublishWarning>,
     }
     impl ::std::convert::From<&PackageBuildResponse> for PackageBuildResponse {
         fn from(value: &PackageBuildResponse) -> Self {
             value.clone()
         }
     }
-    impl ::std::convert::From<
-        ::serde_json::Map<::std::string::String, ::serde_json::Value>,
-    > for PackageBuildResponse {
-        fn from(
-            value: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
-        ) -> Self {
-            Self(value)
+    impl ::std::default::Default for PackageBuildResponse {
+        fn default() -> Self {
+            Self {
+                warnings: Default::default(),
+            }
         }
     }
     ///`PackageBuildWithNarInfo`
@@ -3021,13 +3017,38 @@ catalog) or '<owner>.<pkgset>.*' (package set) — e.g. 'brantley.*'
     ///    "derivation": {
     ///      "$ref": "#/components/schemas/PackageDerivation"
     ///    },
+    ///    "direct_inputs": {
+    ///      "title": "Direct Inputs",
+    ///      "type": [
+    ///        "array",
+    ///        "null"
+    ///      ],
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
     ///    "dot_flox_dir": {
     ///      "title": "Dot Flox Dir",
     ///      "default": ".flox",
     ///      "type": "string"
     ///    },
-    ///    "factory_build_token": {
-    ///      "title": "Factory Build Token",
+    ///    "expected_registered_source": {
+    ///      "description": "With `allow_lineage_change`, replace the registration only while it still equals this source.",
+    ///      "oneOf": [
+    ///        {
+    ///          "type": "null"
+    ///        },
+    ///        {
+    ///          "allOf": [
+    ///            {
+    ///              "$ref": "#/components/schemas/RegisteredSource"
+    ///            }
+    ///          ]
+    ///        }
+    ///      ]
+    ///    },
+    ///    "factory_run_token": {
+    ///      "title": "Factory Run Token",
     ///      "type": [
     ///        "string",
     ///        "null"
@@ -3126,15 +3147,23 @@ catalog) or '<owner>.<pkgset>.*' (package set) — e.g. 'brantley.*'
             ::std::vec::Vec<::std::vec::Vec<DeepOverridesItemItem>>,
         >,
         pub derivation: PackageDerivation,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub direct_inputs: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
         #[serde(default = "defaults::package_build_with_nar_info_dot_flox_dir")]
         pub dot_flox_dir: ::std::string::String,
+        ///With `allow_lineage_change`, replace the registration only while it still equals this source.
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub factory_build_token: ::std::option::Option<::std::string::String>,
+        pub expected_registered_source: ::std::option::Option<RegisteredSource>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub factory_run_token: ::std::option::Option<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub locked_base_catalog_url: ::std::option::Option<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub locked_inputs: ::std::option::Option<
-            ::std::collections::HashMap<::std::string::String, LockedInputEntry>,
+            ::std::collections::HashMap<
+                ::std::string::String,
+                crate::types::LockedInputEntry,
+            >,
         >,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub narinfos: ::std::option::Option<NarInfos>,
@@ -3155,6 +3184,197 @@ catalog) or '<owner>.<pkgset>.*' (package set) — e.g. 'brantley.*'
     }
     impl ::std::convert::From<&PackageBuildWithNarInfo> for PackageBuildWithNarInfo {
         fn from(value: &PackageBuildWithNarInfo) -> Self {
+            value.clone()
+        }
+    }
+    ///`PackageBuildWithSizes`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "PackageBuildWithSizes",
+    ///  "examples": [
+    ///    {
+    ///      "base_catalog_rev_count": 11000,
+    ///      "base_catalog_rev_date": "2021-08-15T00:00:00Z",
+    ///      "derivation": {
+    ///        "broken": false,
+    ///        "description": "A command line tool for transferring files with URL syntax",
+    ///        "drv_path": "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-curl-8.5.0.drv",
+    ///        "license": "curl",
+    ///        "name": "curl-8.5.0",
+    ///        "outputs": [
+    ///          {
+    ///            "name": "out",
+    ///            "store_path": "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-curl-8.5.0"
+    ///          },
+    ///          {
+    ///            "name": "man",
+    ///            "store_path": "/nix/store/cccccccccccccccccccccccccccccccc-curl-8.5.0-man"
+    ///          }
+    ///        ],
+    ///        "outputs_to_install": [
+    ///          "out",
+    ///          "man"
+    ///        ],
+    ///        "pname": "curl",
+    ///        "system": "x86_64-linux",
+    ///        "unfree": false,
+    ///        "version": "8.5.0"
+    ///      },
+    ///      "locked_base_catalog_url": "https://github.com/flox/nixpkgs?rev=99dc8785f6a0adac95f5e2ab05cc2e1bf666d172",
+    ///      "rev": "99dc8785f6a0adac95f5e2ab05cc2e1bf666d172",
+    ///      "rev_count": 12345,
+    ///      "rev_date": "2021-09-01T00:00:00Z",
+    ///      "url": "https://github.com/org/example"
+    ///    }
+    ///  ],
+    ///  "type": "object",
+    ///  "required": [
+    ///    "derivation",
+    ///    "rev",
+    ///    "rev_count",
+    ///    "rev_date",
+    ///    "url"
+    ///  ],
+    ///  "properties": {
+    ///    "allow_lineage_change": {
+    ///      "title": "Allow Lineage Change",
+    ///      "description": "Allow this publish to replace the package's registered source repository or ref.",
+    ///      "default": false,
+    ///      "type": "boolean"
+    ///    },
+    ///    "base_catalog_rev_count": {
+    ///      "title": "Base Catalog Rev Count",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "base_catalog_rev_date": {
+    ///      "title": "Base Catalog Rev Date",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "format": "date-time"
+    ///    },
+    ///    "build_type": {
+    ///      "oneOf": [
+    ///        {
+    ///          "type": "null"
+    ///        },
+    ///        {
+    ///          "allOf": [
+    ///            {
+    ///              "$ref": "#/components/schemas/BuildType"
+    ///            }
+    ///          ]
+    ///        }
+    ///      ]
+    ///    },
+    ///    "cache_uri": {
+    ///      "title": "Cache Uri",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "derivation": {
+    ///      "$ref": "#/components/schemas/PackageDerivationResponse"
+    ///    },
+    ///    "dot_flox_dir": {
+    ///      "title": "Dot Flox Dir",
+    ///      "default": ".flox",
+    ///      "type": "string"
+    ///    },
+    ///    "expected_registered_source": {
+    ///      "description": "With `allow_lineage_change`, replace the registration only while it still equals this source.",
+    ///      "oneOf": [
+    ///        {
+    ///          "type": "null"
+    ///        },
+    ///        {
+    ///          "allOf": [
+    ///            {
+    ///              "$ref": "#/components/schemas/RegisteredSource"
+    ///            }
+    ///          ]
+    ///        }
+    ///      ]
+    ///    },
+    ///    "locked_base_catalog_url": {
+    ///      "title": "Locked Base Catalog Url",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "ref": {
+    ///      "title": "Ref",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "rev": {
+    ///      "title": "Rev",
+    ///      "type": "string"
+    ///    },
+    ///    "rev_count": {
+    ///      "title": "Rev Count",
+    ///      "type": "integer"
+    ///    },
+    ///    "rev_date": {
+    ///      "title": "Rev Date",
+    ///      "type": "string",
+    ///      "format": "date-time"
+    ///    },
+    ///    "url": {
+    ///      "title": "Url",
+    ///      "type": "string"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct PackageBuildWithSizes {
+        ///Allow this publish to replace the package's registered source repository or ref.
+        #[serde(default)]
+        pub allow_lineage_change: bool,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub base_catalog_rev_count: ::std::option::Option<i64>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub base_catalog_rev_date: ::std::option::Option<
+            ::chrono::DateTime<::chrono::offset::Utc>,
+        >,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub build_type: ::std::option::Option<BuildType>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub cache_uri: ::std::option::Option<::std::string::String>,
+        pub derivation: PackageDerivationResponse,
+        #[serde(default = "defaults::package_build_with_sizes_dot_flox_dir")]
+        pub dot_flox_dir: ::std::string::String,
+        ///With `allow_lineage_change`, replace the registration only while it still equals this source.
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub expected_registered_source: ::std::option::Option<RegisteredSource>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub locked_base_catalog_url: ::std::option::Option<::std::string::String>,
+        #[serde(
+            rename = "ref",
+            default,
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        pub ref_: ::std::option::Option<::std::string::String>,
+        pub rev: ::std::string::String,
+        pub rev_count: i64,
+        pub rev_date: ::chrono::DateTime<::chrono::offset::Utc>,
+        pub url: ::std::string::String,
+    }
+    impl ::std::convert::From<&PackageBuildWithSizes> for PackageBuildWithSizes {
+        fn from(value: &PackageBuildWithSizes) -> Self {
             value.clone()
         }
     }
@@ -3307,6 +3527,162 @@ catalog) or '<owner>.<pkgset>.*' (package set) — e.g. 'brantley.*'
     }
     impl ::std::convert::From<&PackageDerivation> for PackageDerivation {
         fn from(value: &PackageDerivation) -> Self {
+            value.clone()
+        }
+    }
+    ///`PackageDerivationResponse`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "PackageDerivationResponse",
+    ///  "examples": [
+    ///    {
+    ///      "broken": false,
+    ///      "description": "A command line tool for transferring files with URL syntax",
+    ///      "drv_path": "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-curl-8.5.0.drv",
+    ///      "license": "curl",
+    ///      "name": "curl-8.5.0",
+    ///      "outputs": [
+    ///        {
+    ///          "name": "out",
+    ///          "store_path": "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-curl-8.5.0"
+    ///        },
+    ///        {
+    ///          "name": "man",
+    ///          "store_path": "/nix/store/cccccccccccccccccccccccccccccccc-curl-8.5.0-man"
+    ///        }
+    ///      ],
+    ///      "outputs_to_install": [
+    ///        "out",
+    ///        "man"
+    ///      ],
+    ///      "pname": "curl",
+    ///      "system": "x86_64-linux",
+    ///      "unfree": false,
+    ///      "version": "8.5.0"
+    ///    }
+    ///  ],
+    ///  "type": "object",
+    ///  "required": [
+    ///    "drv_path",
+    ///    "name",
+    ///    "outputs",
+    ///    "system"
+    ///  ],
+    ///  "properties": {
+    ///    "broken": {
+    ///      "title": "Broken",
+    ///      "type": [
+    ///        "boolean",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "description": {
+    ///      "title": "Description",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "drv_path": {
+    ///      "title": "Drv Path",
+    ///      "type": "string"
+    ///    },
+    ///    "license": {
+    ///      "title": "License",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "licenses": {
+    ///      "title": "Licenses",
+    ///      "type": [
+    ///        "array",
+    ///        "null"
+    ///      ],
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
+    ///    "name": {
+    ///      "title": "Name",
+    ///      "type": "string"
+    ///    },
+    ///    "outputs": {
+    ///      "title": "Outputs",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "$ref": "#/components/schemas/PackageOutputResponse"
+    ///      }
+    ///    },
+    ///    "outputs_to_install": {
+    ///      "title": "Outputs To Install",
+    ///      "type": [
+    ///        "array",
+    ///        "null"
+    ///      ],
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
+    ///    "pname": {
+    ///      "title": "Pname",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "system": {
+    ///      "$ref": "#/components/schemas/PackageSystem"
+    ///    },
+    ///    "unfree": {
+    ///      "title": "Unfree",
+    ///      "type": [
+    ///        "boolean",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "version": {
+    ///      "title": "Version",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct PackageDerivationResponse {
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub broken: ::std::option::Option<bool>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub description: ::std::option::Option<::std::string::String>,
+        pub drv_path: ::std::string::String,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub license: ::std::option::Option<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub licenses: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
+        pub name: ::std::string::String,
+        pub outputs: ::std::vec::Vec<PackageOutputResponse>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub outputs_to_install: ::std::option::Option<
+            ::std::vec::Vec<::std::string::String>,
+        >,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub pname: ::std::option::Option<::std::string::String>,
+        pub system: PackageSystem,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub unfree: ::std::option::Option<bool>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub version: ::std::option::Option<::std::string::String>,
+    }
+    impl ::std::convert::From<&PackageDerivationResponse> for PackageDerivationResponse {
+        fn from(value: &PackageDerivationResponse) -> Self {
             value.clone()
         }
     }
@@ -3905,6 +4281,63 @@ state implies. Absent (null) means ordinary circulation.*/
             value.clone()
         }
     }
+    ///`PackageOutputResponse`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "PackageOutputResponse",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "name",
+    ///    "store_path"
+    ///  ],
+    ///  "properties": {
+    ///    "closure_size": {
+    ///      "title": "Closure Size",
+    ///      "description": "Total size in bytes of the NARs in the store path's closure. Null when none has been recorded. The base-catalog crawler records none, so a base-catalog store path has one only when a publish recorded it as part of a closure.",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "name": {
+    ///      "title": "Name",
+    ///      "type": "string"
+    ///    },
+    ///    "nar_size": {
+    ///      "title": "Nar Size",
+    ///      "description": "Size in bytes of the store path's NAR. Null when no size has been recorded: the publish has not finished uploading, failed to record it, or went to a store that records no sizes. On a base-catalog store path, also null when the crawler has not recorded the path or cache.nixos.org has no NAR for it.",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "store_path": {
+    ///      "title": "Store Path",
+    ///      "type": "string"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct PackageOutputResponse {
+        ///Total size in bytes of the NARs in the store path's closure. Null when none has been recorded. The base-catalog crawler records none, so a base-catalog store path has one only when a publish recorded it as part of a closure.
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub closure_size: ::std::option::Option<i64>,
+        pub name: ::std::string::String,
+        ///Size in bytes of the store path's NAR. Null when no size has been recorded: the publish has not finished uploading, failed to record it, or went to a store that records no sizes. On a base-catalog store path, also null when the crawler has not recorded the path or cache.nixos.org has no NAR for it.
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub nar_size: ::std::option::Option<i64>,
+        pub store_path: ::std::string::String,
+    }
+    impl ::std::convert::From<&PackageOutputResponse> for PackageOutputResponse {
+        fn from(value: &PackageOutputResponse) -> Self {
+            value.clone()
+        }
+    }
     ///`PackageOutputs`
     ///
     /// <details><summary>JSON schema</summary>
@@ -3943,207 +4376,36 @@ state implies. Absent (null) means ordinary circulation.*/
             Self(value)
         }
     }
-    ///`PackageResolutionInfo`
+    ///A package's builds at one revision count, with recorded output sizes.
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
-    ///  "title": "PackageResolutionInfo",
+    ///  "title": "PackageRevisionBuilds",
+    ///  "description": "A package's builds at one revision count, with recorded output sizes.",
     ///  "type": "object",
     ///  "required": [
-    ///    "attr_path",
-    ///    "broken",
-    ///    "derivation",
-    ///    "description",
-    ///    "insecure",
-    ///    "license",
-    ///    "locked_url",
-    ///    "missing_builds",
-    ///    "name",
-    ///    "outputs",
-    ///    "outputs_to_install",
-    ///    "pkg_path",
-    ///    "pname",
-    ///    "rev",
-    ///    "rev_count",
-    ///    "rev_date",
-    ///    "scrape_date",
-    ///    "stabilities",
-    ///    "system",
-    ///    "unfree",
-    ///    "version"
+    ///    "items"
     ///  ],
     ///  "properties": {
-    ///    "attr_path": {
-    ///      "title": "Attr Path",
-    ///      "type": "string"
-    ///    },
-    ///    "broken": {
-    ///      "title": "Broken",
-    ///      "type": [
-    ///        "boolean",
-    ///        "null"
-    ///      ]
-    ///    },
-    ///    "cache_uri": {
-    ///      "title": "Cache Uri",
-    ///      "type": [
-    ///        "string",
-    ///        "null"
-    ///      ]
-    ///    },
-    ///    "catalog": {
-    ///      "title": "Catalog",
-    ///      "type": [
-    ///        "string",
-    ///        "null"
-    ///      ]
-    ///    },
-    ///    "derivation": {
-    ///      "title": "Derivation",
-    ///      "type": "string"
-    ///    },
-    ///    "description": {
-    ///      "title": "Description",
-    ///      "type": [
-    ///        "string",
-    ///        "null"
-    ///      ]
-    ///    },
-    ///    "insecure": {
-    ///      "title": "Insecure",
-    ///      "type": [
-    ///        "boolean",
-    ///        "null"
-    ///      ]
-    ///    },
-    ///    "license": {
-    ///      "title": "License",
-    ///      "type": [
-    ///        "string",
-    ///        "null"
-    ///      ]
-    ///    },
-    ///    "locked_url": {
-    ///      "title": "Locked Url",
-    ///      "type": "string"
-    ///    },
-    ///    "missing_builds": {
-    ///      "title": "Missing Builds",
-    ///      "type": [
-    ///        "boolean",
-    ///        "null"
-    ///      ]
-    ///    },
-    ///    "name": {
-    ///      "title": "Name",
-    ///      "type": "string"
-    ///    },
-    ///    "outputs": {
-    ///      "$ref": "#/components/schemas/PackageOutputs"
-    ///    },
-    ///    "outputs_to_install": {
-    ///      "title": "Outputs To Install",
-    ///      "type": [
-    ///        "array",
-    ///        "null"
-    ///      ],
+    ///    "items": {
+    ///      "title": "Items",
+    ///      "type": "array",
     ///      "items": {
-    ///        "type": "string"
+    ///        "$ref": "#/components/schemas/PackageBuildWithSizes"
     ///      }
-    ///    },
-    ///    "pkg_path": {
-    ///      "title": "Pkg Path",
-    ///      "type": "string"
-    ///    },
-    ///    "pname": {
-    ///      "title": "Pname",
-    ///      "type": "string"
-    ///    },
-    ///    "rev": {
-    ///      "title": "Rev",
-    ///      "type": "string"
-    ///    },
-    ///    "rev_count": {
-    ///      "title": "Rev Count",
-    ///      "type": "integer"
-    ///    },
-    ///    "rev_date": {
-    ///      "title": "Rev Date",
-    ///      "type": "string",
-    ///      "format": "date-time"
-    ///    },
-    ///    "scrape_date": {
-    ///      "title": "Scrape Date",
-    ///      "type": [
-    ///        "string",
-    ///        "null"
-    ///      ],
-    ///      "format": "date-time"
-    ///    },
-    ///    "stabilities": {
-    ///      "title": "Stabilities",
-    ///      "type": [
-    ///        "array",
-    ///        "null"
-    ///      ],
-    ///      "items": {
-    ///        "type": "string"
-    ///      }
-    ///    },
-    ///    "system": {
-    ///      "$ref": "#/components/schemas/PackageSystem"
-    ///    },
-    ///    "unfree": {
-    ///      "title": "Unfree",
-    ///      "type": [
-    ///        "boolean",
-    ///        "null"
-    ///      ]
-    ///    },
-    ///    "version": {
-    ///      "title": "Version",
-    ///      "type": "string"
     ///    }
     ///  }
     ///}
     /// ```
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
-    pub struct PackageResolutionInfo {
-        pub attr_path: ::std::string::String,
-        pub broken: ::std::option::Option<bool>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub cache_uri: ::std::option::Option<::std::string::String>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub catalog: ::std::option::Option<::std::string::String>,
-        pub derivation: ::std::string::String,
-        pub description: ::std::option::Option<::std::string::String>,
-        pub insecure: ::std::option::Option<bool>,
-        pub license: ::std::option::Option<::std::string::String>,
-        pub locked_url: ::std::string::String,
-        pub missing_builds: ::std::option::Option<bool>,
-        pub name: ::std::string::String,
-        pub outputs: PackageOutputs,
-        pub outputs_to_install: ::std::option::Option<
-            ::std::vec::Vec<::std::string::String>,
-        >,
-        pub pkg_path: ::std::string::String,
-        pub pname: ::std::string::String,
-        pub rev: ::std::string::String,
-        pub rev_count: i64,
-        pub rev_date: ::chrono::DateTime<::chrono::offset::Utc>,
-        pub scrape_date: ::std::option::Option<
-            ::chrono::DateTime<::chrono::offset::Utc>,
-        >,
-        pub stabilities: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
-        pub system: PackageSystem,
-        pub unfree: ::std::option::Option<bool>,
-        pub version: ::std::string::String,
+    pub struct PackageRevisionBuilds {
+        pub items: ::std::vec::Vec<PackageBuildWithSizes>,
     }
-    impl ::std::convert::From<&PackageResolutionInfo> for PackageResolutionInfo {
-        fn from(value: &PackageResolutionInfo) -> Self {
+    impl ::std::convert::From<&PackageRevisionBuilds> for PackageRevisionBuilds {
+        fn from(value: &PackageRevisionBuilds) -> Self {
             value.clone()
         }
     }
@@ -4348,6 +4610,227 @@ state implies. Absent (null) means ordinary circulation.*/
             value.parse()
         }
     }
+    ///One version of a package for one system, as `/packages` lists it.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "PackageVersionInfo",
+    ///  "description": "One version of a package for one system, as `/packages` lists it.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "attr_path",
+    ///    "broken",
+    ///    "derivation",
+    ///    "description",
+    ///    "insecure",
+    ///    "license",
+    ///    "locked_url",
+    ///    "missing_builds",
+    ///    "name",
+    ///    "outputs",
+    ///    "outputs_to_install",
+    ///    "pkg_path",
+    ///    "pname",
+    ///    "rev",
+    ///    "rev_count",
+    ///    "rev_date",
+    ///    "scrape_date",
+    ///    "stabilities",
+    ///    "system",
+    ///    "unfree",
+    ///    "version"
+    ///  ],
+    ///  "properties": {
+    ///    "attr_path": {
+    ///      "title": "Attr Path",
+    ///      "type": "string"
+    ///    },
+    ///    "available_stabilities": {
+    ///      "title": "Available Stabilities",
+    ///      "description": "Every stability with a build of this version for this system, strictest first. `stabilities` names only the stabilities of the page this item's build comes from.",
+    ///      "type": [
+    ///        "array",
+    ///        "null"
+    ///      ],
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
+    ///    "broken": {
+    ///      "title": "Broken",
+    ///      "type": [
+    ///        "boolean",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "cache_uri": {
+    ///      "title": "Cache Uri",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "catalog": {
+    ///      "title": "Catalog",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "derivation": {
+    ///      "title": "Derivation",
+    ///      "type": "string"
+    ///    },
+    ///    "description": {
+    ///      "title": "Description",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "insecure": {
+    ///      "title": "Insecure",
+    ///      "type": [
+    ///        "boolean",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "license": {
+    ///      "title": "License",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "locked_url": {
+    ///      "title": "Locked Url",
+    ///      "type": "string"
+    ///    },
+    ///    "missing_builds": {
+    ///      "title": "Missing Builds",
+    ///      "type": [
+    ///        "boolean",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "name": {
+    ///      "title": "Name",
+    ///      "type": "string"
+    ///    },
+    ///    "outputs": {
+    ///      "$ref": "#/components/schemas/PackageOutputs"
+    ///    },
+    ///    "outputs_to_install": {
+    ///      "title": "Outputs To Install",
+    ///      "type": [
+    ///        "array",
+    ///        "null"
+    ///      ],
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
+    ///    "pkg_path": {
+    ///      "title": "Pkg Path",
+    ///      "type": "string"
+    ///    },
+    ///    "pname": {
+    ///      "title": "Pname",
+    ///      "type": "string"
+    ///    },
+    ///    "rev": {
+    ///      "title": "Rev",
+    ///      "type": "string"
+    ///    },
+    ///    "rev_count": {
+    ///      "title": "Rev Count",
+    ///      "type": "integer"
+    ///    },
+    ///    "rev_date": {
+    ///      "title": "Rev Date",
+    ///      "type": "string",
+    ///      "format": "date-time"
+    ///    },
+    ///    "scrape_date": {
+    ///      "title": "Scrape Date",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "format": "date-time"
+    ///    },
+    ///    "stabilities": {
+    ///      "title": "Stabilities",
+    ///      "type": [
+    ///        "array",
+    ///        "null"
+    ///      ],
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
+    ///    "system": {
+    ///      "$ref": "#/components/schemas/PackageSystem"
+    ///    },
+    ///    "unfree": {
+    ///      "title": "Unfree",
+    ///      "type": [
+    ///        "boolean",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "version": {
+    ///      "title": "Version",
+    ///      "type": "string"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct PackageVersionInfo {
+        pub attr_path: ::std::string::String,
+        ///Every stability with a build of this version for this system, strictest first. `stabilities` names only the stabilities of the page this item's build comes from.
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub available_stabilities: ::std::option::Option<
+            ::std::vec::Vec<::std::string::String>,
+        >,
+        pub broken: ::std::option::Option<bool>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub cache_uri: ::std::option::Option<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub catalog: ::std::option::Option<::std::string::String>,
+        pub derivation: ::std::string::String,
+        pub description: ::std::option::Option<::std::string::String>,
+        pub insecure: ::std::option::Option<bool>,
+        pub license: ::std::option::Option<::std::string::String>,
+        pub locked_url: ::std::string::String,
+        pub missing_builds: ::std::option::Option<bool>,
+        pub name: ::std::string::String,
+        pub outputs: PackageOutputs,
+        pub outputs_to_install: ::std::option::Option<
+            ::std::vec::Vec<::std::string::String>,
+        >,
+        pub pkg_path: ::std::string::String,
+        pub pname: ::std::string::String,
+        pub rev: ::std::string::String,
+        pub rev_count: i64,
+        pub rev_date: ::chrono::DateTime<::chrono::offset::Utc>,
+        pub scrape_date: ::std::option::Option<
+            ::chrono::DateTime<::chrono::offset::Utc>,
+        >,
+        pub stabilities: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
+        pub system: PackageSystem,
+        pub unfree: ::std::option::Option<bool>,
+        pub version: ::std::string::String,
+    }
+    impl ::std::convert::From<&PackageVersionInfo> for PackageVersionInfo {
+        fn from(value: &PackageVersionInfo) -> Self {
+            value.clone()
+        }
+    }
     ///`PackagesResult`
     ///
     /// <details><summary>JSON schema</summary>
@@ -4379,7 +4862,7 @@ state implies. Absent (null) means ordinary circulation.*/
     ///      "title": "Items",
     ///      "type": "array",
     ///      "items": {
-    ///        "$ref": "#/components/schemas/PackageResolutionInfo"
+    ///        "$ref": "#/components/schemas/PackageVersionInfo"
     ///      }
     ///    },
     ///    "lifecycle": {
@@ -4409,7 +4892,7 @@ state implies. Absent (null) means ordinary circulation.*/
     pub struct PackagesResult {
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub deprecation: ::std::option::Option<DeprecationInfo>,
-        pub items: ::std::vec::Vec<PackageResolutionInfo>,
+        pub items: ::std::vec::Vec<PackageVersionInfo>,
         ///Lifecycle state of the requested package; null means no lifecycle state is recorded.
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub lifecycle: ::std::option::Option<PackageLifecycleInfo>,
@@ -4666,6 +5149,48 @@ state implies. Absent (null) means ordinary circulation.*/
             value.clone()
         }
     }
+    ///A publish diagnostic with an open code and a message for display.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "PublishWarning",
+    ///  "description": "A publish diagnostic with an open code and a message for display.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "code",
+    ///    "input",
+    ///    "message"
+    ///  ],
+    ///  "properties": {
+    ///    "code": {
+    ///      "title": "Code",
+    ///      "type": "string"
+    ///    },
+    ///    "input": {
+    ///      "title": "Input",
+    ///      "type": "string"
+    ///    },
+    ///    "message": {
+    ///      "title": "Message",
+    ///      "type": "string"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct PublishWarning {
+        pub code: ::std::string::String,
+        pub input: ::std::string::String,
+        pub message: ::std::string::String,
+    }
+    impl ::std::convert::From<&PublishWarning> for PublishWarning {
+        fn from(value: &PublishWarning) -> Self {
+            value.clone()
+        }
+    }
     ///`PublishedCatalog`
     ///
     /// <details><summary>JSON schema</summary>
@@ -4808,19 +5333,14 @@ state implies. Absent (null) means ordinary circulation.*/
             value.clone()
         }
     }
-    /**Temporal anchor for a build-inputs lookup.
-
-At most one of as_of_date / as_of_build may be set.  When both are
-absent the server interprets this as "now".  Uses a plain optional-
-fields model with a model_validator — NOT a discriminated union —
-because the two anchors carry different value types.*/
+    ///Allow at most one temporal anchor; no anchor means now.
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
     ///  "title": "ReferencePoint",
-    ///  "description": "Temporal anchor for a build-inputs lookup.\n\nAt most one of as_of_date / as_of_build may be set.  When both are\nabsent the server interprets this as \"now\".  Uses a plain optional-\nfields model with a model_validator — NOT a discriminated union —\nbecause the two anchors carry different value types.",
+    ///  "description": "Allow at most one temporal anchor; no anchor means now.",
     ///  "type": "object",
     ///  "properties": {
     ///    "as_of_build": {
@@ -4935,6 +5455,130 @@ because the two anchors carry different value types.*/
         }
     }
     impl<'de> ::serde::Deserialize<'de> for ReferencesItem {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///The source repository and branch a package is registered to.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "RegisteredSource",
+    ///  "description": "The source repository and branch a package is registered to.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "url"
+    ///  ],
+    ///  "properties": {
+    ///    "ref": {
+    ///      "title": "Ref",
+    ///      "description": "Full ref name, such as `refs/heads/main`.",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "url": {
+    ///      "title": "Url",
+    ///      "type": "string"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct RegisteredSource {
+        ///Full ref name, such as `refs/heads/main`.
+        #[serde(
+            rename = "ref",
+            default,
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        pub ref_: ::std::option::Option<::std::string::String>,
+        pub url: ::std::string::String,
+    }
+    impl ::std::convert::From<&RegisteredSource> for RegisteredSource {
+        fn from(value: &RegisteredSource) -> Self {
+            value.clone()
+        }
+    }
+    ///Installable reference to a suggested substitute: catalog_name/attr_path for a catalog package, a bare attr_path for a base-catalog package.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "Replacement",
+    ///  "description": "Installable reference to a suggested substitute: catalog_name/attr_path for a catalog package, a bare attr_path for a base-catalog package.",
+    ///  "type": "string",
+    ///  "maxLength": 256
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct Replacement(::std::string::String);
+    impl ::std::ops::Deref for Replacement {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<Replacement> for ::std::string::String {
+        fn from(value: Replacement) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&Replacement> for Replacement {
+        fn from(value: &Replacement) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::str::FromStr for Replacement {
+        type Err = self::error::ConversionError;
+        fn from_str(
+            value: &str,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 256usize {
+                return Err("longer than 256 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for Replacement {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &str,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for Replacement {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for Replacement {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for Replacement {
         fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
         where
             D: ::serde::Deserializer<'de>,
@@ -5657,6 +6301,39 @@ alphabetical sort on `attr_path`. When absent, the default ordering
             value.parse()
         }
     }
+    ///The name of every stability registered in the catalog.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "StabilitiesResult",
+    ///  "description": "The name of every stability registered in the catalog.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "stabilities"
+    ///  ],
+    ///  "properties": {
+    ///    "stabilities": {
+    ///      "title": "Stabilities",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct StabilitiesResult {
+        pub stabilities: ::std::vec::Vec<::std::string::String>,
+    }
+    impl ::std::convert::From<&StabilitiesResult> for StabilitiesResult {
+        fn from(value: &StabilitiesResult) -> Self {
+            value.clone()
+        }
+    }
     ///`StabilityInfo`
     ///
     /// <details><summary>JSON schema</summary>
@@ -6226,12 +6903,6 @@ causes.*/
         {
             T::try_from(V).unwrap()
         }
-        pub(super) fn build_source_dir() -> ::std::string::String {
-            ".flox".to_string()
-        }
-        pub(super) fn build_source_type() -> ::std::string::String {
-            "git".to_string()
-        }
         pub(super) fn catalog_store_config_meta_only_store_type() -> ::std::string::String {
             "meta-only".to_string()
         }
@@ -6248,6 +6919,9 @@ causes.*/
             ".flox".to_string()
         }
         pub(super) fn package_build_with_nar_info_dot_flox_dir() -> ::std::string::String {
+            ".flox".to_string()
+        }
+        pub(super) fn package_build_with_sizes_dot_flox_dir() -> ::std::string::String {
             ".flox".to_string()
         }
         pub(super) fn package_descriptor_allow_broken() -> ::std::option::Option<bool> {
@@ -6626,79 +7300,6 @@ Sends a `DELETE` request to `/api/v1/catalog/catalogs/{catalog_name}`
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
-    /**List all packages with their locked source metadata
-
-Return a flat paginated list of all packages in the catalog with their
-locked source metadata (url, ref, rev, dir, buildType).
-
-Packages published before source tracking was introduced have
-source=null and buildType=null.
-
-Path Parameters:
-- **catalog_name**: The name of the catalog
-
-Query Parameters:
-- **page**: Zero-indexed page number (default: 0)
-- **pageSize**: Items per page (default: 10)
-
-Returns:
-- **LockedSourcesResponse**: Paginated list with total_count
-
-Sends a `GET` request to `/api/v1/catalog/catalogs/{catalog_name}/locked-sources`
-
-*/
-    pub async fn get_catalog_locked_sources_api_v1_catalog_catalogs_catalog_name_locked_sources_get<
-        'a,
-    >(
-        &'a self,
-        catalog_name: &'a types::CatalogName,
-        page: Option<u64>,
-        page_size: Option<u64>,
-    ) -> Result<
-        ResponseValue<types::LockedSourcesResponse>,
-        Error<types::ErrorResponse>,
-    > {
-        let url = format!(
-            "{}/api/v1/catalog/catalogs/{}/locked-sources",
-            self.baseurl,
-            encode_path(&catalog_name.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map
-            .append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-            );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new("page", &page))
-            .query(&progenitor_client::QueryParam::new("pageSize", &page_size))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "get_catalog_locked_sources_api_v1_catalog_catalogs_catalog_name_locked_sources_get",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            404u16 => {
-                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
-            }
-            422u16 => {
-                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
-            }
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
     /**List packages available in a catalog
 
 Lists available packages in a catalog
@@ -6891,6 +7492,171 @@ Sends a `GET` request to `/api/v1/catalog/catalogs/{catalog_name}/packages/{pack
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
+    /**Archive a package
+
+Archive a package, so new builds and name resolution stop using it
+
+Archiving an archived package with the same replacement and message
+changes nothing. Different values are a conflict: unarchive the
+package first.
+
+Path Parameters:
+- **catalog_name**: The name of the catalog
+- **package_name**: The name of the package
+Body Content (optional):
+- **ArchiveRequest**: The replacement and message to record
+
+Returns:
+- **PackageArchiveResponse**
+
+Sends a `PUT` request to `/api/v1/catalog/catalogs/{catalog_name}/packages/{package_name}/archive`
+
+*/
+    pub async fn archive_catalog_package_api_v1_catalog_catalogs_catalog_name_packages_package_name_archive_put<
+        'a,
+    >(
+        &'a self,
+        catalog_name: &'a types::CatalogName,
+        package_name: &'a types::PackageName,
+        body: Option<&'a types::ArchiveRequest>,
+    ) -> Result<
+        ResponseValue<types::PackageArchiveResponse>,
+        Error<types::ErrorResponse>,
+    > {
+        let url = format!(
+            "{}/api/v1/catalog/catalogs/{}/packages/{}/archive",
+            self.baseurl,
+            encode_path(&catalog_name.to_string()),
+            encode_path(&package_name.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map
+            .append(
+                ::reqwest::header::HeaderName::from_static("api-version"),
+                ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .put(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "archive_catalog_package_api_v1_catalog_catalogs_catalog_name_packages_package_name_archive_put",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            400u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
+            401u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
+            403u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
+            404u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
+            409u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
+            422u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
+            503u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Unarchive a package
+
+Unarchive a package, returning it to ordinary circulation
+
+Unarchiving a package that is not archived changes nothing.
+
+Path Parameters:
+- **catalog_name**: The name of the catalog
+- **package_name**: The name of the package
+
+Returns:
+- **PackageArchiveResponse**
+
+Sends a `DELETE` request to `/api/v1/catalog/catalogs/{catalog_name}/packages/{package_name}/archive`
+
+*/
+    pub async fn unarchive_catalog_package_api_v1_catalog_catalogs_catalog_name_packages_package_name_archive_delete<
+        'a,
+    >(
+        &'a self,
+        catalog_name: &'a types::CatalogName,
+        package_name: &'a types::PackageName,
+    ) -> Result<
+        ResponseValue<types::PackageArchiveResponse>,
+        Error<types::ErrorResponse>,
+    > {
+        let url = format!(
+            "{}/api/v1/catalog/catalogs/{}/packages/{}/archive",
+            self.baseurl,
+            encode_path(&catalog_name.to_string()),
+            encode_path(&package_name.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map
+            .append(
+                ::reqwest::header::HeaderName::from_static("api-version"),
+                ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .delete(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "unarchive_catalog_package_api_v1_catalog_catalogs_catalog_name_packages_package_name_archive_delete",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            400u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
+            401u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
+            403u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
+            404u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
+            422u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
+            503u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
     /**Get a list of builds for a given package
 
 Get the list of builds for a given package
@@ -7018,6 +7784,9 @@ Sends a `PUT` request to `/api/v1/catalog/catalogs/{catalog_name}/packages/{pack
             404u16 => {
                 Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
             }
+            409u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
             422u16 => {
                 Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
             }
@@ -7099,6 +7868,75 @@ Sends a `POST` request to `/api/v1/catalog/catalogs/{catalog_name}/packages/{pac
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
+    /**Get a package's builds at one revision count
+
+Get a package's builds at one revision count, with each output's
+recorded sizes. Builds against the newest base catalog come first. Within
+a base catalog, builds are ordered as the resolver prefers them.
+
+Path Parameters:
+- **catalog_name**: The name of the catalog
+- **package_name**: The name of the package
+- **rev_count**: The source revision count of the builds
+
+Returns:
+- **PackageRevisionBuilds**
+
+Sends a `GET` request to `/api/v1/catalog/catalogs/{catalog_name}/packages/{package_name}/builds/{rev_count}`
+
+*/
+    pub async fn get_package_revision_builds_api_v1_catalog_catalogs_catalog_name_packages_package_name_builds_rev_count_get<
+        'a,
+    >(
+        &'a self,
+        catalog_name: &'a types::CatalogName,
+        package_name: &'a types::PackageName,
+        rev_count: i64,
+    ) -> Result<
+        ResponseValue<types::PackageRevisionBuilds>,
+        Error<types::ErrorResponse>,
+    > {
+        let url = format!(
+            "{}/api/v1/catalog/catalogs/{}/packages/{}/builds/{}",
+            self.baseurl,
+            encode_path(&catalog_name.to_string()),
+            encode_path(&package_name.to_string()),
+            encode_path(&rev_count.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map
+            .append(
+                ::reqwest::header::HeaderName::from_static("api-version"),
+                ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "get_package_revision_builds_api_v1_catalog_catalogs_catalog_name_packages_package_name_builds_rev_count_get",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            404u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
+            422u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
     /**Check if a build already exists
 
 Check whether a build already exists for the given source tuple.
@@ -7112,16 +7950,25 @@ Request Body:
 - **source_rev**: Source revision
 - **nixpkgs_rev**: Nixpkgs revision used for the build
 - **system**: Target system (e.g. x86_64-linux)
-- **locked_inputs**: Optional flat map of DIRECT catalog dependencies,
-  same shape as the locked_inputs field on the publish endpoint.  The
-  check is always closure-aware — there is no hash-blind path:
-  absent/null/{} → empty closure (H(∅)); {…} → resolved + Merkle-hashed.
-  Old clients that omit the field are accepted (no 422); they are treated
-  as publishing with an empty closure.
+- **locked_inputs**, **direct_inputs**: the same mode-selecting pair as
+  the publish endpoint (build_lock.uses_v2_closure_contract): absent/null
+  direct_inputs is legacy, which always answers
+  already_published=false. Any list,
+  including [], selects v2: locked_inputs must hold the complete
+  closure, which is validated and walked the same way as publish; a
+  well-shaped but unresolvable closure is an advisory miss, never a
+  hard failure.
+- **source_ref**, **dot_flox_dir**: identify the package under check,
+  never a dependency's source. Either absent or unusable is an advisory
+  miss for a v2 check; legacy always misses regardless of these fields.
 
 Returns:
 - **CheckBuildResponse** with already_published=true and provenance
   if a matching build exists, or already_published=false otherwise.
+  A v2 check also reports **registered_source**, the package's current
+  registration, and **lineage_changed**, whether a publish from
+  source_url and source_ref would replace it. A lineage change is never
+  reported as already published.
 
 Sends a `POST` request to `/api/v1/catalog/catalogs/{catalog_name}/packages/{package_name}/check-build`
 
@@ -7424,7 +8271,11 @@ Optional Query Parameters:
 - **pageSize**: Optional page size for pagination (def = 10)
 
 Returns:
-- **PackagesResult**: A list of PackageResolutionInfo and the total result count
+- **PackagesResult**: A list of PackageVersionInfo and the total result count.
+  Empty, with a total count of 0, when attr_path exists but none of its
+  builds have an accepted stability. Each item's `available_stabilities`
+  lists every stability with a build of that version for that system,
+  strictest first.
 
 Sends a `GET` request to `/api/v1/catalog/packages/{attr_path}`
 
@@ -7497,6 +8348,15 @@ Resolution Rules:
   returned.
 - The latest complete page includes full package details.
 - Additional candidate pages are returned without full details.
+
+Stability:
+- A group that resolves at one stability, its own or the realm default,
+  and fails with a `version_not_found` or
+  `attr_path_not_found.not_on_current_stability` message carries two more
+  context keys on that message: `stability`, the stability it resolved at,
+  and `available_stabilities`, the comma-separated stabilities, strictest
+  first, with a build the descriptor accepts. It is empty when no
+  stability has one.
 
 PackageDescriptor Fields:
 - **install_id**: [required] Reference identifier for the package in the

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -17,7 +17,9 @@ use flox_rust_sdk::providers::build::{
 };
 use flox_rust_sdk::providers::nix_auth::NixAuth;
 use flox_rust_sdk::providers::publish::{
+    LineageOverride,
     PublishError,
+    PublishOutcome,
     PublishProvider,
     Publisher,
     build_repo_err,
@@ -27,15 +29,22 @@ use flox_rust_sdk::providers::publish::{
 };
 use floxhub_client::{
     CatalogClientTrait,
+    CatalogFlakeFetcher,
     CheckBuildQuery,
     CheckBuildResponse,
     FloxhubClientError,
-    LockedInputEntry,
     PackageSystem,
+    RegisteredSource,
     SourceLineageChange,
 };
 use indoc::formatdoc;
-use nef_lock_catalog::{CatalogRef, NixFlakeref, scan_package};
+use nef_lock_catalog::{
+    CatalogRef,
+    NixFlakeref,
+    PackageClosure,
+    UPDATE_CATALOGS_COMMAND,
+    scan_package,
+};
 use tracing::{debug, info_span, instrument, warn};
 
 use super::{DirEnvironmentSelect, dir_environment_select};
@@ -43,7 +52,6 @@ use crate::commands::build::{
     BaseCatalogUrlSelect,
     SystemOverride,
     TargetChoice,
-    UPDATE_CATALOGS_COMMAND,
     base_catalog_url_select,
     base_nixpkgs_url_from_url_select,
     check_git_tracking_for_expression_builds,
@@ -65,10 +73,36 @@ use crate::{environment_subcommand_metric, subcommand_metric};
 const PUBLISH_COMPLETION_POLL_INTERVAL_MILLIS: u64 = 2_000; // 1s
 const PUBLISH_COMPLETION_TIMEOUT_MILLIS: u64 = 30 * 60 * 1_000; // 30 min
 
-async fn confirm_lineage_change(change: &SourceLineageChange) -> Result<bool, PublishError> {
-    if !Dialog::can_prompt() {
-        return Ok(false);
+fn emit_publish_warnings(outcome: &PublishOutcome, mut emit: impl FnMut(&str)) {
+    for warning in &outcome.warnings {
+        emit(&format!("{}: {}", warning.input, warning.message));
     }
+}
+
+/// Show an accepted publish's warnings, then wait for the publisher service
+/// when it is responsible for ingesting artifacts (Publisher mode). NixCopy
+/// and MetadataOnly submit NAR info directly, so there is nothing to wait for.
+/// The warnings come first so a later polling failure cannot hide them.
+async fn finish_accepted_publish(
+    outcome: &PublishOutcome,
+    emit_warning: impl FnMut(&str),
+    wait_for_publisher: impl AsyncFnOnce() -> Result<()>,
+) -> Result<()> {
+    emit_publish_warnings(outcome, emit_warning);
+    if outcome.needs_publisher_wait {
+        wait_for_publisher().await?;
+    }
+    Ok(())
+}
+
+/// Format a source for the lineage prompt as its URL and bare branch name.
+fn display_source(url: &str, ref_: Option<&str>) -> String {
+    let ref_ = ref_.map(|ref_| ref_.strip_prefix("refs/heads/").unwrap_or(ref_));
+    format!("{url} (ref {})", ref_.unwrap_or("unset"))
+}
+
+/// Ask to replace the registered source; declining cancels the publish.
+async fn prompt_lineage_change(registered: &str, requested: &str) -> Result<(), PublishError> {
     message::warning(formatdoc! {
         "Package source repository or ref has changed.
         Registered source: {registered}
@@ -80,8 +114,6 @@ async fn confirm_lineage_change(change: &SourceLineageChange) -> Result<bool, Pu
 
         Continue only if the requested repository and ref are the intended source for
         this package going forward.",
-        registered = change.registered,
-        requested = change.requested,
     });
     let confirmed = Dialog {
         message: "Change the registered source and publish?",
@@ -101,15 +133,31 @@ async fn confirm_lineage_change(change: &SourceLineageChange) -> Result<bool, Pu
     if !confirmed {
         return Err(PublishError::LineageChangeDeclined);
     }
+    Ok(())
+}
+
+async fn confirm_lineage_change(change: &SourceLineageChange) -> Result<bool, PublishError> {
+    if !Dialog::can_prompt() {
+        return Ok(false);
+    }
+    prompt_lineage_change(&change.registered, &change.requested).await?;
     Ok(true)
 }
 
-/// Carries the Factory's per-build token into the build pod. Read by
-/// [`factory_build_token_from_env`] and forwarded, unread, on the two
-/// catalog-server calls `flox publish` makes.
-const FACTORY_BUILD_TOKEN_VAR: &str = "_FLOX_FACTORY_BUILD_TOKEN";
+/// A declined confirmation is a deliberate cancel, not a failure.
+fn publish_failure(err: PublishError) -> anyhow::Error {
+    match err {
+        err @ PublishError::LineageChangeDeclined => err.into(),
+        err => anyhow!("Failed to publish package: {}", display_chain(&err)),
+    }
+}
 
-/// Read the Factory build token from the process environment.
+/// The variable in which the Build Coordinator sets a Factory run's token for
+/// the build pod. Read by [`factory_run_token_from_env`] and forwarded,
+/// unread, on the two catalog-server calls `flox publish` makes.
+const FACTORY_RUN_TOKEN_VAR: &str = "_FLOX_FACTORY_RUN_TOKEN";
+
+/// Read the Factory run token from the process environment.
 ///
 /// Called once per publish and threaded to the call sites that need it
 /// (the dedup check and the publish body) rather than re-read. Unset,
@@ -117,53 +165,83 @@ const FACTORY_BUILD_TOKEN_VAR: &str = "_FLOX_FACTORY_BUILD_TOKEN";
 /// omitted from both request bodies `flox publish` sends. The value is
 /// opaque and never parsed, validated, or checked for a prefix. It is
 /// not a credential either: it authenticates nothing and only names
-/// which build a publish belongs to, so it is logged as-is.
-fn factory_build_token_from_env() -> Option<String> {
-    let token = std::env::var(FACTORY_BUILD_TOKEN_VAR)
+/// which Factory run a publish belongs to, so it is logged as-is.
+fn factory_run_token_from_env() -> Option<String> {
+    let token = std::env::var(FACTORY_RUN_TOKEN_VAR)
         .ok()
         .filter(|s| !s.is_empty());
     if let Some(value) = token.as_deref() {
-        tracing::info!(
-            factory_build_token = value,
-            "forwarding Factory build token"
-        );
+        tracing::info!(factory_run_token = value, "forwarding Factory run token");
     }
     token
 }
 
-/// Outcome of the dedup pre-check against the catalog.
+/// What the check-build preflight reports about this publish.
 #[derive(Debug)]
-enum DedupOutcome {
-    /// The server confirmed this exact build (by closure identity) was already
-    /// published. The caller should display provenance and skip the upload.
+enum Preflight {
+    /// Publishing would replace this registered source.
+    LineageChanged(RegisteredSource),
+    /// The server confirmed this exact build (by closure identity) was
+    /// already published. The caller should display provenance and skip the
+    /// upload.
     AlreadyPublished(CheckBuildResponse),
     /// The build is new; proceed with the publish.
     New,
-    /// The check request itself failed (network error, server error, etc.).
-    /// A failed check must never block a publish — it is a best-effort
-    /// optimisation only.
-    CheckFailed(FloxhubClientError),
 }
 
-/// Map the raw check-build result to a [`DedupOutcome`].
-///
-/// An `Err` result (network failure, server error, etc.) maps to
-/// `CheckFailed` rather than propagating: the dedup pre-check must never
-/// prevent a legitimate publish.
-fn dedup_outcome(result: Result<CheckBuildResponse, FloxhubClientError>) -> DedupOutcome {
-    match result {
-        Ok(resp) if resp.already_published => DedupOutcome::AlreadyPublished(resp),
-        Ok(_) => DedupOutcome::New,
-        Err(e) => DedupOutcome::CheckFailed(e),
+/// Classify a check-build response. A lineage change wins over a
+/// duplicate: replacing the registration still needs a publish.
+fn preflight(response: CheckBuildResponse) -> Preflight {
+    match response {
+        CheckBuildResponse {
+            lineage_changed: true,
+            registered_source: Some(registered),
+            ..
+        } => Preflight::LineageChanged(registered),
+        response if response.already_published => Preflight::AlreadyPublished(response),
+        _ => Preflight::New,
     }
 }
 
-/// Run the dedup check and report whether the publish should stop because
-/// this exact build was already published, printing its provenance when so.
-/// A failed check warns and lets the publish continue.
-async fn dedup_short_circuit(client: &impl CatalogClientTrait, query: CheckBuildQuery<'_>) -> bool {
-    match dedup_outcome(client.check_build_already_recorded(query).await) {
-        DedupOutcome::AlreadyPublished(resp) => {
+/// Run the check-build preflight before the build.
+///
+/// Returns `None` when this exact build was already published, after
+/// printing its provenance, and otherwise the lineage override the publish
+/// carries. A lineage change is confirmed here, bound to the registration
+/// the server reported, or refused when no prompt is possible. A failed
+/// check is only an optimization lost: it warns and lets the publish
+/// continue.
+async fn run_preflight(
+    client: &impl CatalogClientTrait,
+    query: CheckBuildQuery<'_>,
+    requested_source: &str,
+) -> Result<Option<LineageOverride>, PublishError> {
+    let response = match client.check_build_already_recorded(query).await {
+        Ok(response) => response,
+        Err(e) => {
+            message::warning("Unable to check if already published — continuing with publish.");
+            warn!(
+                error = %e,
+                "Dedup check failed, proceeding with publish"
+            );
+            return Ok(Some(LineageOverride::Refuse));
+        },
+    };
+    match preflight(response) {
+        Preflight::LineageChanged(registered) => {
+            let registered_display = display_source(&registered.url, registered.ref_.as_deref());
+            if !Dialog::can_prompt() {
+                return Err(PublishError::CatalogError(
+                    FloxhubClientError::SourceLineageChange(SourceLineageChange {
+                        registered: registered_display,
+                        requested: requested_source.to_owned(),
+                    }),
+                ));
+            }
+            prompt_lineage_change(&registered_display, requested_source).await?;
+            Ok(Some(LineageOverride::Expected(registered)))
+        },
+        Preflight::AlreadyPublished(resp) => {
             message::updated(formatdoc! {"
                 Package already published.
 
@@ -175,31 +253,22 @@ async fn dedup_short_circuit(client: &impl CatalogClientTrait, query: CheckBuild
                     .map_or_else(|| "unknown".to_string(), |d| d.to_string()),
                 rev = resp.source_rev.unwrap_or_else(|| "unknown".to_string()),
             });
-            true
+            Ok(None)
         },
-        DedupOutcome::New => false,
-        DedupOutcome::CheckFailed(e) => {
-            // A failed check must never block a publish; warn and continue.
-            message::warning("Unable to check if already published — continuing with publish.");
-            warn!(
-                error = %e,
-                "Dedup check failed, proceeding with publish"
-            );
-            false
-        },
+        Preflight::New => Ok(Some(LineageOverride::Refuse)),
     }
 }
 
-/// The locked-input subset a publish submits, projected from the lock its
+/// This package's roots and transitive closure, projected from the lock its
 /// build consumes, with a stale committed lock translated into an
 /// actionable error. Only the committed lock can be stale: an ephemeral
 /// lock is resolved from the same expressions the references were scanned
 /// from.
-fn subset_for_publish(
+fn project_for_publish(
     lock: &BuildLockGuard,
     references: &BTreeSet<CatalogRef>,
-) -> Result<BTreeMap<String, LockedInputEntry>> {
-    lock.build_lock().subset_direct(references).map_err(|err| {
+) -> Result<PackageClosure> {
+    lock.build_lock().project_package(references).map_err(|err| {
         if lock.is_existing() {
             anyhow!(formatdoc! {"
                 {err}
@@ -373,6 +442,12 @@ impl Publish {
             [&package],
             publish_config.base_catalog_url_select.as_ref(),
         )?;
+        let has_manifest_build = package.kind().is_manifest_build();
+        let fetcher = match &publish_config.base_catalog_url_select {
+            Some(BaseCatalogUrlSelect::NixpkgsUrl(_)) => CatalogFlakeFetcher::Git,
+            _ if has_manifest_build => CatalogFlakeFetcher::Git,
+            _ => config.flox.catalog_flake_fetcher,
+        };
 
         // Check the environment for appropriate state to build and publish
         let env_metadata = check_environment_metadata(&flox, &path_env)?;
@@ -397,31 +472,21 @@ impl Publish {
         // The page the package is recorded against is the page it is built
         // against, so there is one value rather than two to keep in step.
         let selected_base_nixpkgs_url = package_metadata.base_catalog_ref.clone();
+        let selected_flake_ref = selected_base_nixpkgs_url.as_flake_ref(fetcher)?;
 
-        prefetch_expression_build_flake_ref(
-            [&package_metadata.package],
-            &selected_base_nixpkgs_url.as_flake_ref()?,
-        )?;
+        prefetch_expression_build_flake_ref([&package_metadata.package], &selected_flake_ref)?;
 
         let auth = NixAuth::from_flox(&flox)?;
         let publish_provider = PublishProvider::new(env_metadata, package_metadata, auth);
 
-        // Check that we can publish before building.
+        // Prepare the local lock before creating any server package record.
         let catalog = &flox.floxhub_client;
-        let package_created = publish_provider
-            .create_package_and_possibly_user_catalog(catalog, &catalog_name)
-            .await?;
 
         let has_expression_build = publish_provider
             .package_metadata
             .package
             .kind()
             .is_expression_build();
-        let has_manifest_build = publish_provider
-            .package_metadata
-            .package
-            .kind()
-            .is_manifest_build();
         subcommand_metric!(
             "publish",
             "has_expression_build" = has_expression_build,
@@ -454,9 +519,9 @@ impl Publish {
         };
 
         // The lock this publish's build consumes, created up front by the
-        // CLI: the committed .flox/catalog.lock exactly as found, or a fresh
-        // ephemeral lock the package builder only passes through to the NEF
-        // evals. Scanning is scoped to the published expression — the
+        // CLI: a temporary builder file materialized from the committed
+        // lock, or from fresh resolution for the NEF evals. Scanning is scoped
+        // to the published expression — the
         // scanner follows imports, so its references are exactly what its
         // eval looks up — except for a manifest build, whose `${pkg}`
         // references can pull in any of the project's expressions, so all of
@@ -473,25 +538,24 @@ impl Publish {
                 )
             },
         };
-        let catalog_lock = match lock_rel_paths.is_empty() {
-            true => None,
-            false => Some(
-                BuildLockGuard::new_existing_or_ephemeral(
-                    &flox.floxhub_client,
-                    path_env.dot_flox_path(),
-                    &lock_rel_paths,
-                )
-                .await?,
-            ),
-        };
+        let mut catalog_lock = BuildLockGuard::for_expression_builds(
+            &flox.floxhub_client,
+            path_env.dot_flox_path(),
+            &lock_rel_paths,
+            flox.retain_diagnostic_tempfiles,
+        )
+        .await?;
 
-        // The locked-input subset this publish submits, projected from the
-        // lock the build consumes. Knowable before any build runs, so a true
+        // This package's roots and closure, projected from the lock the
+        // build consumes. Knowable before any build runs, so a true
         // duplicate skips the build entirely.
-        let locked_inputs = match &catalog_lock {
-            Some(lock) => subset_for_publish(lock, &references)?,
-            None => BTreeMap::new(),
+        let closure = match &catalog_lock {
+            Some(lock) => project_for_publish(lock, &references)?,
+            None => PackageClosure::default(),
         };
+        let package_created = publish_provider
+            .create_package_and_possibly_user_catalog(catalog, &catalog_name)
+            .await?;
 
         // Dedup: ask the catalog server if this exact build has already been
         // published before paying for the upload — and, when the closure
@@ -522,13 +586,22 @@ impl Publish {
         };
         // Read once and forwarded, unread, on every catalog-server call this
         // publish makes.
-        let factory_build_token = factory_build_token_from_env();
+        let factory_run_token = factory_run_token_from_env();
 
+        let mut lineage_override = if publish_config.allow_lineage_change {
+            LineageOverride::Unbound
+        } else {
+            LineageOverride::Refuse
+        };
         // Explicit source replacement must reach publish even for an existing build.
         if let Some(system) = dedup_system
             && !publish_config.allow_lineage_change
         {
-            let locked_inputs_query: HashMap<_, _> = locked_inputs.clone().into_iter().collect();
+            // Check the target's own identity; dependency metadata cannot stand in.
+            let dot_flox_dir = publish_provider
+                .env_metadata
+                .rel_expression_build_base_dir
+                .to_string_lossy();
             let query = CheckBuildQuery {
                 catalog_name: &catalog_name,
                 package_name: publish_provider.package_metadata.package.name().as_ref(),
@@ -536,21 +609,35 @@ impl Publish {
                 source_rev: &publish_provider.env_metadata.build_repo_meta.rev,
                 nixpkgs_rev,
                 system,
-                locked_inputs: &locked_inputs_query,
-                factory_build_token: factory_build_token.as_deref(),
+                locked_inputs: &closure.locked_inputs,
+                factory_run_token: factory_run_token.as_deref(),
+                direct_inputs: &closure.direct_inputs,
+                source_ref: &publish_provider.env_metadata.build_repo_meta.ref_,
+                dot_flox_dir: &dot_flox_dir,
             };
-            if dedup_short_circuit(&flox.floxhub_client, query).await {
-                return Ok(());
+            let build_repo_meta = &publish_provider.env_metadata.build_repo_meta;
+            let requested_source =
+                display_source(build_repo_meta.url.as_str(), Some(&build_repo_meta.ref_));
+            match run_preflight(&flox.floxhub_client, query, &requested_source)
+                .await
+                .map_err(publish_failure)?
+            {
+                Some(confirmed) => lineage_override = confirmed,
+                None => return Ok(()),
             }
         }
 
         let build_metadata = check_build_metadata(
             &flox,
             &selected_base_nixpkgs_url,
+            fetcher,
             system_override_inner,
             &publish_provider.env_metadata,
             &publish_provider.package_metadata.package,
-            catalog_lock.as_ref().map(|lock| lock.path()),
+            catalog_lock
+                .as_mut()
+                .map(BuildLockGuard::write_builder_file)
+                .transpose()?,
         )?;
 
         // CLI args take precedence over config
@@ -565,36 +652,30 @@ impl Publish {
             &publish_provider.package_metadata.package
         );
         let catalog = &flox.floxhub_client;
-        let needs_publisher_wait = match publish_provider
+        let outcome = publish_provider
             .publish(
                 catalog,
                 &catalog_name,
                 package_created,
                 &build_metadata,
-                &locked_inputs,
+                &closure,
                 key_file,
                 publish_config.metadata_only,
-                factory_build_token.as_deref(),
-                publish_config.allow_lineage_change,
+                factory_run_token.as_deref(),
+                lineage_override,
                 confirm_lineage_change,
             )
             .await
-        {
-            Ok(needs_wait) => needs_wait,
-            // A declined confirmation is a deliberate cancel, not a failure.
-            Err(e @ PublishError::LineageChangeDeclined) => return Err(e.into()),
-            Err(e) => bail!("Failed to publish package: {}", display_chain(&e)),
-        };
+            .map_err(publish_failure)?;
 
-        // Only poll when the external publisher service is responsible for
-        // ingesting artifacts (Publisher mode). NixCopy and MetadataOnly
-        // submit NAR info directly, so there is nothing to wait for.
-        if needs_publisher_wait {
-            let span = info_span!(
-                "publish",
-                progress = "Waiting for confirmation of successful publish..."
-            );
-            {
+        finish_accepted_publish(
+            &outcome,
+            |warning| message::warning(warning),
+            async || {
+                let span = info_span!(
+                    "publish",
+                    progress = "Waiting for confirmation of successful publish..."
+                );
                 // Using a block here instead of `span.in_scope()` because
                 // that's not an async context.
                 let _ = span.enter();
@@ -607,9 +688,10 @@ impl Publish {
                         PUBLISH_COMPLETION_TIMEOUT_MILLIS,
                     )
                     .await
-                    .context("Failed while waiting for publish confirmation")?;
-            }
-        }
+                    .context("Failed while waiting for publish confirmation")
+            },
+        )
+        .await?;
         message::updated(formatdoc! {"
             Package published successfully.
 
@@ -624,10 +706,58 @@ mod tests {
     use flox_manifest::test_helpers::with_latest_schema;
     use flox_rust_sdk::providers::build::PackageTarget;
     use flox_rust_sdk::providers::build::test_helpers::prepare_empty_expressions_ref;
+    use floxhub_client::PublishWarning;
     use indoc::indoc;
 
     use super::*;
     use crate::utils::catalog_lock::test_helpers::build_lock_guard_from_parts;
+
+    #[test]
+    fn accepted_publish_displays_advisory_input_warning() {
+        let outcome = PublishOutcome {
+            needs_publisher_wait: false,
+            warnings: vec![PublishWarning {
+                code: "input_lineage_changed".to_owned(),
+                input: "dependency".to_owned(),
+                message: "dependency moved to a newer source lineage".to_owned(),
+            }],
+        };
+        let mut displayed = Vec::new();
+        emit_publish_warnings(&outcome, |message| displayed.push(message.to_owned()));
+        assert_eq!(displayed, [
+            "dependency: dependency moved to a newer source lineage"
+        ]);
+    }
+
+    #[tokio::test]
+    async fn accepted_publish_warnings_stay_visible_when_polling_fails() {
+        let outcome = PublishOutcome {
+            needs_publisher_wait: true,
+            warnings: vec![PublishWarning {
+                code: "input_lineage_changed".to_owned(),
+                input: "dependency".to_owned(),
+                message: "dependency moved to a newer source lineage".to_owned(),
+            }],
+        };
+        let mut displayed = Vec::new();
+        let err = finish_accepted_publish(
+            &outcome,
+            |message| displayed.push(message.to_owned()),
+            async || {
+                Err(anyhow!("publisher timed out")
+                    .context("Failed while waiting for publish confirmation"))
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            (displayed, format!("{err:#}")),
+            (
+                vec!["dependency: dependency moved to a newer source lineage".to_owned()],
+                "Failed while waiting for publish confirmation: publisher timed out".to_owned()
+            )
+        );
+    }
 
     /// A stale committed lock fails a publish naming both the uncovered
     /// reference and the recovery command.
@@ -641,12 +771,8 @@ mod tests {
         .unwrap();
         let references = scan_package(expressions_dir.path(), "hello.nix").unwrap();
 
-        let lock = build_lock_guard_from_parts(
-            "/project/.flox/catalog.lock",
-            nef_lock_catalog::BuildLock::default(),
-            true,
-        );
-        let err = subset_for_publish(&lock, &references)
+        let lock = build_lock_guard_from_parts(nef_lock_catalog::BuildLock::default(), true);
+        let err = project_for_publish(&lock, &references)
             .expect_err("an empty committed lock cannot cover the reference");
         let message = format!("{err:#}");
         assert!(
@@ -796,62 +922,145 @@ mod tests {
         );
     }
 
-    // --- dedup_outcome unit tests ---
+    // --- preflight unit tests ---
 
-    fn make_check_response(already_published: bool) -> CheckBuildResponse {
+    fn make_check_response(
+        already_published: bool,
+        registered_source: Option<RegisteredSource>,
+        lineage_changed: bool,
+    ) -> CheckBuildResponse {
         CheckBuildResponse {
             already_published,
+            lineage_changed,
             published_at: None,
+            registered_source,
             source_rev: None,
             source_rev_date: None,
         }
     }
 
-    #[test]
-    fn dedup_outcome_already_published_passes_response_through() {
-        let input = make_check_response(true);
-        let expected = input.clone();
-        let DedupOutcome::AlreadyPublished(got) = dedup_outcome(Ok(input)) else {
-            panic!("expected AlreadyPublished variant");
+    /// Tests cannot prompt, so a lineage change stops the publish before
+    /// the build.
+    #[tokio::test]
+    async fn run_preflight_acts_on_the_check_build_answer() {
+        use std::collections::BTreeMap;
+
+        use floxhub_client::FloxhubClient;
+        use floxhub_client::client::test_helpers::client_config;
+        use httpmock::MockServer;
+
+        let registered = RegisteredSource {
+            ref_: Some("refs/heads/main".to_owned()),
+            url: "https://github.com/org/repo".to_owned(),
         };
-        assert_eq!(got, expected);
+        let requested_source = "https://github.com/org/fork (ref topic)";
+        let lineage_change = SourceLineageChange {
+            registered: "https://github.com/org/repo (ref main)".to_owned(),
+            requested: requested_source.to_owned(),
+        };
+        let source_url = url::Url::parse("https://github.com/org/fork").unwrap();
+        let locked_inputs = BTreeMap::new();
+        for (status, body, expected) in [
+            (
+                200,
+                serde_json::to_value(make_check_response(true, Some(registered.clone()), true))
+                    .unwrap(),
+                Err(lineage_change),
+            ),
+            (
+                200,
+                serde_json::to_value(make_check_response(false, None, true)).unwrap(),
+                Ok(Some(LineageOverride::Refuse)),
+            ),
+            (
+                200,
+                serde_json::to_value(make_check_response(true, None, false)).unwrap(),
+                Ok(None),
+            ),
+            (
+                200,
+                serde_json::to_value(make_check_response(false, None, false)).unwrap(),
+                Ok(Some(LineageOverride::Refuse)),
+            ),
+            (
+                500,
+                serde_json::json!({"detail": "Internal Server Error"}),
+                Ok(Some(LineageOverride::Refuse)),
+            ),
+        ] {
+            let server = MockServer::start_async().await;
+            let mock = server.mock(|when, then| {
+                when.method("POST")
+                    .path("/api/v1/catalog/catalogs/myorg/packages/mypkg/check-build");
+                then.status(status).json_body(body.clone());
+            });
+            let client = FloxhubClient::new(client_config(server.base_url().as_str())).unwrap();
+            let query = CheckBuildQuery {
+                catalog_name: "myorg",
+                package_name: "mypkg",
+                source_url: &source_url,
+                source_rev: "deadbeef",
+                nixpkgs_rev: "cafebabe",
+                system: PackageSystem::X8664Linux,
+                locked_inputs: &locked_inputs,
+                factory_run_token: None,
+                direct_inputs: &[],
+                source_ref: "refs/heads/topic",
+                dot_flox_dir: ".flox",
+            };
+
+            let result = run_preflight(&client, query, requested_source)
+                .await
+                .map_err(|err| match err {
+                    PublishError::CatalogError(FloxhubClientError::SourceLineageChange(change)) => {
+                        change
+                    },
+                    err => panic!("unexpected error: {err}"),
+                });
+
+            mock.assert();
+            assert_eq!(result, expected, "{status} {body}");
+        }
     }
 
     #[test]
-    fn dedup_outcome_not_published_maps_to_new() {
-        let resp = make_check_response(false);
-        assert!(matches!(dedup_outcome(Ok(resp)), DedupOutcome::New));
-    }
-
-    #[test]
-    fn dedup_outcome_err_maps_to_check_failed() {
-        let result: Result<CheckBuildResponse, FloxhubClientError> =
-            Err(FloxhubClientError::Other("network error".to_string()));
-        assert!(matches!(
-            dedup_outcome(result),
-            DedupOutcome::CheckFailed(_)
-        ));
-    }
-
-    #[test]
-    fn factory_build_token_from_env_unset_gives_none() {
-        temp_env::with_var(FACTORY_BUILD_TOKEN_VAR, None::<&str>, || {
-            assert_eq!(factory_build_token_from_env(), None);
-        });
-    }
-
-    #[test]
-    fn factory_build_token_from_env_empty_gives_none() {
-        temp_env::with_var(FACTORY_BUILD_TOKEN_VAR, Some(""), || {
-            assert_eq!(factory_build_token_from_env(), None);
-        });
-    }
-
-    #[test]
-    fn factory_build_token_from_env_set_gives_some() {
-        temp_env::with_var(FACTORY_BUILD_TOKEN_VAR, Some("factory:abc123"), || {
+    fn display_source_names_the_bare_branch() {
+        for (ref_, expected) in [
+            (
+                Some("refs/heads/main"),
+                "https://github.com/org/repo (ref main)",
+            ),
+            (Some("main"), "https://github.com/org/repo (ref main)"),
+            (None, "https://github.com/org/repo (ref unset)"),
+        ] {
             assert_eq!(
-                factory_build_token_from_env(),
+                display_source("https://github.com/org/repo", ref_),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn factory_run_token_from_env_unset_gives_none() {
+        temp_env::with_var(FACTORY_RUN_TOKEN_VAR, None::<&str>, || {
+            assert_eq!(factory_run_token_from_env(), None);
+        });
+    }
+
+    #[test]
+    fn factory_run_token_from_env_empty_gives_none() {
+        temp_env::with_var(FACTORY_RUN_TOKEN_VAR, Some(""), || {
+            assert_eq!(factory_run_token_from_env(), None);
+        });
+    }
+
+    #[test]
+    fn factory_run_token_from_env_set_gives_some() {
+        // Spelled out rather than read from `FACTORY_RUN_TOKEN_VAR`: the Build
+        // Coordinator sets this name, so a rename here must fail a test.
+        temp_env::with_var("_FLOX_FACTORY_RUN_TOKEN", Some("factory:abc123"), || {
+            assert_eq!(
+                factory_run_token_from_env(),
                 Some("factory:abc123".to_string())
             );
         });

@@ -19,6 +19,7 @@ use flox_rust_sdk::providers::build::{
     PackageTargetKind,
 };
 use flox_rust_sdk::providers::nix;
+use floxhub_client::CatalogFlakeFetcher;
 use indoc::{formatdoc, indoc};
 use nef_lock_catalog::NixFlakeref;
 use tempfile::{NamedTempFile, TempDir};
@@ -27,11 +28,14 @@ use tracing::debug;
 
 use super::build::{
     BaseCatalogUrlSelect,
+    OverrideInput,
     TargetChoice,
+    apply_override_inputs,
     base_catalog_url_select,
     base_nixpkgs_url_from_url_select,
     check_git_tracking_for_expression_builds,
     describe_nixpkgs,
+    override_input,
     packages_to_build,
     prefetch_expression_build_flake_ref,
     prefetch_flake_ref,
@@ -85,6 +89,9 @@ pub struct Develop {
     )]
     shell_command: Option<String>,
 
+    #[bpaf(external(override_input), many)]
+    override_inputs: Vec<OverrideInput>,
+
     /// The package to develop, as defined by its expression file in '.flox/pkgs/'.
     /// If omitted, the project's sole such package is used.
     /// With more than one, prompts for one when running interactively,
@@ -108,6 +115,7 @@ impl Develop {
             environment,
             base_catalog_url_select,
             shell_command,
+            override_inputs,
             package,
         } = opts;
 
@@ -145,9 +153,9 @@ impl Develop {
         let built_environments = env.build(&flox)?;
 
         // The catalog lock the NEF eval consumes, created by the CLI
-        // exactly as `flox build` does: the committed .flox/catalog.lock as
-        // found, or a fresh ephemeral lock scoped to this package (the
-        // scanner follows its imports) living only as long as this command.
+        // exactly as `flox build` does: a temporary builder file materialized from the
+        // committed lock, or from fresh resolution scoped to this package
+        // (the scanner follows its imports).
         let rel_file_path = match target.kind() {
             PackageTargetKind::ExpressionBuild(expression) => expression.rel_file_path.clone(),
             // Guarded by `refuse_manifest_build` above.
@@ -155,15 +163,23 @@ impl Develop {
                 unreachable!("manifest builds are refused before the eval")
             },
         };
-        let catalog_lock =
-            BuildLockGuard::new_existing_or_ephemeral(&flox.floxhub_client, env.dot_flox_path(), [
-                &rel_file_path,
-            ])
-            .await?;
+        let mut catalog_lock = BuildLockGuard::new_existing_or_ephemeral(
+            &flox.floxhub_client,
+            env.dot_flox_path(),
+            [&rel_file_path],
+            flox.retain_diagnostic_tempfiles,
+        )
+        .await?;
+        apply_override_inputs(
+            &flox.floxhub_client,
+            catalog_lock.build_lock_mut(),
+            &override_inputs,
+        )
+        .await?;
 
         let expression_nixpkgs =
             base_nixpkgs_url_from_url_select(&flox, base_catalog_url_select).await?;
-        let base_nixpkgs_url = expression_nixpkgs.as_flake_ref()?;
+        let base_nixpkgs_url = expression_nixpkgs.as_flake_ref(CatalogFlakeFetcher::Git)?;
 
         message::plain(format!(
             "Nix expression builds use nixpkgs {}.",
@@ -183,9 +199,12 @@ impl Develop {
         .eval(
             &base_nixpkgs_url,
             std::slice::from_ref(&target),
-            catalog_lock.path(),
+            catalog_lock.write_builder_file()?,
             None,
         )?;
+        // eval has finished reading CATALOG_LOCKFILE through make and Nix.
+        // Release it before either shell path replaces this process.
+        drop(catalog_lock);
         let drv_path = eval_results
             .first()
             .context("eval() returned no results for the requested package")?
@@ -219,6 +238,7 @@ impl Develop {
         // same injection-safety rule the rcfile follows).
         if let Some(shell_command) = shell_command {
             let mut command = Command::new(&*INTERACTIVE_BASH_BIN);
+            flox_core::util::restore_startup_tls_env(&mut command);
             command.env("_FLOX_DEVELOP_ENV_SCRIPT", &env_script_path);
             command.env("_FLOX_DEVELOP_COMMAND", &shell_command);
             command
@@ -237,6 +257,7 @@ impl Develop {
         Self::print_disclosure(target.name().as_ref());
 
         let mut command = Command::new(&*INTERACTIVE_BASH_BIN);
+        flox_core::util::restore_startup_tls_env(&mut command);
         // `pname` and the `print-dev-env` script path are passed as
         // environment variables and referenced by name from the rcfile
         // (`render_rcfile`) rather than interpolated into its text, so

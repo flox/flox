@@ -296,10 +296,11 @@ pub fn generate_fish_profile_commands(
                     InvocationType::Interactive | InvocationType::InPlace
                 )
             {
-                if let Some(mode) = &args.auto_activate_fish_mode {
-                    writeln!(writer, "set -gx FLOX_AUTO_ACTIVATE_FISH_MODE {mode};")?;
-                }
-                write!(writer, "{}", crate::hook::fish_hook(&args.flox_bin))?;
+                write!(
+                    writer,
+                    "{}",
+                    crate::hook::fish_hook(&args.flox_bin, args.auto_activate_fish_mode)
+                )?;
             }
         },
         Action::Deactivate(_) => {
@@ -373,7 +374,7 @@ mod tests {
             /coreutils/bin/rm /path/to/rc/file;
             set -gx _FLOX_PROMPT_HOOK_VERSION 1:true;
             function _flox_hook --on-event fish_prompt;
-                eval ("/flox" hook-env --shell fish --shell-pid $fish_pid --invocation-types "$_FLOX_INVOCATION_TYPES" | string collect);
+                eval (command /flox hook-env --shell fish --shell-pid $fish_pid --invocation-types "$_FLOX_INVOCATION_TYPES" | string collect);
                 if test "$FLOX_AUTO_ACTIVATE_FISH_MODE" != "disable_arrow";
                     set -g _flox_pwd_hook_active 1;
                 end;
@@ -383,14 +384,14 @@ mod tests {
                     if test "$FLOX_AUTO_ACTIVATE_FISH_MODE" = "eval_after_arrow";
                         set -g _flox_env_again 0;
                     else;
-                        eval ("/flox" hook-env --shell fish --shell-pid $fish_pid --invocation-types "$_FLOX_INVOCATION_TYPES" | string collect);
+                        eval (command /flox hook-env --shell fish --shell-pid $fish_pid --invocation-types "$_FLOX_INVOCATION_TYPES" | string collect);
                     end;
                 end;
             end;
             function _flox_hook_preexec --on-event fish_preexec;
                 if set -q _flox_env_again;
                     set -e _flox_env_again;
-                    eval ("/flox" hook-env --shell fish --shell-pid $fish_pid --invocation-types "$_FLOX_INVOCATION_TYPES" | string collect);
+                    eval (command /flox hook-env --shell fish --shell-pid $fish_pid --invocation-types "$_FLOX_INVOCATION_TYPES" | string collect);
                 end;
                 set -e _flox_pwd_hook_active;
             end;
@@ -431,7 +432,7 @@ mod tests {
             /coreutils/bin/rm /path/to/rc/file;
             set -gx _FLOX_PROMPT_HOOK_VERSION 1:true;
             function _flox_hook --on-event fish_prompt;
-                eval ("/flox" hook-env --shell fish --shell-pid $fish_pid --invocation-types "$_FLOX_INVOCATION_TYPES" | string collect);
+                eval (command /flox hook-env --shell fish --shell-pid $fish_pid --invocation-types "$_FLOX_INVOCATION_TYPES" | string collect);
                 if test "$FLOX_AUTO_ACTIVATE_FISH_MODE" != "disable_arrow";
                     set -g _flox_pwd_hook_active 1;
                 end;
@@ -441,14 +442,14 @@ mod tests {
                     if test "$FLOX_AUTO_ACTIVATE_FISH_MODE" = "eval_after_arrow";
                         set -g _flox_env_again 0;
                     else;
-                        eval ("/flox" hook-env --shell fish --shell-pid $fish_pid --invocation-types "$_FLOX_INVOCATION_TYPES" | string collect);
+                        eval (command /flox hook-env --shell fish --shell-pid $fish_pid --invocation-types "$_FLOX_INVOCATION_TYPES" | string collect);
                     end;
                 end;
             end;
             function _flox_hook_preexec --on-event fish_preexec;
                 if set -q _flox_env_again;
                     set -e _flox_env_again;
-                    eval ("/flox" hook-env --shell fish --shell-pid $fish_pid --invocation-types "$_FLOX_INVOCATION_TYPES" | string collect);
+                    eval (command /flox hook-env --shell fish --shell-pid $fish_pid --invocation-types "$_FLOX_INVOCATION_TYPES" | string collect);
                 end;
                 set -e _flox_pwd_hook_active;
             end;

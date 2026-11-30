@@ -108,9 +108,30 @@ sharing environments, and administration.
 # ENVIRONMENT VARIABLES
 
 `$FLOX_DISABLE_METRICS`
-:   Variable for disabling the collection/sending of metrics data.
-    If set to `true`, prevents Flox from submitting basic metrics information
-    such as a unique token and the subcommand issued.
+:   Set to `true` to turn off telemetry.
+    Telemetry is the usage events and error reports that Flox sends to Flox and to Sentry (`sentry.io`).
+    Both carry a random device ID, which Flox links to your FloxHub account when you sign in.
+    FloxHub logs the requests the CLI sends it with your IP address, and turning telemetry off does not stop those requests.
+    Flox extensions can collect and send their own telemetry.
+    When telemetry is off, Flox sets `FLOX_DISABLE_METRICS=true` for the extensions that it runs.
+
+    This variable overrides `disable_metrics` in every config file.
+    It accepts only `true` or `false`, in any letter case.
+    Any other value, `1` included, makes Flox commands fail with a configuration error.
+    `DO_NOT_TRACK=true` overrides `FLOX_DISABLE_METRICS=false`.
+
+    See `disable_metrics` in [`flox-config(1)`](./flox-config.md) for how to turn telemetry off.
+    For what Flox collects, see [Flox data collection](https://flox.dev/docs/concepts/data-collection).
+
+`$DO_NOT_TRACK`
+:   Set to `true` to turn off telemetry.
+    Flox treats every value except an empty value, `0` and `false` as `true`.
+    Flox ignores letter case and surrounding whitespace in the value.
+    `DO_NOT_TRACK` turns off everything that `disable_metrics = true` turns off.
+    It overrides `FLOX_DISABLE_METRICS=false` and `disable_metrics = false` in every config file.
+    The install script at `get.flox.dev` does not read `DO_NOT_TRACK`.
+    For what Flox collects, see [Flox data collection](https://flox.dev/docs/concepts/data-collection).
+    See `disable_metrics` in [`flox-config(1)`](./flox-config.md) for what turning telemetry off stops and what it does not stop.
 
 `$FLOX_MAX_PARALLEL_DOWNLOADS`
 :   Variable for controlling parallel downloads when building an environment.
@@ -123,11 +144,26 @@ sharing environments, and administration.
 :   Override the default editor used for editing environment manifests and commit messages.
 
 `$SSL_CERT_FILE`, `$NIX_SSL_CERT_FILE`
-:   If set, overrides the path to the default Flox provided SSL certificate bundle.
-    Set `NIX_SSL_CERT_FILE` to only override packages built with Nix,
-    and otherwise set `SSL_CERT_FILE` to override the value for all packages.
+:   Certificate bundles for TLS. `SSL_CERT_FILE` is the system-wide setting
+    that every program honors, and Flox never sets it. `NIX_SSL_CERT_FILE`
+    is read by Nix and by Nix-built software (ahead of `SSL_CERT_FILE`); set
+    it to give those a bundle of their own, for example when `SSL_CERT_FILE`
+    is in a format they cannot read. If neither is set, Flox sets
+    `NIX_SSL_CERT_FILE` to the bundle it ships, for Nix software alone, and
+    exports it into activated environments. Once an activation has applied
+    that default, an `SSL_CERT_FILE` exported later in the shell does not
+    reach Nix-built software; set `NIX_SSL_CERT_FILE` as well. For Nix
+    itself, an `ssl-cert-file` setting in `nix.conf` outranks both
+    variables. Flox does not pass `SSL_CERT_DIR` on to Nix-built software
+    either; an environment that needs a directory of certificates can
+    export it from `[vars]`.
 
     See also: [Nix environment variables - `NIX_SSL_CERT_FILE`](https://nixos.org/manual/nix/stable/installation/env-variables.html#nix_ssl_cert_file)
+
+`$LOCALE_ARCHIVE` (Linux), `$PATH_LOCALE` (macOS)
+:   Locale data for Nix-built software, which does not find the system's
+    own. If unset, Flox sets the variable to the locale data it ships and
+    exports it into activated environments. A value you set is left alone.
 
 # SEE ALSO
 

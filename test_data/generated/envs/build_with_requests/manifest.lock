@@ -23,28 +23,29 @@
     {
       "attr_path": "python3",
       "broken": false,
-      "derivation": "/nix/store/p745p2wn875yp2k6nf6rvpbmc6w6qcw9-python3-3.14.7.drv",
+      "derivation": "/nix/store/dilqzwvm5r8i3jk97hkw6z4qhqiv5x47-python3-3.14.10.drv",
       "description": "High-level dynamically-typed programming language",
       "install_id": "python3",
       "license": "Python-2.0",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=151fa4e8ddfdd8dd25d945ad94ed54a13de9f6e4",
-      "name": "python3-3.14.7",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "name": "python3-3.14.10",
       "pname": "python3",
-      "rev": "151fa4e8ddfdd8dd25d945ad94ed54a13de9f6e4",
-      "rev_count": 1086391,
-      "rev_date": "2026-10-06T04:29:54Z",
-      "scrape_date": "2026-10-07T05:00:20.763711Z",
+      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "rev_count": 1122823,
+      "rev_date": "2026-11-17T04:43:17Z",
+      "scrape_date": "2026-11-19T05:47:33.370330Z",
       "stabilities": [
         "unstable"
       ],
       "unfree": false,
-      "version": "3.14.7",
+      "version": "3.14.10",
       "outputs_to_install": [
+        "out",
         "out",
         "out"
       ],
       "outputs": {
-        "out": "/nix/store/0kcws5blwbdyxqxjd1w8hjipz61xny3k-python3-3.14.7"
+        "out": "/nix/store/3j0hvszcqcb2vwm5dz0xxfb06cx49k86-python3-3.14.10"
       },
       "system": "aarch64-darwin",
       "group": "toplevel",
@@ -53,30 +54,32 @@
     {
       "attr_path": "python3",
       "broken": false,
-      "derivation": "/nix/store/nc0s5zggmm8vpkl48hg82hj96hvqcpcv-python3-3.14.7.drv",
+      "derivation": "/nix/store/vwva0ry8w9ch0ag7l1xlhnkvjhawc0ly-python3-3.14.10.drv",
       "description": "High-level dynamically-typed programming language",
       "install_id": "python3",
       "license": "Python-2.0",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=151fa4e8ddfdd8dd25d945ad94ed54a13de9f6e4",
-      "name": "python3-3.14.7",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "name": "python3-3.14.10",
       "pname": "python3",
-      "rev": "151fa4e8ddfdd8dd25d945ad94ed54a13de9f6e4",
-      "rev_count": 1086391,
-      "rev_date": "2026-10-06T04:29:54Z",
-      "scrape_date": "2026-10-07T05:32:53.532672Z",
+      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "rev_count": 1122823,
+      "rev_date": "2026-11-17T04:43:17Z",
+      "scrape_date": "2026-11-19T06:14:10.664763Z",
       "stabilities": [
         "unstable"
       ],
       "unfree": false,
-      "version": "3.14.7",
+      "version": "3.14.10",
       "outputs_to_install": [
+        "out",
+        "out",
         "out",
         "out",
         "out"
       ],
       "outputs": {
-        "debug": "/nix/store/srgw0rb4aiyycf9xw3dv3y89q627lkzy-python3-3.14.7-debug",
-        "out": "/nix/store/81ag9nxz1flw3xjkv1vvqg8y2ipx2ins-python3-3.14.7"
+        "debug": "/nix/store/gqzslfifhbr7h8fk8agryj27n2xhq59p-python3-3.14.10-debug",
+        "out": "/nix/store/9zyabiswyisqky2gd1d3z1ig5rm7dd94-python3-3.14.10"
       },
       "system": "aarch64-linux",
       "group": "toplevel",
@@ -85,30 +88,33 @@
     {
       "attr_path": "python3",
       "broken": false,
-      "derivation": "/nix/store/qpckizfinpgk8mvl0awxbfw4xykrpshf-python3-3.14.7.drv",
+      "derivation": "/nix/store/y1k1zfpizwmhv944zzan7rx322ry2vcw-python3-3.14.10.drv",
       "description": "High-level dynamically-typed programming language",
       "install_id": "python3",
       "license": "Python-2.0",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=151fa4e8ddfdd8dd25d945ad94ed54a13de9f6e4",
-      "name": "python3-3.14.7",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "name": "python3-3.14.10",
       "pname": "python3",
-      "rev": "151fa4e8ddfdd8dd25d945ad94ed54a13de9f6e4",
-      "rev_count": 1086391,
-      "rev_date": "2026-10-06T04:29:54Z",
-      "scrape_date": "2026-10-07T06:09:40.271962Z",
+      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "rev_count": 1122823,
+      "rev_date": "2026-11-17T04:43:17Z",
+      "scrape_date": "2026-11-19T06:43:20.792043Z",
       "stabilities": [
         "unstable"
       ],
       "unfree": false,
-      "version": "3.14.7",
+      "version": "3.14.10",
       "outputs_to_install": [
+        "out",
+        "out",
+        "out",
         "out",
         "out",
         "out"
       ],
       "outputs": {
-        "debug": "/nix/store/7wws7qhgbm7g979l50h4z7dwxbgbdbc9-python3-3.14.7-debug",
-        "out": "/nix/store/lb41b0anx1f98y9y5s9mdv97gjgsq740-python3-3.14.7"
+        "debug": "/nix/store/9gm28616byzvask3v2rima0ci54dv5d1-python3-3.14.10-debug",
+        "out": "/nix/store/bya4ansy58az5133kryqp2cvrxbnz8qy-python3-3.14.10"
       },
       "system": "x86_64-linux",
       "group": "toplevel",
@@ -117,28 +123,29 @@
     {
       "attr_path": "python314Packages.requests",
       "broken": false,
-      "derivation": "/nix/store/iy2y34kqz1bw471bdbrxlhg1vq60lm2z-python3.14-requests-2.34.2.drv",
+      "derivation": "/nix/store/dwwgmda50q68m00am9hmycfi5pidrjvg-python3.14-requests-2.34.2.drv",
       "description": "HTTP library for Python",
       "install_id": "requests",
       "license": "Apache-2.0",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=151fa4e8ddfdd8dd25d945ad94ed54a13de9f6e4",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
       "name": "python3.14-requests-2.34.2",
       "pname": "requests",
-      "rev": "151fa4e8ddfdd8dd25d945ad94ed54a13de9f6e4",
-      "rev_count": 1086391,
-      "rev_date": "2026-10-06T04:29:54Z",
-      "scrape_date": "2026-10-07T05:01:05.315054Z",
+      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "rev_count": 1122823,
+      "rev_date": "2026-11-17T04:43:17Z",
+      "scrape_date": "2026-11-19T05:47:33.671150Z",
       "stabilities": [
         "unstable"
       ],
       "unfree": false,
       "version": "2.34.2",
       "outputs_to_install": [
+        "out",
         "out"
       ],
       "outputs": {
-        "dist": "/nix/store/hb2sqmpngv80ky47fvkpgsnllwlc4l6i-python3.14-requests-2.34.2-dist",
-        "out": "/nix/store/74zq072r6an64bf2b566hpwybz5zkzak-python3.14-requests-2.34.2"
+        "dist": "/nix/store/zpqsrm42c3w3phzbjfprv2v7kk0wabv2-python3.14-requests-2.34.2-dist",
+        "out": "/nix/store/fss18i7kwsklbq4xx78nww31w0f39xd9-python3.14-requests-2.34.2"
       },
       "system": "aarch64-darwin",
       "group": "toplevel",
@@ -147,17 +154,17 @@
     {
       "attr_path": "python314Packages.requests",
       "broken": false,
-      "derivation": "/nix/store/c5yq1sb1mm4w52hfia2azb647v9ijbpb-python3.14-requests-2.34.2.drv",
+      "derivation": "/nix/store/xzd9nnz6xx3ny51zhcv3bfr16x640g6w-python3.14-requests-2.34.2.drv",
       "description": "HTTP library for Python",
       "install_id": "requests",
       "license": "Apache-2.0",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=151fa4e8ddfdd8dd25d945ad94ed54a13de9f6e4",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
       "name": "python3.14-requests-2.34.2",
       "pname": "requests",
-      "rev": "151fa4e8ddfdd8dd25d945ad94ed54a13de9f6e4",
-      "rev_count": 1086391,
-      "rev_date": "2026-10-06T04:29:54Z",
-      "scrape_date": "2026-10-07T05:33:47.443905Z",
+      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "rev_count": 1122823,
+      "rev_date": "2026-11-17T04:43:17Z",
+      "scrape_date": "2026-11-19T06:14:10.765431Z",
       "stabilities": [
         "unstable"
       ],
@@ -165,11 +172,12 @@
       "version": "2.34.2",
       "outputs_to_install": [
         "out",
+        "out",
         "out"
       ],
       "outputs": {
-        "dist": "/nix/store/mrjynm3vvb7gxxhxc33hcclcgsyxa3rn-python3.14-requests-2.34.2-dist",
-        "out": "/nix/store/qw83vwhj5m5z8wzqsj85jm8gl8lrp9sz-python3.14-requests-2.34.2"
+        "dist": "/nix/store/33jr5z5wh10g2mjpigcj0yxzjvdjgkii-python3.14-requests-2.34.2-dist",
+        "out": "/nix/store/nx24psqv2rxaa310mzx3vh14x6k8ls2k-python3.14-requests-2.34.2"
       },
       "system": "aarch64-linux",
       "group": "toplevel",
@@ -178,17 +186,17 @@
     {
       "attr_path": "python314Packages.requests",
       "broken": false,
-      "derivation": "/nix/store/kli1a4p3331p8icvbsdvagpw9v0qx19v-python3.14-requests-2.34.2.drv",
+      "derivation": "/nix/store/06p68gbmrvyab70gj9hzpvsvjgvl2xvg-python3.14-requests-2.34.2.drv",
       "description": "HTTP library for Python",
       "install_id": "requests",
       "license": "Apache-2.0",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=151fa4e8ddfdd8dd25d945ad94ed54a13de9f6e4",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
       "name": "python3.14-requests-2.34.2",
       "pname": "requests",
-      "rev": "151fa4e8ddfdd8dd25d945ad94ed54a13de9f6e4",
-      "rev_count": 1086391,
-      "rev_date": "2026-10-06T04:29:54Z",
-      "scrape_date": "2026-10-07T06:10:35.470266Z",
+      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "rev_count": 1122823,
+      "rev_date": "2026-11-17T04:43:17Z",
+      "scrape_date": "2026-11-19T06:43:20.877778Z",
       "stabilities": [
         "unstable"
       ],
@@ -196,11 +204,13 @@
       "version": "2.34.2",
       "outputs_to_install": [
         "out",
+        "out",
+        "out",
         "out"
       ],
       "outputs": {
-        "dist": "/nix/store/lf86xqphn73n7v8w2gqky361134i3sxw-python3.14-requests-2.34.2-dist",
-        "out": "/nix/store/k2bghw14yj34mjbqx3s837314fw75bp9-python3.14-requests-2.34.2"
+        "dist": "/nix/store/8wqmvdc8iwdk911xz002bq66446ziasf-python3.14-requests-2.34.2-dist",
+        "out": "/nix/store/21pzxvm6cscwv03cxwqdiy5m5zwkjz8y-python3.14-requests-2.34.2"
       },
       "system": "x86_64-linux",
       "group": "toplevel",

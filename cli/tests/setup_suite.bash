@@ -184,6 +184,8 @@ misc_vars_setup() {
 flox_cli_vars_setup() {
   unset FLOX_PROMPT_ENVIRONMENTS _FLOX_ACTIVE_ENVIRONMENTS
   export FLOX_DISABLE_METRICS='true'
+  # A developer's `DO_NOT_TRACK` overrides the tests that turn telemetry on.
+  unset DO_NOT_TRACK
   export _FLOX_TESTING_DISABLE_BG_SIDE_EFFECTS='true'
   # Keep tests off the developer's global OS keyring (keyed by FloxHub URL, not
   # isolated by FLOX_CONFIG_DIR), so e.g. auth logout / invalid-token migration
@@ -352,9 +354,9 @@ xdg_tmp_setup() {
 # This helper should be run after setting `FLOX_TEST_HOME'.
 flox_vars_setup() {
   xdg_vars_setup
-  # We store sockets in FLOX_CACHE_DIR,
-  # so create cache in /tmp since TMPDIR may result in too long of a path.
-  FLOX_CACHE_DIR="$(mktemp -d /tmp/flox.tests.XXXXXX)"
+  # We store sockets in FLOX_CACHE_DIR, so normally use short /tmp paths.
+  # An isolated runner can select another short cache root explicitly.
+  FLOX_CACHE_DIR="$(mktemp -d "${FLOX_TEST_CACHE_ROOT:-/tmp}/flox.tests.XXXXXX")"
   export FLOX_CACHE_DIR
   export FLOX_CONFIG_DIR="$XDG_CONFIG_HOME/flox"
   export FLOX_DATA_HOME="$XDG_DATA_HOME/flox"

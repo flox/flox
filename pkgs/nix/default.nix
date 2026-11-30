@@ -14,7 +14,15 @@
 # 2.35.3. `flox-nix-plugins` must be ported along with every minor bump.
 #
 # ---------------------------------------------------------------------------- #
-{ nixVersions, fetchFromGitHub }:
+{
+  lib,
+  stdenv,
+  nixVersions,
+  nixDependencies,
+  fetchFromGitHub,
+  brotli-fixed,
+  curl-brotli-fixed,
+}:
 let
   version = "2.35.3";
   src = fetchFromGitHub {
@@ -27,7 +35,22 @@ in
 (nixVersions.extend (
   _: prev: {
     nixComponents_2_35 = (prev.nixComponents_2_35.overrideSource src).overrideScope (
-      _: _: { inherit version; }
+      _: _: {
+        inherit version;
+        # CVE-2026-111497: see `brotli-fixed` in flake.nix.
+        brotli = brotli-fixed;
+        curl = curl-brotli-fixed;
+        # nixDependencies' aws-sdk-cpp is trimmed to the APIs nix uses.
+        aws-sdk-cpp = (nixDependencies.aws-sdk-cpp.override { curl = curl-brotli-fixed; }).overrideAttrs (
+          old:
+          lib.optionalAttrs (stdenv.hostPlatform.system == "x86_64-darwin") {
+            # STS credential tests repeatedly fail on Intel macOS builds:
+            # https://github.com/NixOS/nixpkgs/issues/340087
+            # They run during compilation, so doCheck does not disable them.
+            cmakeFlags = old.cmakeFlags ++ [ "-DAUTORUN_UNIT_TESTS=OFF" ];
+          }
+        );
+      }
     );
   }
 )).nix_2_35

@@ -9,6 +9,7 @@ use std::time::Instant;
 use ::nix::sys::signal::Signal;
 use anyhow::{Context, Result, anyhow, bail};
 use bpaf::Bpaf;
+use flox_config::Config;
 use flox_core::data::CanonicalPath;
 use flox_events::{CliBuildPayload, EventKind, EventsHub, Outcome};
 use flox_manifest::lockfile::Lockfile;
@@ -30,10 +31,16 @@ use flox_rust_sdk::providers::catalog::base_catalog_url_for_stability_arg;
 use flox_rust_sdk::providers::git::{GitCommandProvider, GitProvider};
 use flox_rust_sdk::providers::nix;
 use flox_rust_sdk::utils::{CommandExt, FLOX_INTERPRETER};
-use floxhub_client::{BaseCatalogUrl, CatalogClientTrait, FloxhubClientError};
+use floxhub_client::{BaseCatalogUrl, CatalogClientTrait, CatalogFlakeFetcher, FloxhubClientError};
 use indoc::{formatdoc, indoc};
 use itertools::Itertools;
-use nef_lock_catalog::{NixFlakeref, catalog_lockfile_path, lock_project_catalog};
+use nef_lock_catalog::{
+    BuildLock,
+    CatalogRef,
+    NixFlakeref,
+    catalog_lockfile_path,
+    lock_project_catalog,
+};
 use serde::Deserialize;
 use thiserror::Error;
 use tracing::{debug, instrument, trace};
@@ -45,14 +52,6 @@ use crate::utils::dialog::{Dialog, Select};
 use crate::utils::events::duration_to_ms;
 use crate::utils::message;
 use crate::{environment_subcommand_metric, subcommand_metric};
-
-/// How the user invokes the catalog-lock update, for messages that name it.
-///
-/// NAMING: provisional — the command is expected to be renamed (or folded
-/// into a flag such as `flox build --lock-catalog`) once the UX discussion
-/// settles. Keep the user-visible name confined to this constant and the
-/// `UpdateCatalogs` bpaf declaration so the rename stays a two-line change.
-pub(crate) const UPDATE_CATALOGS_COMMAND: &str = "flox build update-catalogs";
 
 #[derive(Debug, Clone, Bpaf)]
 pub enum BaseCatalogUrlSelect {
@@ -86,6 +85,47 @@ impl SystemOverride {
     pub fn into_inner(self) -> Option<String> {
         self.system
     }
+}
+
+// `--override-input <input> <flakeref>`, shared by `flox build` and
+// `flox develop`.
+#[derive(Debug, Bpaf, Clone)]
+#[bpaf(adjacent)]
+#[allow(clippy::manual_non_exhaustive)]
+pub struct OverrideInput {
+    /// Use a different source for a catalog input
+    #[bpaf(long("override-input"))]
+    _option: (),
+
+    /// The catalog input to override, as referenced in Nix expressions
+    /// (e.g. 'catalogs.myorg.hello')
+    #[bpaf(positional("input"))]
+    pub reference: CatalogRef,
+
+    /// The flakeref of the source to use instead (e.g. 'path:../hello')
+    #[bpaf(positional("flakeref"))]
+    pub flakeref: String,
+}
+
+/// Apply `--override-input` flags to the lock a build consumes, before the
+/// lock is written for the builder.
+pub(crate) async fn apply_override_inputs(
+    client: &impl CatalogClientTrait,
+    lock: &mut BuildLock,
+    override_inputs: &[OverrideInput],
+) -> Result<()> {
+    for OverrideInput {
+        reference,
+        flakeref,
+        ..
+    } in override_inputs
+    {
+        let parsed = NixFlakeref::try_from(flakeref.as_str())
+            .with_context(|| format!("Invalid flakeref '{flakeref}' for '--override-input'"))?;
+        nef_lock_catalog::override_input(lock, client, reference, &parsed).await?;
+        message::info(format!("Overriding {reference} with {flakeref}."));
+    }
+    Ok(())
 }
 
 #[derive(Bpaf, Clone)]
@@ -135,7 +175,7 @@ enum SubcommandOrBuildTargets {
     /// locks them to '.flox/catalog.lock', the single set of pinned catalog
     /// inputs every build of the project evaluates against.
     //
-    // NAMING: provisional; see the note at [UPDATE_CATALOGS_COMMAND] before
+    // NAMING: provisional; see the note at [nef_lock_catalog::UPDATE_CATALOGS_COMMAND] before
     // renaming.
     #[bpaf(
         command,
@@ -148,6 +188,9 @@ enum SubcommandOrBuildTargets {
 
         #[bpaf(external(system_override))]
         system_override: SystemOverride,
+
+        #[bpaf(external(override_input), many)]
+        override_inputs: Vec<OverrideInput>,
 
         /// The package to build.
         /// Corresponds to entries in the 'build' table in the environment's manifest.toml.
@@ -173,7 +216,7 @@ impl Build {
         }
     }
 
-    pub async fn handle(self, mut flox: Flox) -> Result<()> {
+    pub async fn handle(self, config: &Config, mut flox: Flox) -> Result<()> {
         match self.subcommand_or_targets {
             SubcommandOrBuildTargets::Clean { targets } => {
                 let env = self
@@ -207,6 +250,7 @@ impl Build {
                 targets,
                 base_catalog_url_select,
                 system_override,
+                override_inputs,
             } => {
                 let env = self
                     .environment
@@ -218,7 +262,9 @@ impl Build {
                     env,
                     targets,
                     base_catalog_url_select,
+                    config.flox.catalog_flake_fetcher,
                     system_override.into_inner(),
+                    override_inputs,
                 )
                 .await
             },
@@ -274,7 +320,9 @@ impl Build {
         mut env: ConcreteEnvironment,
         packages: Vec<String>,
         nixpkgs_url_select: Option<BaseCatalogUrlSelect>,
+        fetcher: CatalogFlakeFetcher,
         system_override: Option<String>,
+        override_inputs: Vec<OverrideInput>,
     ) -> Result<()> {
         match &env {
             ConcreteEnvironment::Path(_) => (),
@@ -337,9 +385,9 @@ impl Build {
             "has_manifest_build" = has_manifest_build
         );
 
-        // The catalog lock the NEF evals consume, created by the CLI: the
-        // committed .flox/catalog.lock exactly as found, or a fresh
-        // ephemeral lock living only for this invocation. Scanning is
+        // The catalog lock the NEF evals consume, created by the CLI: a
+        // temporary builder file materialized from the committed lock, or
+        // from fresh resolution when no committed lock exists. Scanning is
         // scoped to the expressions being built — the scanner follows
         // imports, so their references are exactly what the evals look up —
         // except when a manifest build is among the targets, whose `${pkg}`
@@ -354,6 +402,11 @@ impl Build {
             expression_rel_paths(&packages_to_build)
         };
 
+        let fetcher = match &nixpkgs_url_select {
+            Some(BaseCatalogUrlSelect::NixpkgsUrl(_)) => CatalogFlakeFetcher::Git,
+            _ if !has_expression_build => CatalogFlakeFetcher::Git,
+            _ => fetcher,
+        };
         let expression_nixpkgs = if expression_lock_rel_paths.is_empty() {
             None
         }
@@ -369,7 +422,7 @@ impl Build {
 
         let expression_nixpkgs_flakeref = match &expression_nixpkgs {
             Some(nixpkgs) => {
-                let flakeref = nixpkgs.as_flake_ref()?;
+                let flakeref = nixpkgs.as_flake_ref(fetcher)?;
                 prefetch_expression_build_flake_ref(&packages_to_build, &flakeref)?;
                 message::plain(format!(
                     "Nix expression builds use nixpkgs {}.",
@@ -380,17 +433,28 @@ impl Build {
             None => None,
         };
 
-        let catalog_lock = match &*expression_lock_rel_paths {
-            [] => None,
-            expression_lock_rel_paths => Some(
-                BuildLockGuard::new_existing_or_ephemeral(
-                    &flox.floxhub_client,
-                    env.dot_flox_path(),
-                    expression_lock_rel_paths,
-                )
-                .await?,
-            ),
-        };
+        if !override_inputs.is_empty() && expression_lock_rel_paths.is_empty() {
+            bail!(formatdoc! {"
+                The '--override-input' option only applies to Nix expression builds.
+                None of the selected packages is a Nix expression build.
+                Omit '--override-input', or name a Nix expression build.
+            "});
+        }
+        let mut catalog_lock = BuildLockGuard::for_expression_builds(
+            &flox.floxhub_client,
+            env.dot_flox_path(),
+            &expression_lock_rel_paths,
+            flox.retain_diagnostic_tempfiles,
+        )
+        .await?;
+        if let Some(lock) = catalog_lock.as_mut() {
+            apply_override_inputs(
+                &flox.floxhub_client,
+                lock.build_lock_mut(),
+                &override_inputs,
+            )
+            .await?;
+        }
 
         let cache_path = env.cache_path()?;
         let builder = FloxBuildMk::new(
@@ -405,7 +469,10 @@ impl Build {
             expression_nixpkgs_flakeref.as_ref(),
             &FLOX_INTERPRETER,
             &target_names,
-            catalog_lock.as_ref().map(|lock| lock.path()),
+            catalog_lock
+                .as_mut()
+                .map(BuildLockGuard::write_builder_file)
+                .transpose()?,
             None,
             system_override,
         );
@@ -510,7 +577,9 @@ impl Build {
                 );
             }
             let base_nixpkgs_url = base_nixpkgs_url_from_url_select(flox, Some(sel)).await?;
-            Ok(base_nixpkgs_url.as_flake_ref()?.to_string())
+            Ok(base_nixpkgs_url
+                .as_flake_ref(CatalogFlakeFetcher::Git)?
+                .to_string())
         } else {
             Ok(parsed_flake_ref)
         }
@@ -638,15 +707,40 @@ impl Build {
 
         let rel_file_paths =
             expression_rel_paths(&PackageTargets::new(&manifest, &expression_ref)?.all());
+        let lockfile_path = catalog_lockfile_path(env.dot_flox_path());
 
         if rel_file_paths.is_empty() {
-            message::plain(
-                "No Nix expression builds found; only expression builds reference the catalog.",
-            );
+            if lockfile_path.exists() {
+                let contents = std::fs::read(&lockfile_path)
+                    .with_context(|| format!("Failed to read '{}'.", lockfile_path.display()))?;
+                let discarded = serde_json::from_slice::<serde_json::Value>(&contents)
+                    .ok()
+                    .and_then(|old| {
+                        old.get("locked_inputs")
+                            .or_else(|| old.get("direct_catalog_inputs"))
+                            .and_then(serde_json::Value::as_object)
+                            .map(serde_json::Map::len)
+                    });
+                nef_lock_catalog::write_lock(
+                    &nef_lock_catalog::BuildLock::default(),
+                    &lockfile_path,
+                )?;
+                let cleared = match discarded {
+                    Some(count) => {
+                        format!("Cleared {count} unused entries from '.flox/catalog.lock'.")
+                    },
+                    None => "Cleared the unused '.flox/catalog.lock'.".to_string(),
+                };
+                message::created(formatdoc! {"
+                No Nix expression builds found.
+                {cleared}
+                Commit the updated file."});
+            } else {
+                message::plain("No Nix expression builds found. Nothing to update.");
+            }
             return Ok(());
         }
 
-        let lockfile_path = catalog_lockfile_path(env.dot_flox_path());
         let references = lock_project_catalog(
             &flox.floxhub_client,
             nix_expression_dir(&env),
@@ -655,15 +749,24 @@ impl Build {
         )
         .await?;
 
+        let non_base_count = references
+            .iter()
+            .filter(|reference| !reference.is_base())
+            .count();
         if references.is_empty() {
             message::created(formatdoc! {"
                 No catalog references found; wrote an empty '.flox/catalog.lock'.
                 Commit the file so every revision builds against the same inputs."});
+        } else if non_base_count == 0 {
+            message::created(formatdoc! {"
+                Only base catalog references found; wrote an empty '.flox/catalog.lock'.
+                Base inputs use the build's pinned nixpkgs revision.
+                Commit the updated file."});
         } else {
             message::created(formatdoc! {"
-                Locked {count} catalog reference(s) to '.flox/catalog.lock'.
+                Locked {count} non-base catalog reference(s) to '.flox/catalog.lock'.
                 Commit the file so every revision builds against the same inputs.",
-                count = references.len(),
+                count = non_base_count,
             });
         }
         Ok(())
@@ -1043,6 +1146,94 @@ mod test {
 
         let displayed = Build::format_result_links([&symlink], &flox.temp_dir).unwrap();
         assert_eq!(displayed, vec![symlink.to_string_lossy()]);
+    }
+
+    #[tokio::test]
+    async fn update_catalogs_replaces_a_v1_lock_with_no_expression_builds() {
+        let (flox, _temp_dir) = flox_instance();
+        let manifest = formatdoc! {r#"
+            version = 1
+        "#};
+        let env = new_path_environment(&flox, &manifest);
+        let lockfile_path = catalog_lockfile_path(env.dot_flox_path());
+        std::fs::write(
+            &lockfile_path,
+            "{\"version\": 1, \"direct_catalog_inputs\": {}, \"catalogs\": {}}\n",
+        )
+        .unwrap();
+
+        Build::update_catalogs(&flox, ConcreteEnvironment::Path(env))
+            .await
+            .expect("a v1 lock with no expression builds is replaced, not refused");
+
+        assert_eq!(
+            std::fs::read_to_string(&lockfile_path).unwrap(),
+            "{\n  \"version\": 2,\n  \"locked_inputs\": {},\n  \"direct_inputs\": []\n}\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn update_catalogs_replaces_a_populated_v2_lock_with_no_expression_builds() {
+        let (flox, _temp_dir) = flox_instance();
+        let env = new_path_environment(&flox, "version = 1\n");
+        let lockfile_path = catalog_lockfile_path(env.dot_flox_path());
+        let input_key = "myorg/hello".to_owned();
+        let entry = serde_json::from_value(serde_json::json!({
+            "attr_path": ["hello"],
+            "build_type": "nef",
+            "catalog": "myorg",
+            "inputs": [],
+            "locked_inputs_hash": "sha256-test",
+            "source": {
+                "type": "git",
+                "url": "https://example.com/repo",
+                "ref": "refs/heads/main",
+                "rev": "abc",
+                "dir": "."
+            }
+        }))
+        .unwrap();
+        let populated = nef_lock_catalog::build_lock_from_locked_inputs(
+            std::collections::HashMap::from([(input_key.clone(), entry)]),
+            [&input_key],
+        )
+        .unwrap();
+        nef_lock_catalog::write_lock(&populated, &lockfile_path).unwrap();
+        assert_eq!(
+            nef_lock_catalog::read_lock(&lockfile_path)
+                .unwrap()
+                .locked_inputs()
+                .len(),
+            1
+        );
+
+        Build::update_catalogs(&flox, ConcreteEnvironment::Path(env))
+            .await
+            .expect("a populated v2 lock is replaced");
+
+        assert_eq!(
+            std::fs::read_to_string(&lockfile_path).unwrap(),
+            "{\n  \"version\": 2,\n  \"locked_inputs\": {},\n  \"direct_inputs\": []\n}\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn update_catalogs_is_a_no_op_with_no_expression_builds_and_no_existing_lock() {
+        let (flox, _temp_dir) = flox_instance();
+        let manifest = formatdoc! {r#"
+            version = 1
+        "#};
+        let env = new_path_environment(&flox, &manifest);
+        let lockfile_path = catalog_lockfile_path(env.dot_flox_path());
+
+        Build::update_catalogs(&flox, ConcreteEnvironment::Path(env))
+            .await
+            .expect("no expression builds and no lock is a no-op");
+
+        assert!(
+            !lockfile_path.exists(),
+            "no lock should be created when none existed"
+        );
     }
 
     /// Test that conflicting build names are detected if builds are defined via the manifest and nix expressions.
@@ -1452,6 +1643,45 @@ mod test {
         }
     }
 
+    #[tokio::test]
+    async fn update_catalogs_replaces_a_malformed_lock_with_no_expression_builds() {
+        let (flox, _temp_dir) = flox_instance();
+        let env = new_path_environment(&flox, "version = 1\n");
+        let path = catalog_lockfile_path(env.dot_flox_path());
+        std::fs::write(&path, "{broken").unwrap();
+
+        Build::update_catalogs(&flox, ConcreteEnvironment::Path(env))
+            .await
+            .expect("discarded malformed JSON does not block an empty replacement");
+
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            "{\n  \"version\": 2,\n  \"locked_inputs\": {},\n  \"direct_inputs\": []\n}\n",
+        );
+    }
+
+    #[tokio::test]
+    async fn update_catalogs_names_an_unreadable_unused_lock() {
+        let (flox, _temp_dir) = flox_instance();
+        let env = new_path_environment(&flox, "version = 1\n");
+        let path = catalog_lockfile_path(env.dot_flox_path());
+        std::fs::create_dir(&path).unwrap();
+
+        let error = Build::update_catalogs(&flox, ConcreteEnvironment::Path(env))
+            .await
+            .expect_err("an unreadable lock must retain its path and IO error");
+
+        assert!(
+            error.to_string().contains(&path.display().to_string()),
+            "{error:#}"
+        );
+        assert!(
+            error.downcast_ref::<std::io::Error>().is_some(),
+            "{error:#}"
+        );
+        assert!(path.is_dir());
+    }
+
     /// Passing --stability or --nixpkgs-url together with an explicit non-nixpkgs
     /// flake ref (e.g. github:nixos/nixpkgs#hello) must produce a clear error
     /// before any nix or catalog calls are made.
@@ -1553,8 +1783,8 @@ mod test {
     }
 
     /// `NixpkgsUrl` pass-through: passing a raw URL returns it as a
-    /// `BaseCatalogUrl` without any catalog call, and `.as_flake_ref()` adds
-    /// the `git+` prefix and `?shallow=1` query parameter.
+    /// `BaseCatalogUrl` without any catalog call. The Git fetcher adds the
+    /// `git+` prefix and `?shallow=1` query parameter.
     #[tokio::test]
     async fn base_nixpkgs_url_from_url_select_nixpkgs_url_passthrough() {
         let (flox, _temp_dir) = flox_instance();
@@ -1572,7 +1802,9 @@ mod test {
         assert_eq!(result, expected, "URL must be passed through unchanged");
 
         // Verify that as_flake_ref() produces the expected git+…?shallow=1 form.
-        let flake_ref = result.as_flake_ref().expect("should convert to flake ref");
+        let flake_ref = result
+            .as_flake_ref(CatalogFlakeFetcher::Git)
+            .expect("should convert to flake ref");
         assert_eq!(
             flake_ref.as_str(),
             "git+https://github.com/NixOS/nixpkgs?shallow=1"
@@ -1613,7 +1845,7 @@ mod test {
             .url_for_latest_page_with_stability("not-default")
             .expect("fixture must have not-default stability");
         let expected = base_url
-            .as_flake_ref()
+            .as_flake_ref(CatalogFlakeFetcher::Git)
             .expect("should convert to flake ref")
             .to_string();
 
@@ -1660,7 +1892,7 @@ mod test {
             .url_for_latest_page_with_stability("not-default")
             .expect("fixture must have not-default stability");
         let expected = base_url
-            .as_flake_ref()
+            .as_flake_ref(CatalogFlakeFetcher::Git)
             .expect("should convert to flake ref")
             .to_string();
 

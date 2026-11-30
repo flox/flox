@@ -16,6 +16,7 @@ use flox_core::proc_status::read_pid_status;
 use flox_core::process_compose::manager_responds;
 use flox_core::sentry::init_sentry;
 use flox_core::traceable_path;
+use flox_core::util::capture_startup_tls_env;
 use log_gc::{spawn_heartbeat_log, spawn_logs_gc_threads};
 use nix::sys::signal::Signal::SIGUSR1;
 use nix::sys::signal::kill;
@@ -67,6 +68,12 @@ pub struct ExecutiveArgs {
 
 impl ExecutiveArgs {
     pub fn handle(self) -> Result<(), anyhow::Error> {
+        // Step 0: Record SSL_CERT_FILE and SSL_CERT_DIR as the executive
+        // received them, before Sentry (step 4) can build the TLS client
+        // that writes them into this process on Linux. Every process the
+        // executive spawns is given this record back.
+        capture_startup_tls_env();
+
         // Step 1: Extract context which we need to do anything.
         let contents = fs::read_to_string(&self.executive_ctx)?;
         let ExecutiveCtx {
@@ -772,9 +779,9 @@ fn cleanup_all(
     // activation order in reverse: services were shut down above, the hook
     // bookends close last. With no attachments left every start in the state
     // is torn down, including starts deferred by an explicit detach that the
-    // executive never got to sweep and a `Starting` start whose PID died —
-    // its hook only runs if hook.on-activate completed. No state.json write
-    // is needed — the whole directory is removed below.
+    // executive never got to sweep. A `Starting` start whose PID died never
+    // reached ready, so drain_starts leaves it out and its hook never runs.
+    // No state.json write is needed — the whole directory is removed below.
     let orphaned = activations_json.drain_starts();
     sweep_orphaned_starts(
         subsystem_verbosity,

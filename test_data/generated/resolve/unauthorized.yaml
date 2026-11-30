@@ -1,0 +1,19 @@
+when:
+  path: /api/v1/catalog/resolve
+  method: POST
+then:
+  status: 401
+  header:
+    - name: date
+      value: Fri, 20 Nov 2026 12:34:56 GMT
+    - name: content-type
+      value: application/json
+    - name: content-length
+      value: '60'
+    - name: server
+      value: uvicorn
+    - name: www-authenticate
+      value: Bearer
+    - name: apigw-requestid
+      value: HI6xsjDcoAMEa2A=
+  body: '{"detail":"Authentication is required to resolve packages."}'

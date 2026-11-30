@@ -8,6 +8,8 @@
   interpreterPath,
   # what mode it should be activation with
   activationMode,
+  # Discover host-provided CUDA drivers unless the manifest opts out.
+  cudaDetection ? true,
   # the system to build for
   system,
   containerSystem,
@@ -15,6 +17,18 @@
   nixpkgsFlake ? builtins.getFlake nixpkgsFlakeRef,
   pkgs ? nixpkgsFlake.legacyPackages.${system},
   containerPkgs ? nixpkgsFlake.legacyPackages.${containerSystem},
+  # the store path of the CA bundle flox itself uses (NIXPKGS_CACERT_BUNDLE_CRT);
+  # nixpkgs' cacert lacks any roots flox distrusts in its own bundle
+  cacertPath ? null,
+  # (outPath and meta are what lowPrio and buildEnv read from a package)
+  cacert ?
+    if cacertPath == null then
+      containerPkgs.cacert
+    else
+      {
+        outPath = builtins.storePath cacertPath;
+        meta = { };
+      },
   containerName ? "flox-env-container",
   containerTag ? null,
   containerCreated ? "now",
@@ -117,7 +131,7 @@ let
       interpreter_path = "${interpreterPath}";
       flox_prompt_environments = "floxenv";
       set_prompt = true;
-      flox_env_cuda_detection = "0";
+      flox_env_cuda_detection = if cudaDetection then "1" else "0";
       flox_active_environments = "[]";
     };
     project_ctx = null;
@@ -165,6 +179,13 @@ let
         mkdir -m 1777 tmp
         mkdir -m 1770 run
         mkdir -p -m 1770 run/flox
+
+        # Container runtimes read these files before entering the container.
+        # Absolute store symlinks can escape their rootfs-scoped lookup. Copy
+        # the generated records, replacing links rather than writing through
+        # them into the store. nsswitch.conf is only read inside the container.
+        cp --remove-destination --dereference --preserve=mode \
+          ${fakeNss}/etc/passwd ${fakeNss}/etc/group etc/
       '';
 
       # symlinkJoin fails when drv contains a symlinked bin directory, so wrap in an additional buildEnv.
@@ -175,6 +196,12 @@ let
           environment
           (lowPrio containerPkgs.bash) # for a usable shell
           (lowPrio containerPkgs.coreutils) # for just the basic utils
+          # A system trust store at /etc/ssl/certs. The activation exports
+          # NIX_SSL_CERT_FILE for Nix software, and never SSL_CERT_FILE;
+          # software that reads only the system locations (Go, rustls) has
+          # nowhere else to look in an image. It is the same bundle the
+          # activation exports, so both kinds of software trust the same roots.
+          (lowPrio cacert)
         ];
       };
       config = containerConfig // {

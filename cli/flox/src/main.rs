@@ -18,6 +18,7 @@ use commands::{
 };
 use flox_config::Config;
 use flox_core::sentry::init_sentry;
+use flox_core::util::capture_startup_tls_env;
 use flox_core::vars::{FLOX_VERSION_STRING, FLOX_VERSION_VAR};
 use flox_events::{EventsHub, LifecycleFields};
 use flox_rust_sdk::flox::FLOX_VERSION;
@@ -44,9 +45,7 @@ mod beta;
 mod commands;
 mod utils;
 
-async fn run(args: FloxArgs) -> Result<()> {
-    populate_default_nix_env_vars();
-    let config = Config::parse()?;
+async fn run(args: FloxArgs, config: Config) -> Result<()> {
     args.handle(config).await?;
     Ok(())
 }
@@ -54,6 +53,15 @@ async fn run(args: FloxArgs) -> Result<()> {
 fn main() -> ExitCode {
     // Avoid SIGPIPE from killing the process
     reset_sigpipe();
+
+    // Record the certificate variables as the user left them and apply the
+    // Nix-software defaults, before Sentry, any HTTP client or the async
+    // runtime: on Linux the first TLS client built writes SSL_CERT_FILE and
+    // SSL_CERT_DIR into this process when they are unset or point at a
+    // missing path, which would otherwise be taken for the user's, and the
+    // process is still single-threaded here, which env::set_var requires.
+    capture_startup_tls_env();
+    populate_default_nix_env_vars();
 
     // Eagerly evaluate version and prevent it from propagating to sub-processes.
     let _ = *FLOX_VERSION_STRING;
@@ -110,7 +118,24 @@ fn main() -> ExitCode {
         return ExitCode::from(1);
     }
 
-    let config = Config::parse().unwrap_or_default();
+    // Exit rather than fall back to the defaults, which enable metrics and
+    // leave the data and cache dirs empty, so they would create the metrics
+    // UUID in the current directory whatever the unparsed sources set.
+    let config = match Config::parse() {
+        Ok(config) => config,
+        Err(err) => {
+            message::error(format!("{err:#}"));
+            return ExitCode::from(1);
+        },
+    };
+    let args = commands::flox_cli().run_inner(Args::current_args());
+    // Completion must not print the first-run notice or create its device ID.
+    // Let bpaf recognize completion requests rather than inspecting raw flags.
+    if let Err(bpaf::ParseFailure::Completion(c)) = &args {
+        print!("{c}");
+        return ExitCode::from(0);
+    }
+
     let metrics_uuid = if !config.flox.disable_metrics {
         init_telemetry_uuid(&config.flox.data_dir, &config.flox.cache_dir)
             .and_then(|_| read_metrics_uuid(&config))
@@ -139,14 +164,8 @@ fn main() -> ExitCode {
     }
     debug!("set _FLOX_SUBSYSTEM_VERBOSITY={subsystem_verbosity}");
 
-    // Run the argument parser
-    //
-    // Pass through Completion "failure"; In completion mode this needs to be printed as is
-    // to work with the shell completion frontends
-    //
     // Pass through Stdout failure; This represents `--help`
     // todo: just `run()` the parser? Unless we still need to control which std{err/out} to use
-    let args = commands::flox_cli().run_inner(Args::current_args());
 
     if let Some(parse_err) = args.as_ref().err() {
         // `flox <name>` may be an installed beta extension rather than a typo.
@@ -168,22 +187,24 @@ fn main() -> ExitCode {
         let beta_enabled = config.features.unwrap_or_default().beta;
         if beta_enabled
             && !matches!(parse_err, bpaf::ParseFailure::Completion(_))
-            && let Some(exit) = beta::extensions::try_dispatch_external(&config.flox.data_dir)
+            && let Some(exit) = beta::extensions::try_dispatch_external(
+                &config.flox.data_dir,
+                config.flox.disable_metrics,
+            )
         {
             return exit;
         }
         match parse_err {
             bpaf::ParseFailure::Stdout(m, _) => {
-                print!("{m:80}");
+                commands::display_help(m);
                 return ExitCode::from(0);
             },
             bpaf::ParseFailure::Stderr(m) => {
                 message::error(format!("{m:80}"));
                 return ExitCode::from(1);
             },
-            bpaf::ParseFailure::Completion(c) => {
-                print!("{c}");
-                return ExitCode::from(0);
+            bpaf::ParseFailure::Completion(_) => {
+                unreachable!("completion handled before telemetry")
             },
         }
     }
@@ -197,7 +218,7 @@ fn main() -> ExitCode {
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
     let dispatch_start = Instant::now();
-    let result = runtime.block_on(run(args));
+    let result = runtime.block_on(run(args, config.clone()));
 
     // Print errors; derive the exit code and the telemetry `error_kind`.
     let (code, error_kind): (u8, Option<&'static str>) = match &result {
@@ -335,7 +356,7 @@ impl Display for Exit {
 }
 impl std::error::Error for Exit {}
 
-/// Resets the `$USER`/`HOME` variables to match `euid`
+/// Sets `$USER` to match `euid`, resetting `$HOME` only for a stale `$USER`.
 ///
 /// Files written by `sudo flox ...` / `su`,
 /// may write into your user's home (instead of /root).
@@ -343,14 +364,19 @@ impl std::error::Error for Exit {}
 fn set_user() -> Result<()> {
     {
         let effective_uid = nix::unistd::geteuid();
-        let user_var = env::var("USER").unwrap_or_default();
+        let user_var = env::var("USER").ok();
+        let home_var = env::var_os("HOME");
 
         if let Some(effective_user) = nix::unistd::User::from_uid(nix::unistd::geteuid())? {
-            if user_var != effective_user.name {
-                debug!(user_old = %user_var, user = %effective_user.name, home = ?effective_user.dir, "Resetting USER and HOME environment variables");
+            if user_var.as_deref() != Some(effective_user.name.as_str()) {
+                debug!(user_old = ?user_var, user = %effective_user.name, "Resetting USER environment variable");
                 unsafe {
                     env::set_var("USER", effective_user.name);
-                    env::set_var("HOME", effective_user.dir);
+                    // An unset USER does not imply that HOME is stale,
+                    // but make sure HOME is set if it is missing.
+                    if user_var.is_some() || home_var.is_none() {
+                        env::set_var("HOME", effective_user.dir);
+                    }
                 }
             }
         } else {
@@ -362,9 +388,56 @@ fn set_user() -> Result<()> {
             // Bottom line - don't abort or warn if we cannot find a passwd
             // entry for the euid, but do log it in debug output so that we can
             // diagnose whether it has contributed to user reported issues.
-            debug!(euid = %effective_uid, user = %user_var, "Unable to get passwd entry for USER and HOME check");
+            debug!(euid = %effective_uid, user = ?user_var, "Unable to get passwd entry for USER and HOME check");
         };
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod set_user_tests {
+    use super::*;
+
+    fn check_user_home(user: Option<&str>, home: Option<&str>, reset_home: bool) {
+        let effective_user = nix::unistd::User::from_uid(nix::unistd::geteuid())
+            .unwrap()
+            .unwrap();
+        let expected_home = if reset_home {
+            effective_user.dir.into_os_string()
+        } else {
+            home.expect("HOME must be set when it is preserved").into()
+        };
+
+        temp_env::with_vars([("USER", user), ("HOME", home)], || {
+            set_user().unwrap();
+            assert_eq!(
+                (env::var("USER").unwrap(), env::var_os("HOME").unwrap()),
+                (effective_user.name, expected_home)
+            );
+        });
+    }
+
+    #[test]
+    fn unset_user_preserves_home() {
+        check_user_home(None, Some("/flox-custom-home"), false);
+    }
+
+    #[test]
+    fn matching_user_preserves_home() {
+        let user = nix::unistd::User::from_uid(nix::unistd::geteuid())
+            .unwrap()
+            .unwrap();
+        check_user_home(Some(&user.name), Some("/flox-custom-home"), false);
+    }
+
+    #[test]
+    fn stale_user_resets_home() {
+        check_user_home(Some("flox-stale-user"), Some("/flox-custom-home"), true);
+    }
+
+    #[test]
+    fn unset_user_and_home_sets_home() {
+        check_user_home(None, None, true);
     }
 }
 
