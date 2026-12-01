@@ -16,6 +16,7 @@ use flox_core::activations::{
     ActivationState,
     StartIdentifier,
     StartOrAttachResult,
+    acquire_activations_json_lock,
     read_activations_json,
     state_json_path,
     write_activations_json,
@@ -194,21 +195,38 @@ fn discard_failed_start(
 
 /// Start services with a new process-compose instance.
 ///
-/// The CLI has already decided that a new process-compose is needed.
-/// This function starts process-compose and then starts the specified services.
+/// Serializes service-manager startup across concurrent activations with a
+/// dedicated lockfile separate from `state.json`, so `executive` can update
+/// `state.json` without deadlocking. If a manager is already answering for
+/// `start_id`'s store path, requested services are started via its socket
+/// without restarting the manager.
 pub fn start_services_with_new_process_compose(
     activation_state_dir: &Path,
     project: &AttachProjectCtx,
+    start_id: &StartIdentifier,
 ) -> Result<(), anyhow::Error> {
+    let _services_lock =
+        acquire_activations_json_lock(activation_state_dir.join("services-start"))?;
+
     let activations_json_path = state_json_path(activation_state_dir);
     let (activations_opt, lock) = read_activations_json(&activations_json_path)?;
     let activations = activations_opt.expect("state.json should exist");
     let executive_pid = activations.executive_pid();
-    // Don't hold a lock because the executive will need it when starting `process-compose`
+    let is_current = activations.process_compose_is_current(Some(&start_id.store_path));
+    // Don't hold the state.json lock because the executive needs it when starting `process-compose`
     drop(lock);
 
+    if is_current && manager_responds(&project.flox_services_socket) {
+        debug!("process-compose is already running and current, starting services via socket");
+        return start_services_via_socket(
+            &project.process_compose_bin,
+            &project.flox_services_socket,
+            &project.services_to_start,
+        );
+    }
+
     debug!("starting new process-compose for services");
-    signal_new_process_compose(project, executive_pid)?;
+    signal_new_process_compose(project, executive_pid, is_current)?;
     start_services_via_socket(
         &project.process_compose_bin,
         &project.flox_services_socket,
@@ -222,12 +240,15 @@ pub fn start_services_with_new_process_compose(
 fn signal_new_process_compose(
     project: &AttachProjectCtx,
     executive_pid: i32,
+    is_current: bool,
 ) -> Result<(), anyhow::Error> {
     let process_compose_bin = project.process_compose_bin.as_path();
     let socket_path = project.flox_services_socket.as_path();
-    // Stop first, if one is answering, so that we wait on the socket from the
-    // new instance. A socket with no listener has nothing to shut down.
-    if manager_responds(socket_path) {
+    // Stop first, if an older manager is answering, so that we wait on the
+    // socket from the new instance. Never tear down a manager whose store path
+    // already matches `start_id.store_path` (e.g. if it finished binding its
+    // socket between checks).
+    if !is_current && manager_responds(socket_path) {
         debug!("shutting down old process-compose");
         if let Err(err) = process_compose_down(process_compose_bin, socket_path) {
             error!(%err, "failed to stop process-compose");
