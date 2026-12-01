@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 use bpaf::Bpaf;
@@ -8,21 +8,27 @@ use flox_events::{CliEnvironmentPayload, EnvDetail, EventKind, EventsHub};
 use flox_manifest::interfaces::{AsLatestSchema, AsWritableManifest, WriteManifest};
 use flox_manifest::raw::SyncTypedToRaw;
 use flox_manifest::{Manifest, Migrated};
+use flox_rust_sdk::data::CanonicalPath;
 use flox_rust_sdk::flox::{AuthFailure, Flox};
+use flox_rust_sdk::models::env_registry::deregister;
 use flox_rust_sdk::models::environment::floxmeta_branch::FloxmetaBranchError;
 use flox_rust_sdk::models::environment::generations::{GenerationId, GenerationsExt};
 use flox_rust_sdk::models::environment::managed_environment::{
+    GENERATION_LOCK_FILENAME,
     ManagedEnvironment,
     ManagedEnvironmentError,
     PullResult,
 };
+use flox_rust_sdk::models::environment::path_environment::PathEnvironment;
 use flox_rust_sdk::models::environment::remote_environment::RemoteEnvironment;
 use flox_rust_sdk::models::environment::{
     CoreEnvironmentError,
     DOT_FLOX,
     ENVIRONMENT_POINTER_FILENAME,
+    EnvJson,
     Environment,
     EnvironmentError,
+    EnvironmentPointer,
     ManagedPointer,
     create_dot_flox_gitignore,
 };
@@ -87,6 +93,161 @@ pub struct Pull {
 struct QueryFunctions {
     query_add_system: fn(&str) -> Result<bool>,
     query_ignore_build_errors: fn() -> Result<bool>,
+}
+
+#[derive(Debug)]
+enum PullCleanupTarget {
+    /// Before `ManagedEnvironment::open` succeeds; only `.flox/` may exist on disk.
+    Dir(PathBuf),
+    /// After `ManagedEnvironment::open` succeeds; rollback must delete `.flox/`,
+    /// the `floxmeta` branch, and the `env_registry` entry.
+    Managed(Box<ManagedEnvironment>),
+    /// While `ManagedEnvironment::into_path_environment` is running (it consumes
+    /// `ManagedEnvironment` by value).
+    ConvertingToPath {
+        env_path: PathBuf,
+        dot_flox_path: PathBuf,
+    },
+    /// After `into_path_environment` succeeds; rollback must delete `.flox/`
+    /// and the `env_registry` entry.
+    Path(PathEnvironment),
+    Disarmed,
+}
+
+/// RAII guard to roll back a newly pulled `.flox` directory — including any
+/// created `floxmeta` branch and `env_registry` entry — if pulling fails or panics.
+#[derive(Debug)]
+struct PullCleanupGuard<'a> {
+    flox: &'a Flox,
+    target: PullCleanupTarget,
+}
+
+impl<'a> PullCleanupGuard<'a> {
+    fn new(flox: &'a Flox, path: impl Into<PathBuf>) -> Self {
+        Self {
+            flox,
+            target: PullCleanupTarget::Dir(path.into()),
+        }
+    }
+
+    fn set_managed(&mut self, env: ManagedEnvironment) {
+        self.target = PullCleanupTarget::Managed(Box::new(env));
+    }
+
+    fn managed_mut(&mut self) -> &mut ManagedEnvironment {
+        match &mut self.target {
+            PullCleanupTarget::Managed(env) => env,
+            _ => unreachable!("managed environment must be set before borrowing"),
+        }
+    }
+
+    fn begin_convert_to_path(&mut self, env_path: PathBuf) -> ManagedEnvironment {
+        let target = std::mem::replace(&mut self.target, PullCleanupTarget::Disarmed);
+        let PullCleanupTarget::Managed(env) = target else {
+            unreachable!("managed environment must be set before converting to path");
+        };
+        self.target = PullCleanupTarget::ConvertingToPath {
+            env_path,
+            dot_flox_path: env.dot_flox_path().to_path_buf(),
+        };
+        *env
+    }
+
+    fn set_path(&mut self, env: PathEnvironment) {
+        self.target = PullCleanupTarget::Path(env);
+    }
+
+    fn path_mut(&mut self) -> &mut PathEnvironment {
+        match &mut self.target {
+            PullCleanupTarget::Path(env) => env,
+            _ => unreachable!("path environment must be set before borrowing"),
+        }
+    }
+
+    fn disarm_to_concrete(&mut self) -> Option<ConcreteEnvironment> {
+        match std::mem::replace(&mut self.target, PullCleanupTarget::Disarmed) {
+            PullCleanupTarget::Managed(env) => Some(ConcreteEnvironment::Managed(*env)),
+            PullCleanupTarget::Path(env) => Some(ConcreteEnvironment::Path(env)),
+            _ => None,
+        }
+    }
+
+    fn remove_dot_flox_dir(path: &Path) {
+        if path.exists()
+            && let Err(err) = fs::remove_dir_all(path)
+        {
+            tracing::warn!(
+                ?err,
+                path = %path.display(),
+                "Failed to clean up .flox directory on abort"
+            );
+        }
+    }
+
+    fn delete_or_remove_dir(dot_flox_path: &Path, delete_result: Result<(), EnvironmentError>) {
+        if let Err(err) = delete_result {
+            tracing::warn!(
+                ?err,
+                path = %dot_flox_path.display(),
+                "Failed to delete pulled environment on abort"
+            );
+            Self::remove_dot_flox_dir(dot_flox_path);
+        }
+    }
+}
+
+impl Drop for PullCleanupGuard<'_> {
+    fn drop(&mut self) {
+        let target = std::mem::replace(&mut self.target, PullCleanupTarget::Disarmed);
+        match target {
+            PullCleanupTarget::Disarmed => {},
+            PullCleanupTarget::Dir(dot_flox_path) => {
+                Self::remove_dot_flox_dir(&dot_flox_path);
+            },
+            PullCleanupTarget::Managed(env) => {
+                let dot_flox_path = env.dot_flox_path().to_path_buf();
+                Self::delete_or_remove_dir(&dot_flox_path, env.delete(self.flox));
+            },
+            PullCleanupTarget::ConvertingToPath {
+                env_path,
+                dot_flox_path,
+            } => {
+                // `into_path_environment` can fail before deleting `floxmeta_branch`
+                // (while `env.lock` exists) or after registering the `PathEnvironment`
+                // (when `env.json` is `PathPointer`). Only reopen in those states so a
+                // half-converted managed env without `env.lock` does not re-fetch.
+                let env_json = EnvJson::read_from(&dot_flox_path).ok();
+                let should_open = env_json.as_ref().is_some_and(|json| {
+                    matches!(json.pointer, EnvironmentPointer::Path(_))
+                        || dot_flox_path.join(GENERATION_LOCK_FILENAME).exists()
+                });
+                if should_open {
+                    match open_path(self.flox, &env_path, None) {
+                        Ok(env) => {
+                            Self::delete_or_remove_dir(&dot_flox_path, env.delete(self.flox));
+                            return;
+                        },
+                        Err(err) => {
+                            tracing::warn!(
+                                ?err,
+                                path = %dot_flox_path.display(),
+                                "Failed to reopen partially converted environment on abort"
+                            );
+                        },
+                    }
+                } else if let Some(EnvJson { pointer, .. }) = env_json
+                    && let Ok(canonical_dot_flox) = CanonicalPath::new(&dot_flox_path)
+                {
+                    let _ = deregister(self.flox, &canonical_dot_flox, &pointer);
+                }
+                Self::remove_dot_flox_dir(&dot_flox_path);
+            },
+            PullCleanupTarget::Path(env) => {
+                let dot_flox_path = env.dot_flox_path().to_path_buf();
+                Self::delete_or_remove_dir(&dot_flox_path, env.delete(self.flox));
+            },
+        }
+    }
 }
 
 impl Pull {
@@ -319,6 +480,30 @@ impl Pull {
         force: bool,
         generation: Option<GenerationId>,
     ) -> Result<()> {
+        Self::pull_new_environment_with_query_functions(
+            flox,
+            env_path,
+            env_ref,
+            copy,
+            force,
+            generation,
+            Dialog::can_prompt().then_some(QueryFunctions {
+                query_add_system: Self::query_add_system,
+                query_ignore_build_errors: Self::query_ignore_build_errors,
+            }),
+        )
+        .await
+    }
+
+    async fn pull_new_environment_with_query_functions(
+        flox: &Flox,
+        env_path: PathBuf,
+        env_ref: RemoteEnvironmentRef,
+        copy: bool,
+        force: bool,
+        generation: Option<GenerationId>,
+        query_functions: Option<QueryFunctions>,
+    ) -> Result<()> {
         let dot_flox_path = env_path.join(DOT_FLOX);
         if dot_flox_path.exists() {
             if force {
@@ -358,75 +543,69 @@ impl Pull {
             serde_json::to_string_pretty(&pointer).context("Could not serialize pointer")?;
         pointer_content.push('\n');
 
+        let mut cleanup_guard = PullCleanupGuard::new(flox, &dot_flox_path);
+
         fs::create_dir_all(&dot_flox_path).context("Could not create .flox/ directory")?;
         let pointer_path = dot_flox_path.join(ENVIRONMENT_POINTER_FILENAME);
         fs::write(pointer_path, pointer_content).context("Could not write pointer")?;
 
-        let mut env = {
-            let result = match ManagedEnvironment::open(flox, pointer, &dot_flox_path, None) {
-                Ok(env) => Ok(env),
-                Err(err) => Err(Self::handle_open_error_during_pull_new(flox, err).await),
-            };
-            match result {
-                Err(err) => {
-                    fs::remove_dir_all(&dot_flox_path)
-                        .context("Could not clean up .flox/ directory")?;
-                    Err(err)?
-                },
-                Ok(env) => env,
-            }
+        let env = match ManagedEnvironment::open(flox, pointer, &dot_flox_path, None) {
+            Ok(env) => env,
+            Err(err) => return Err(Self::handle_open_error_during_pull_new(flox, err).await),
         };
+        cleanup_guard.set_managed(env);
         // endregion
 
         let result = if let Some(generation) = generation
-            && env.generations_metadata()?.current_gen() != Some(generation)
+            && cleanup_guard
+                .managed_mut()
+                .generations_metadata()?
+                .current_gen()
+                != Some(generation)
         {
             debug!(%generation, "switching to generation");
             // TODO: would be slightly faster to have
             // into_path_environment(generation) rather than doing
             // switch_generation and into_path_environment() below
-            env.switch_generation(flox, generation)
+            cleanup_guard
+                .managed_mut()
+                .switch_generation(flox, generation)
         } else {
             // The pulled generation already has a lock,
             // so we can skip locking.
-            env.build(flox).map(|_| ())
+            cleanup_guard.managed_mut().build(flox).map(|_| ())
         };
 
         let resolution = Self::handle_pull_result(
             flox,
             result,
-            &dot_flox_path,
             force,
-            &mut env,
-            Dialog::can_prompt().then_some(QueryFunctions {
-                query_add_system: Self::query_add_system,
-                query_ignore_build_errors: Self::query_ignore_build_errors,
-            }),
+            cleanup_guard.managed_mut(),
+            query_functions,
         )?;
 
-        if copy {
+        let copy_origin = if copy {
             debug!("Converting environment to path environment");
-            match env.into_path_environment(flox) {
-                Err(e) => {
-                    fs::remove_dir_all(&dot_flox_path)
-                        .context("Could not clean up .flox/ directory")?;
-                    bail!(e);
-                },
-                Ok(env) => {
-                    create_dot_flox_gitignore(env.dot_flox_path())?;
-                    let origin = local_environment_id::ensure(&env.dot_flox_path());
+            let env = cleanup_guard.begin_convert_to_path(env_path);
+            let env = env.into_path_environment(flox)?;
+            cleanup_guard.set_path(env);
 
-                    let env = ConcreteEnvironment::Path(env);
-                    if origin == local_environment_id::Origin::Minted
-                        && let Err(err) =
-                            EventsHub::global().record_event(EventKind::CliEnvironmentCreate(
-                                CliEnvironmentPayload::new(env_detail_from_concrete(flox, &env)),
-                            ))
-                    {
-                        debug!(error = %err, "Failed to record v2 event");
-                    }
-                },
-            }
+            let path_env = cleanup_guard.path_mut();
+            create_dot_flox_gitignore(path_env.dot_flox_path())?;
+            Some(local_environment_id::ensure(&path_env.dot_flox_path()))
+        } else {
+            None
+        };
+
+        // No fallible steps remain; disarm before emitting telemetry and output.
+        let concrete_env = cleanup_guard.disarm_to_concrete();
+        if copy_origin == Some(local_environment_id::Origin::Minted)
+            && let Some(ref env) = concrete_env
+            && let Err(err) = EventsHub::global().record_event(EventKind::CliEnvironmentCreate(
+                CliEnvironmentPayload::new(env_detail_from_concrete(flox, env)),
+            ))
+        {
+            debug!(error = %err, "Failed to record v2 event");
         }
 
         let message_lead = if copy {
@@ -465,7 +644,6 @@ impl Pull {
     fn handle_pull_result<T>(
         flox: &Flox,
         result: Result<T, EnvironmentError>,
-        dot_flox_path: &PathBuf,
         force: bool,
         env: &mut ManagedEnvironment,
         query_functions: Option<QueryFunctions>,
@@ -488,8 +666,6 @@ impl Pull {
                 "};
 
                 if !force && query_functions.is_none() {
-                    fs::remove_dir_all(dot_flox_path)
-                        .context("Could not clean up .flox/ directory")?;
                     bail!(formatdoc! {"
                         This environment is not yet compatible with your system ({system}).
 
@@ -505,8 +681,6 @@ impl Pull {
 
                 if stop {
                     // prompt available, user chose to abort
-                    fs::remove_dir_all(dot_flox_path)
-                        .context("Could not clean up .flox/ directory")?;
                     bail!(formatdoc! {"
                         Did not pull the environment.
 
@@ -553,8 +727,6 @@ impl Pull {
                 let build_error = format_core_error(core_err);
 
                 if !force && query_functions.is_none() {
-                    fs::remove_dir_all(dot_flox_path)
-                        .context("Could not clean up .flox/ directory")?;
                     bail!("{build_error}");
                 }
 
@@ -569,16 +741,11 @@ impl Pull {
                     "};
                     Ok(PullResultResolutionContext::Warning(message_with_warning))
                 } else {
-                    fs::remove_dir_all(dot_flox_path)
-                        .context("Could not clean up .flox/ directory")?;
                     bail!("Did not pull the environment.");
                 }
             },
 
-            e => {
-                fs::remove_dir_all(dot_flox_path).context("Could not clean up .flox/ directory")?;
-                bail!(e)
-            },
+            e => bail!(e),
         }
     }
 
@@ -761,14 +928,21 @@ enum PullResultResolutionContext {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use flox_core::data::environment_ref::EnvironmentOwner;
     use flox_rust_sdk::flox::test_helpers::{flox_instance, flox_instance_with_optional_floxhub};
+    use flox_rust_sdk::models::env_registry::{env_registry_path, read_environment_registry};
+    use flox_rust_sdk::models::environment::generations::GenerationsError;
     use flox_rust_sdk::models::environment::managed_environment::test_helpers::{
+        mock_managed_environment_locked,
         mock_managed_environment_unlocked,
         unusable_mock_managed_environment,
     };
     use flox_rust_sdk::models::environment::test_helpers::manifest_contents_with_latest_schema_and_incompatible_system;
+    use flox_rust_sdk::models::floxmeta::FLOXMETA_DIR_NAME;
     use flox_rust_sdk::providers::buildenv::BuildEnvError;
-    use tempfile::tempdir_in;
+    use flox_rust_sdk::providers::git::{GitCommandProvider, GitProvider};
 
     use super::*;
 
@@ -804,18 +978,15 @@ mod tests {
     }
 
     // Pulling an environment without packages for the current platform should
-    // fail with an error and remove the pulled environment
+    // fail with an error.
     #[test]
     fn test_handle_pull_result_1() {
         let (flox, _temp_dir_handle) = flox_instance();
-
-        let dot_flox_path = tempdir_in(&flox.temp_dir).unwrap().keep();
 
         assert!(
             Pull::handle_pull_result(
                 &flox,
                 incompatible_system_result(),
-                &dot_flox_path,
                 false,
                 &mut unusable_mock_managed_environment(),
                 None
@@ -824,8 +995,6 @@ mod tests {
             .to_string()
             .contains("This environment is not yet compatible with your system")
         );
-
-        assert!(!dot_flox_path.exists());
     }
 
     /// Pulling an environment without packages for the current platform should
@@ -836,12 +1005,9 @@ mod tests {
         let owner = "owner".parse().unwrap();
         let (flox, _temp_dir_handle) = flox_instance_with_optional_floxhub(Some(&owner));
 
-        let dot_flox_path = tempdir_in(&flox.temp_dir).unwrap().keep();
-
         Pull::handle_pull_result(
             &flox,
             incompatible_system_result(),
-            &dot_flox_path,
             true,
             &mut mock_managed_environment_unlocked(
                 &flox,
@@ -851,25 +1017,20 @@ mod tests {
             None,
         )
         .unwrap();
-
-        assert!(dot_flox_path.exists());
     }
 
     /// Pulling an environment without packages for the current platform should
     /// prompt about adding system
-    /// When the user does not confirm, the environment should be removed
+    /// When the user does not confirm, an error should be returned
     #[test]
     fn test_handle_pull_result_3() {
         let owner = "owner".parse().unwrap();
         let (flox, _temp_dir_handle) = flox_instance_with_optional_floxhub(Some(&owner));
 
-        let dot_flox_path = tempdir_in(&flox.temp_dir).unwrap().keep();
-
         assert!(
             Pull::handle_pull_result(
                 &flox,
                 incompatible_system_result(),
-                &dot_flox_path,
                 false,
                 &mut mock_managed_environment_unlocked(
                     &flox,
@@ -885,25 +1046,19 @@ mod tests {
             .to_string()
             .contains("Did not pull the environment")
         );
-
-        assert!(!dot_flox_path.exists());
     }
 
     /// Pulling an environment without packages for the current platform should
     /// prompt about adding system
-    /// When the user confirms, the environment should not be removed
     // handle_pull_result() calls spin() which depends on tokio
     #[tokio::test]
     async fn test_handle_pull_result_4() {
         let owner = "owner".parse().unwrap();
         let (flox, _temp_dir_handle) = flox_instance_with_optional_floxhub(Some(&owner));
 
-        let dot_flox_path = tempdir_in(&flox.temp_dir).unwrap().keep();
-
         Pull::handle_pull_result(
             &flox,
             incompatible_system_result(),
-            &dot_flox_path,
             false,
             &mut mock_managed_environment_unlocked(
                 &flox,
@@ -916,24 +1071,19 @@ mod tests {
             }),
         )
         .unwrap();
-
-        assert!(dot_flox_path.exists());
     }
 
     /// Pulling an environment with a package that is not available for the
     /// current platform should prompt to ignore the error.
-    /// When answering no, an error should be shown and the environment should be removed.
+    /// When answering no, an error should be returned.
     #[test]
     fn test_handle_pull_result_5() {
         let (flox, _temp_dir_handle) = flox_instance();
-
-        let dot_flox_path = tempdir_in(&flox.temp_dir).unwrap().keep();
 
         assert!(
             Pull::handle_pull_result(
                 &flox,
                 incompatible_package_result(),
-                &dot_flox_path,
                 false,
                 &mut unusable_mock_managed_environment(),
                 Some(QueryFunctions {
@@ -945,23 +1095,18 @@ mod tests {
             .to_string()
             .contains("Did not pull the environment")
         );
-
-        assert!(!dot_flox_path.exists());
     }
 
     /// Pulling an environment with a package that is not available for the
     /// current platform should prompt to ignore the error.
-    /// When answering yes, the environment should not be removed.
+    /// When answering yes, the pull result resolves with a warning.
     #[test]
     fn test_handle_pull_result_6() {
         let (flox, _temp_dir_handle) = flox_instance();
 
-        let dot_flox_path = tempdir_in(&flox.temp_dir).unwrap().keep();
-
         Pull::handle_pull_result(
             &flox,
             incompatible_package_result(),
-            &dot_flox_path,
             false,
             &mut unusable_mock_managed_environment(),
             Some(QueryFunctions {
@@ -970,23 +1115,17 @@ mod tests {
             }),
         )
         .unwrap();
-
-        assert!(dot_flox_path.exists());
     }
 
     /// Pulling an environment with a `[vars]` reference cycle should prompt to
     /// ignore the build error like any other build failure.
-    /// When answering yes, the environment should not be removed.
     #[test]
     fn handle_pull_result_vars_cycle_is_recoverable() {
         let (flox, _temp_dir_handle) = flox_instance();
 
-        let dot_flox_path = tempdir_in(&flox.temp_dir).unwrap().keep();
-
         Pull::handle_pull_result(
             &flox,
             vars_cycle_result(),
-            &dot_flox_path,
             false,
             &mut unusable_mock_managed_environment(),
             Some(QueryFunctions {
@@ -995,7 +1134,167 @@ mod tests {
             }),
         )
         .unwrap();
+    }
 
-        assert!(dot_flox_path.exists());
+    fn floxmeta_branch_names(flox: &Flox, owner: &EnvironmentOwner) -> BTreeSet<String> {
+        let meta_dir = flox.data_dir.join(FLOXMETA_DIR_NAME).join(owner.as_str());
+        if !meta_dir.exists() {
+            return BTreeSet::new();
+        }
+        GitCommandProvider::open(meta_dir)
+            .unwrap()
+            .list_branches()
+            .unwrap()
+            .into_iter()
+            .map(|branch| branch.name)
+            .collect()
+    }
+
+    fn current_registry(flox: &Flox) -> serde_json::Value {
+        serde_json::to_value(read_environment_registry(env_registry_path(flox)).unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn pull_new_environment_cleans_up_dot_flox_on_open_failure() {
+        let owner: EnvironmentOwner = "owner".parse().unwrap();
+        let (flox, _temp_dir_handle) = flox_instance_with_optional_floxhub(Some(&owner));
+        let _seed = mock_managed_environment_unlocked(&flox, "version = 1", owner.clone());
+
+        let branches_before = floxmeta_branch_names(&flox, &owner);
+        let registry_before = current_registry(&flox);
+
+        let pull_dir = flox.temp_dir.join("pull-open-fail");
+        let err = Pull::pull_new_environment(
+            &flox,
+            pull_dir.clone(),
+            "owner/does-not-exist".parse().unwrap(),
+            false,
+            false,
+            None,
+        )
+        .await
+        .unwrap_err();
+
+        assert!(
+            err.to_string().contains("does not exist"),
+            "unexpected error: {err}"
+        );
+        assert!(!pull_dir.join(DOT_FLOX).exists());
+        assert_eq!(floxmeta_branch_names(&flox, &owner), branches_before);
+        assert_eq!(current_registry(&flox), registry_before);
+    }
+
+    #[tokio::test]
+    async fn pull_new_environment_rolls_back_floxmeta_and_registry_on_incompatible_system() {
+        let owner: EnvironmentOwner = "owner".parse().unwrap();
+        let (flox, _temp_dir_handle) = flox_instance_with_optional_floxhub(Some(&owner));
+        let _seed = mock_managed_environment_locked(
+            &flox,
+            &manifest_contents_with_latest_schema_and_incompatible_system(),
+            owner.clone(),
+        );
+
+        let branches_before = floxmeta_branch_names(&flox, &owner);
+        let registry_before = current_registry(&flox);
+
+        let pull_dir = flox.temp_dir.join("pull-incompatible-system");
+        let err = Pull::pull_new_environment_with_query_functions(
+            &flox,
+            pull_dir.clone(),
+            "owner/name".parse().unwrap(),
+            false,
+            false,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+
+        assert!(
+            err.to_string()
+                .contains("This environment is not yet compatible with your system"),
+            "unexpected error: {err}"
+        );
+        assert!(!pull_dir.join(DOT_FLOX).exists());
+        assert_eq!(floxmeta_branch_names(&flox, &owner), branches_before);
+        assert_eq!(current_registry(&flox), registry_before);
+    }
+
+    #[tokio::test]
+    async fn pull_new_environment_rolls_back_floxmeta_and_registry_on_missing_generation() {
+        let owner: EnvironmentOwner = "owner".parse().unwrap();
+        let (flox, _temp_dir_handle) = flox_instance_with_optional_floxhub(Some(&owner));
+        let _seed = mock_managed_environment_unlocked(&flox, "version = 1", owner.clone());
+
+        let branches_before = floxmeta_branch_names(&flox, &owner);
+        let registry_before = current_registry(&flox);
+
+        let pull_dir = flox.temp_dir.join("pull-bad-gen");
+        let err = Pull::pull_new_environment(
+            &flox,
+            pull_dir.clone(),
+            "owner/name".parse().unwrap(),
+            true,
+            false,
+            Some(GenerationId::from(99usize)),
+        )
+        .await
+        .unwrap_err();
+
+        let env_err = err
+            .downcast::<EnvironmentError>()
+            .expect("expected EnvironmentError");
+        assert!(
+            matches!(
+                env_err,
+                EnvironmentError::ManagedEnvironment(ManagedEnvironmentError::CommitGeneration(
+                    GenerationsError::GenerationNotFound(99)
+                ))
+            ),
+            "unexpected error: {env_err:?}"
+        );
+        assert!(!pull_dir.join(DOT_FLOX).exists());
+        assert_eq!(floxmeta_branch_names(&flox, &owner), branches_before);
+        assert_eq!(current_registry(&flox), registry_before);
+    }
+
+    #[tokio::test]
+    async fn pull_new_environment_rolls_back_path_registry_when_copy_build_fails() {
+        let owner: EnvironmentOwner = "owner".parse().unwrap();
+        let (flox, _temp_dir_handle) = flox_instance_with_optional_floxhub(Some(&owner));
+        let _seed = mock_managed_environment_locked(
+            &flox,
+            &manifest_contents_with_latest_schema_and_incompatible_system(),
+            owner.clone(),
+        );
+
+        let branches_before = floxmeta_branch_names(&flox, &owner);
+        let registry_before = current_registry(&flox);
+
+        let pull_dir = flox.temp_dir.join("pull-copy-fail");
+        let err = Pull::pull_new_environment(
+            &flox,
+            pull_dir.clone(),
+            "owner/name".parse().unwrap(),
+            true,
+            true,
+            None,
+        )
+        .await
+        .unwrap_err();
+
+        let env_err = err
+            .downcast::<EnvironmentError>()
+            .expect("expected EnvironmentError");
+        assert!(
+            matches!(
+                env_err,
+                EnvironmentError::Core(CoreEnvironmentError::BuildEnv(_))
+            ),
+            "unexpected error: {env_err:?}"
+        );
+        assert!(!pull_dir.join(DOT_FLOX).exists());
+        assert_eq!(floxmeta_branch_names(&flox, &owner), branches_before);
+        assert_eq!(current_registry(&flox), registry_before);
     }
 }

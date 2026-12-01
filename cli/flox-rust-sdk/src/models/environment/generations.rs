@@ -19,7 +19,7 @@
 
 use std::collections::BTreeMap;
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::str::FromStr;
 use std::{env, fs};
 
@@ -34,6 +34,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use serde_with::{DeserializeFromStr, SerializeDisplay, skip_serializing_none};
+use tempfile::TempDir;
 use thiserror::Error;
 
 use super::core_environment::CoreEnvironment;
@@ -78,6 +79,8 @@ pub struct ReadWrite<'a> {
     /// A reference to the [ReadOnly] instance that will be released
     /// when this instance is dropped.
     _read_only: &'a mut Generations<ReadOnly>,
+    /// Temporary checkout directory cleaned up when the writable view is dropped.
+    _tempdir: TempDir,
 
     /// The author modifying the generations, usually the current $USER.
     author: String,
@@ -265,19 +268,16 @@ impl Generations<ReadOnly> {
             panic!("Can't create writable generations when _FLOX_TESTING_NO_WRITABLE is set");
         }
 
-        let repo = checkout_to_tempdir(
-            &self.repo,
-            &self.branch,
-            tempfile::tempdir_in(&tempdir)
-                .map_err(GenerationsError::CreateTempDir)?
-                .keep(),
-        )?;
+        let checkout_tempdir =
+            tempfile::tempdir_in(&tempdir).map_err(GenerationsError::CreateTempDir)?;
+        let repo = checkout_to_tempdir(&self.repo, &self.branch, checkout_tempdir.path())?;
 
         Ok(Generations {
             repo,
             branch: self.branch.clone(),
             _state: ReadWrite {
                 _read_only: self,
+                _tempdir: checkout_tempdir,
                 author: author.into(),
                 hostname: hostname.into(),
                 argv: argv.to_owned(),
@@ -363,7 +363,7 @@ impl Generations<ReadWrite<'_>> {
         // copy generation environment files
         let generation_path = self.repo.path().join(generation.to_string());
         let env_path = generation_path.join(ENV_DIR_NAME);
-        fs::create_dir_all(&env_path).unwrap();
+        fs::create_dir_all(&env_path).map_err(GenerationsError::CreateGenerationEnvDir)?;
 
         // Copy the manifest and optional lockfile into `<generation>/env/`.
         fs::copy(
@@ -501,6 +501,8 @@ pub enum GenerationsError {
     // endregion
 
     // region: manifest errors
+    #[error("could not create generation environment directory")]
+    CreateGenerationEnvDir(#[source] std::io::Error),
     #[error("could not write manifest file")]
     WriteManifest(#[source] std::io::Error),
     #[error("could not copy generation manifest")]
@@ -529,12 +531,17 @@ pub enum GenerationsError {
 fn checkout_to_tempdir(
     repo: &GitCommandProvider,
     branch: &str,
-    tempdir: PathBuf,
+    tempdir: impl AsRef<Path>,
 ) -> Result<GitCommandProvider, GenerationsError> {
     let git_options = repo.get_options().clone();
-    let repo =
-        GitCommandProvider::clone_branch_with(git_options, repo.path(), tempdir, branch, false)
-            .map_err(GenerationsError::CloneToFS)?;
+    let repo = GitCommandProvider::clone_branch_with(
+        git_options,
+        repo.path(),
+        tempdir.as_ref(),
+        branch,
+        false,
+    )
+    .map_err(GenerationsError::CloneToFS)?;
 
     Ok(repo)
 }
@@ -2246,5 +2253,39 @@ mod tests {
             "should error when setting current generation, got: {:?}",
             res
         );
+    }
+
+    #[test]
+    fn writable_cleans_up_tempdir_on_drop_and_clone_failure() {
+        use std::collections::BTreeSet;
+
+        let (mut generations, tempdir) = setup_two_generations();
+        let scratch = tempfile::tempdir_in(&tempdir).unwrap();
+        let entries_in_scratch = || -> BTreeSet<_> {
+            fs::read_dir(scratch.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect()
+        };
+
+        assert_eq!(entries_in_scratch(), BTreeSet::new());
+
+        {
+            let generations_rw = generations
+                .writable(scratch.path(), AUTHOR, HOSTNAME, &ARGV)
+                .unwrap();
+            assert_eq!(entries_in_scratch().len(), 1);
+            drop(generations_rw);
+        }
+        assert_eq!(entries_in_scratch(), BTreeSet::new());
+
+        let mut missing_branch =
+            Generations::new(generations.git().clone(), "nonexistent-branch".to_string());
+        let err = missing_branch
+            .writable(scratch.path(), AUTHOR, HOSTNAME, &ARGV)
+            .err()
+            .expect("cloning missing branch should fail");
+        assert!(matches!(err, GenerationsError::CloneToFS(_)));
+        assert_eq!(entries_in_scratch(), BTreeSet::new());
     }
 }
