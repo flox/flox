@@ -888,6 +888,15 @@ jobs:
           MATRIX_TEST_TAGS: ${{ matrix.test-tags }}
         run: ./.github/scripts/remote-execute-integration-tests.sh
 
+  risk-eval:
+    name: "Flox risk eval"
+    if: ${{ github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/risk-eval.yml
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
   summary:
     name: "Summary"
     # The one check the main ruleset requires, so renaming a job or changing
@@ -910,6 +919,7 @@ jobs:
       - "cli-unit"
       - "nix-build"
       - "nix-build-bats-tests"
+      - "risk-eval"
 
     steps:
       - name: "Check required jobs"

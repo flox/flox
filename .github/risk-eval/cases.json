@@ -1,0 +1,51 @@
+[
+  {
+    "pr": 4933,
+    "title": "Backdate lockfile mtime in lock write tests",
+    "base": "80b795ff0ef21677e2a0932e96646e38a944a4a7",
+    "head": "2685eea52316a4952111718021453a2ca19c0cff",
+    "risk": "low"
+  },
+  {
+    "pr": 4904,
+    "title": "Compare versions against the default systems in flox show",
+    "base": "6cd3aacde1e2ec3740207b1fae76e55df5ca4bea",
+    "head": "4cc30b8d08defcf2ffcce01dfe579495baa6ac42",
+    "risk": "low"
+  },
+  {
+    "pr": 4760,
+    "title": "Make reset-metrics delete buffered events",
+    "base": "004ed15abb06404d8a5042bdbf802e726058800b",
+    "head": "4b4da59e93067a8c48beeaeb46ea3b70871973f8",
+    "risk": "low"
+  },
+  {
+    "pr": 4875,
+    "title": "Stabilities in flox show (--all/--json) and resolve errors",
+    "base": "3f4570ece5feee7f80ff14a7ac20b0b2d7fb21a6",
+    "head": "28dfb696fb4f47c12536be61d33fda461d291bcf",
+    "risk": "medium"
+  },
+  {
+    "pr": 4789,
+    "title": "Copy env dir when rename crosses devices",
+    "base": "832e4af9a8674c00c23f5e0bfdade808a80bccda",
+    "head": "03568ae9d3b209a2f2e43dc558d81b0001de3381",
+    "risk": "medium"
+  },
+  {
+    "pr": 4753,
+    "title": "CLI writes catalog lock v2 and publishes the built closure",
+    "base": "466ee5f4f0c6209556128de4bd4d0c24dbbc8bea",
+    "head": "a20e8c34c660eb0aa7bd9b7c260afdaea618f977",
+    "risk": "high"
+  },
+  {
+    "pr": 4664,
+    "title": "Match auto_activate_environments keys as glob patterns",
+    "base": "4a1d8c563a4aa84d28016395ffc87eee254c7181",
+    "head": "156e6f6f8cc8b03777ff762ded01dfa88595424a",
+    "risk": "medium"
+  }
+]
