@@ -45,6 +45,7 @@ function main() {
     (
       paths=$(mktemp)
       cached=$(mktemp)
+      trap 'rm -f "$paths" "$cached"' EXIT
       nix-store --query --requisites --include-outputs "$drv" \
         | grep -v '\.drv$' >"$paths"
       awk -F/ '{ printf "url = \"https://cache.nixos.org/%s.narinfo\"\noutput = \"/dev/null\"\n", substr($4, 1, 32) }' "$paths" \
@@ -52,7 +53,8 @@ function main() {
             --write-out '%{http_code} %{url_effective}\n' \
         | awk '$1 == 200 { n = split($2, p, "/"); sub(/\.narinfo$/, "", p[n]); print p[n] }' >"$cached" \
         || true
-      echo "Pushing $(grep -cvFf "$cached" "$paths") of $(grep -c '' "$paths") build-time paths (rest are on cache.nixos.org)"
+      # Not what gets uploaded: nix copy skips paths the CI cache already has.
+      echo "$(grep -cvFf "$cached" "$paths") of $(grep -c '' "$paths") build-time paths are not on cache.nixos.org, copying them to the CI cache"
 
       { set +x; } 2>/dev/null
       unset AWS_SESSION_TOKEN
@@ -62,10 +64,21 @@ function main() {
       # The cache URL may already carry query parameters.
       sep='?'
       [[ "$build_cache" == *\?* ]] && sep='&'
+      # A cold push can be several GB: stop it after 30 minutes so it cannot
+      # run into the job timeout. Uploaded paths stay, so the next run picks up
+      # where this one stopped.
       { grep -vFf "$cached" "$paths" || true; } \
         | nix copy --extra-experimental-features nix-command --stdin \
-            --to "$build_cache${sep}secret-key=$secret_key&compression=zstd"
-    ) || echo "::warning::Failed to push the build-time closure to the CI cache"
+            --to "$build_cache${sep}secret-key=$secret_key&compression=zstd" &
+      copy=$!
+      { sleep 1800 && kill "$copy"; } >/dev/null 2>&1 &
+      watchdog=$!
+      status=0
+      wait "$copy" || status=$?
+      pkill -P "$watchdog" 2>/dev/null || true
+      kill "$watchdog" 2>/dev/null || true
+      exit "$status"
+    ) || echo "::warning::Failed or timed out pushing the build-time closure to the CI cache"
   fi
 }
 main "$@"

@@ -536,8 +536,9 @@ jobs:
           # from there to users, flox-installers, and the bats test builders.
           NIX_SUBSTITUTER: "${{ vars.MANAGED_CACHE_PUBLIC_S3_BUCKET }}"
           NIX_SUBSTITUTER_KEY: "${{ secrets.MANAGED_CACHE_PUBLIC_SECRET_KEY }}"
-          # The CI cache (R2), where local builds also push their build-time
-          # closure, so the sticky disk is only an optimization.
+          # The CI cache (R2), where every build also pushes its build-time
+          # closure, so the sticky disks and builder stores are only an
+          # optimization.
           BUILD_CACHE: "${{ vars.MANAGED_CACHE_PUBLIC_R2_BUCKET }}"
           AWS_R2_ACCESS_KEY_ID: "${{ secrets.MANAGED_CACHE_PUBLIC_R2_ACCESS_KEY_ID }}"
           AWS_R2_SECRET_ACCESS_KEY: "${{ secrets.MANAGED_CACHE_PUBLIC_R2_SECRET_ACCESS_KEY }}"
@@ -554,7 +555,7 @@ jobs:
             if [ "${{ matrix.local }}" = true ]; then
               ./.github/scripts/local-nix-build.sh "$package" "$NIX_SUBSTITUTER" "$BUILD_CACHE"
             else
-              ./.github/scripts/remote-execute-nix-build.sh "$package" "$NIX_SUBSTITUTER"
+              ./.github/scripts/remote-execute-nix-build.sh "$package" "$NIX_SUBSTITUTER" false "$BUILD_CACHE"
             fi
             echo "::endgroup::"
           done
@@ -678,8 +679,9 @@ jobs:
         env:
           NIX_SUBSTITUTER: "${{ vars.MANAGED_CACHE_PUBLIC_S3_BUCKET }}"
           NIX_SUBSTITUTER_KEY: "${{ secrets.MANAGED_CACHE_PUBLIC_SECRET_KEY }}"
-          # The CI cache (R2), where local builds also push their build-time
-          # closure, so the sticky disk is only an optimization.
+          # The CI cache (R2), where every build also pushes its build-time
+          # closure, so the sticky disks and builder stores are only an
+          # optimization.
           BUILD_CACHE: "${{ vars.MANAGED_CACHE_PUBLIC_R2_BUCKET }}"
           AWS_R2_ACCESS_KEY_ID: "${{ secrets.MANAGED_CACHE_PUBLIC_R2_ACCESS_KEY_ID }}"
           AWS_R2_SECRET_ACCESS_KEY: "${{ secrets.MANAGED_CACHE_PUBLIC_R2_SECRET_ACCESS_KEY }}"
@@ -694,16 +696,16 @@ jobs:
           for package in 'packages.${{ matrix.system }}.crate2nix-flox' 'packages.${{ matrix.system }}.crate2nix-flox-activations' 'packages.${{ matrix.system }}.crate2nix-nef-lock-catalog'; do
             echo "::group::Building $package"
             if [ "${{ matrix.local }}" = true ]; then
-              # No `true` here: the per-crate outputs only matter to the next
-              # Linux build, and those now run on runners that substitute
-              # from the CI cache (R2), where the build-time closure push
-              # already puts them. Darwin still builds on the remote
-              # builders, which need them in S3.
+              # No `true` here: the per-crate outputs reach the CI cache (R2)
+              # through the build-time closure push, and every build reads
+              # R2 (cache.floxsdlc.com in the flake, and common-setup).
               ./.github/scripts/local-nix-build.sh "$package" "$NIX_SUBSTITUTER" "$BUILD_CACHE"
             else
               # `true`: also publish the per-crate build outputs, which the
-              # product closures do not reference.
-              ./.github/scripts/remote-execute-nix-build.sh "$package" "$NIX_SUBSTITUTER" true
+              # product closures do not reference, to S3. The closure push
+              # puts them in R2 too; the S3 copy stays as a safety net while
+              # that push is best effort.
+              ./.github/scripts/remote-execute-nix-build.sh "$package" "$NIX_SUBSTITUTER" true "$BUILD_CACHE"
             fi
             echo "::endgroup::"
           done
