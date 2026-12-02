@@ -354,6 +354,7 @@ define MANIFEST_BUILD_DEPENDS_template =
   $(foreach _output,$(filter-out $(notdir $(build)),$(BUILD_OUTPUTS)), \
     $(if $(shell $(_grep) '\$${$(_output)[.}]' $(build)), \
       $(eval _ovarname = $(subst -,_,$(_output))) \
+      $(eval $(_pvarname)_referencedBuilds += $(_output)) \
       $(eval $(_pvarname)_deps_buildMetaJSON_files += $($(_ovarname)_buildMetaJSON)) \
       $($(_pvarname)_buildScript): $($(_ovarname)_buildMetaJSON)
     )
@@ -363,6 +364,15 @@ endef
 # Call MANIFEST_BUILD_DEPENDS_template to populate the build DAG.
 $(foreach build,$(MANIFEST_BUILDS), \
   $(eval $(call MANIFEST_BUILD_DEPENDS_template)))
+
+# The builds this invocation builds: the requested PACKAGES plus every build
+# reachable from them through ${build} references, since a referenced build
+# is built as a prerequisite. Each pass adds one more level of references, so
+# one pass per manifest build reaches a fixed point.
+BUILT_PACKAGES := $(PACKAGES)
+$(foreach _pass,$(MANIFEST_BUILDS), \
+  $(eval BUILT_PACKAGES := $(sort $(BUILT_PACKAGES) \
+    $(foreach _p,$(BUILT_PACKAGES),$($(subst -,_,$(_p))_referencedBuilds)))))
 
 # The method of calling the sandbox differs based on O/S. Define
 # PRELOAD_VARS to denote the correct way.
@@ -816,15 +826,16 @@ endef
 # The JSON version variable can take the form of a string like "1.2.3",
 # or it can be a single-element object like {"file": "VERSION"} or
 # {"command": "echo $(whoami)"}. This script converts these to strings
-# "echo 1.2.3", "cat VERSION" and "echo $(whoami)", respectively so
+# "echo 1.2.3", "cat -- 'VERSION'" and "echo $(whoami)", respectively so
 # that the shell can then evaluate any variable expansions immediately
-# as it invokes the commands.
+# as it invokes the commands. The file path is the exception: it is quoted
+# with @sh so that the shell reads it as a path and never interprets it.
 #
 define JSON_VERSION_TO_COMMAND_jq =
   (.manifest.build."\($$pname)".version // "0.0.0") | (
     if type == "object" then (
       to_entries[] | \
-      if .key == "file" then "$(_cat) \(.value)" else (
+      if .key == "file" then "$(_cat) -- \(.value | @sh)" else (
         if .key == "command" then (
           "$(FLOX_ENV)/activate --mode build --skip-hook-on-activate --env $(FLOX_ENV) -- \(.value)"
         ) else (
@@ -834,6 +845,31 @@ define JSON_VERSION_TO_COMMAND_jq =
     ) else "echo \(. | @sh)" end
   )
 endef
+
+# Prints a build's version.file, followed by the path it resolves to, when that
+# path lies outside the git repository containing the environment. Prints
+# nothing for any other version, and for a file inside the repository. A
+# relative path is resolved against the directory make runs in, which is the
+# directory containing the environment. Outside a git repository, that
+# directory is the boundary instead.
+define versionFileOutsideRepo =
+$(shell $(_jq) -r --arg pname "$(1)" \
+    '(.manifest.build[$$pname].version | objects | .file) // empty' \
+    $(MANIFEST_LOCK) | \
+  while IFS= read -r file; do \
+    root="$$($(_git) rev-parse --show-toplevel 2>/dev/null || $(_pwd))"; \
+    root="$$($(_realpath) -- "$$root")"; \
+    resolved="$$($(_realpath) -m -- "$$file")"; \
+    [ "$${resolved#"$$root/"}" != "$$resolved" ] || \
+      printf '%s (resolves to %s)' "$$file" "$$resolved"; \
+  done)
+endef
+
+define checkVersionFile =
+$(if $(call versionFileOutsideRepo,$(1)), \
+  $(error version.file of build $(1) must be inside the git repository containing the environment: $(call versionFileOutsideRepo,$(1))))
+endef
+
 # Select the build mode based on the manifest's "sandbox" setting:
 #
 #   pure                 -> nix_sandbox : the build runs inside the real Nix
@@ -859,8 +895,10 @@ $(foreach build,$(MANIFEST_BUILDS), \
     $(_jq) -r '.manifest.build."$(_pname)".sandbox' $(MANIFEST_LOCK))) \
   $(eval _sandbox_allow = $(shell \
     $(_jq) -r '(.manifest.build."$(_pname)"."sandbox-allow" // []) | join(" ") | @sh' $(MANIFEST_LOCK))) \
-  $(eval _version = $(shell $(shell \
-    $(_jq) -r --arg pname "$(_pname)" '$(strip $(JSON_VERSION_TO_COMMAND_jq))' $(MANIFEST_LOCK)))) \
+  $(eval _version = $(if $(filter $(_pname),$(BUILT_PACKAGES)), \
+    $(call checkVersionFile,$(_pname)) \
+    $(shell $(shell \
+      $(_jq) -r --arg pname "$(_pname)" '$(strip $(JSON_VERSION_TO_COMMAND_jq))' $(MANIFEST_LOCK))))) \
   $(if $(filter pure,$(_sandbox)), \
     $(eval $(call MANIFEST_BUILD_template,nix_sandbox)), \
     $(eval $(call MANIFEST_BUILD_template,local))))
