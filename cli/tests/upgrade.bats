@@ -218,6 +218,7 @@ To apply these changes, run upgrade without the '--dry-run' flag."
 }
 
 @test "upgrade for flake installable" {
+  skip_x86_64_darwin_default_systems
   "$FLOX_BIN" init
 
   run "$FLOX_BIN" install "github:nixos/nixpkgs/$TEST_NIXPKGS_REV_NEW#hello"

@@ -474,6 +474,7 @@ EOF
 
 # bats test_tags=install:install-store-path
 @test "'flox install' install-store-path" {
+  skip_x86_64_darwin_default_systems
   "$FLOX_BIN" init
   hello_store_path="$(nix build \
     --extra-experimental-features 'nix-command flakes' \
@@ -494,6 +495,7 @@ EOF
 
 # bats test_tags=install:install-store-path
 @test "'flox install' install-store-path from link" {
+  skip_x86_64_darwin_default_systems
  "$FLOX_BIN" init
   vim_store_path="$(nix build \
     --extra-experimental-features 'nix-command flakes' \

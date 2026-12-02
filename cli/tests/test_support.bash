@@ -428,6 +428,16 @@ skip_x86_64_darwin_replay() {
   fi
 }
 
+# `flox init` no longer adds the host to the default systems, which don't
+# include x86_64-darwin. An environment locked with them has nothing locked
+# for an x86_64-darwin host, so tests that then list, build or activate it
+# can't run there.
+skip_x86_64_darwin_default_systems() {
+  if [ "$NIX_SYSTEM" == "x86_64-darwin" ]; then
+    skip "the default systems no longer include x86_64-darwin"
+  fi
+}
+
 # The nixpkgs revision of the first package in the resolve response of a
 # catalog recording, which may also record other requests.
 recorded_resolved_rev() {
