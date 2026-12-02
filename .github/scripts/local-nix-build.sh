@@ -20,9 +20,14 @@ function main() {
     --json \
     ".#$attr_path" | jq -r '.[0].drvPath')"
 
-  # Same signing key that common-setup wrote for the CI cache.
+  # Its own copy of the signing key, like remote-execute-nix-build.sh, so
+  # it cannot drift from the one common-setup wrote for the CI cache.
+  local secret_key
+  secret_key="$(mktemp)"
+  printenv NIX_SUBSTITUTER_KEY >"$secret_key"
+
   nix copy \
-    --to "$remote_store?secret-key=/tmp/secret-key" \
+    --to "$remote_store?secret-key=$secret_key" \
     "$drv" \
     "$drv^*"
 
@@ -34,6 +39,8 @@ function main() {
   # accepts paths whose references it holds. Best effort: a failed push
   # must not fail the build, and if the cache.nixos.org lookup fails
   # nothing is skipped.
+  #
+  # Keep in sync with the same block in remote-execute-nix-build.sh.
   if [ -n "$build_cache" ]; then
     (
       paths=$(mktemp)
@@ -52,9 +59,12 @@ function main() {
       export AWS_ACCESS_KEY_ID="$AWS_R2_ACCESS_KEY_ID"
       export AWS_SECRET_ACCESS_KEY="$AWS_R2_SECRET_ACCESS_KEY"
       set -x
+      # The cache URL may already carry query parameters.
+      sep='?'
+      [[ "$build_cache" == *\?* ]] && sep='&'
       { grep -vFf "$cached" "$paths" || true; } \
         | nix copy --extra-experimental-features nix-command --stdin \
-            --to "$build_cache&secret-key=/tmp/secret-key"
+            --to "$build_cache${sep}secret-key=$secret_key&compression=zstd"
     ) || echo "::warning::Failed to push the build-time closure to the CI cache"
   fi
 }

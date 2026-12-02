@@ -485,7 +485,11 @@ jobs:
           commit: "${{ github.ref == 'refs/heads/main' }}"
 
       # Only on main, which is the only branch that saves the snapshot: a PR
-      # run would pay 1-2 minutes to check a store it never saves.
+      # run would pay 1-2 minutes to check a store it never saves. If main
+      # ever saves a broken store, PRs and the merge queue fail and nothing
+      # reaches main to repair it: run this workflow by hand
+      # (workflow_dispatch) on main, which verifies, wipes and saves a fresh
+      # snapshot.
       - name: "Verify Nix store"
         if: ${{ matrix.local && github.ref == 'refs/heads/main' && needs.scope.outputs.heavy != 'false' }}
         run: ".github/scripts/verify-nix-store.sh"
@@ -512,7 +516,6 @@ jobs:
           TAILSCALE_AUTH_KEY: "${{ !matrix.local && secrets.MANAGED_TAILSCALE_AUTH_KEY || '' }}"
           REMOTE_BUILDERS: "${{ !matrix.local && vars.MANAGED_REMOTE_BUILDERS || '' }}"
           SYSTEM: "${{ !matrix.local && matrix.system || '' }}"
-          SETUP_NIX: "${{ matrix.local }}"
 
       - name: "Configure AWS Credentials"
         if: ${{ needs.scope.outputs.heavy != 'false' }}
@@ -628,7 +631,11 @@ jobs:
           commit: "${{ github.ref == 'refs/heads/main' }}"
 
       # Only on main, which is the only branch that saves the snapshot: a PR
-      # run would pay 1-2 minutes to check a store it never saves.
+      # run would pay 1-2 minutes to check a store it never saves. If main
+      # ever saves a broken store, PRs and the merge queue fail and nothing
+      # reaches main to repair it: run this workflow by hand
+      # (workflow_dispatch) on main, which verifies, wipes and saves a fresh
+      # snapshot.
       - name: "Verify Nix store"
         if: ${{ matrix.local && github.ref == 'refs/heads/main' && needs.scope.outputs.heavy != 'false' }}
         run: ".github/scripts/verify-nix-store.sh"
@@ -655,7 +662,6 @@ jobs:
           TAILSCALE_AUTH_KEY: "${{ !matrix.local && secrets.MANAGED_TAILSCALE_AUTH_KEY || '' }}"
           REMOTE_BUILDERS: "${{ !matrix.local && vars.MANAGED_REMOTE_BUILDERS || '' }}"
           SYSTEM: "${{ !matrix.local && matrix.system || '' }}"
-          SETUP_NIX: "${{ matrix.local }}"
 
       - name: "Configure AWS Credentials"
         if: ${{ needs.scope.outputs.heavy != 'false' }}
@@ -688,6 +694,11 @@ jobs:
           for package in 'packages.${{ matrix.system }}.crate2nix-flox' 'packages.${{ matrix.system }}.crate2nix-flox-activations' 'packages.${{ matrix.system }}.crate2nix-nef-lock-catalog'; do
             echo "::group::Building $package"
             if [ "${{ matrix.local }}" = true ]; then
+              # No `true` here: the per-crate outputs only matter to the next
+              # Linux build, and those now run on runners that substitute
+              # from the CI cache (R2), where the build-time closure push
+              # already puts them. Darwin still builds on the remote
+              # builders, which need them in S3.
               ./.github/scripts/local-nix-build.sh "$package" "$NIX_SUBSTITUTER" "$BUILD_CACHE"
             else
               # `true`: also publish the per-crate build outputs, which the
