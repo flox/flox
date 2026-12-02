@@ -179,8 +179,8 @@ Reference passing-test medians, for orientation only:
 
 | Job | Tests | Median passing test |
 |---|---|---|
-| `remote (aarch64-darwin, !containerize)` | ~750 | ~505 ms |
-| `remote (x86_64-darwin, !containerize,!activate)` | ~435 | ~1200 ms |
+| `bats (aarch64-darwin, !containerize)` | ~750 | ~505 ms |
+| `bats (x86_64-darwin, !containerize,!activate)` | ~435 | ~1200 ms |
 
 **Action when it is a tight wait:** make the wait poll a condition with a
 generous ceiling rather than sleep a fixed budget. Do not "fix" the behaviour
@@ -198,15 +198,16 @@ confirmed the log contains no `124` and no bounded-wait failures. If it does,
 the suite inflated its own clock and you are back to 3a's method.
 
 **A partially-completed suite means the builder is slow. Full stop.** The
-budget is not marginal: a healthy `remote (aarch64-linux, !containerize)` run
-gets through all ~750 tests in **under eight minutes**, leaving more than
-twenty minutes of headroom. A run that fails to finish in thirty is several
+budget is not marginal: a healthy `bats (aarch64-darwin, !containerize)` job
+finishes in about **eleven minutes**, leaving well over fifteen minutes of
+headroom. A run that fails to finish in thirty is several
 times slower than normal, not a suite that has outgrown its budget. Don't
 reach for "maybe the suite got too big" — check the healthy wall time and the
 ratio will be obvious.
 
 **Action:** treat as builder capacity. Worth recording which builder it landed
-on, as with 3d.
+on, as with 3d. The Linux `bats (…)` legs run on Blacksmith runners, not the
+builders, so a slow Linux leg points at the runner instead.
 
 ## 3c. Tailscale setup failure
 

@@ -850,15 +850,16 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
 
       - name: "Create Nix store mount point"
-        if: ${{ matrix.local }}
+        if: ${{ matrix.local && needs.scope.outputs.heavy != 'false' }}
         run: |
           sudo mkdir -p /nix/store
           sudo chmod -R 777 /nix
 
       # One disk per CPU type and test set: the containerize tests pull
-      # container images the other tests never need.
+      # container images the other tests never need. Not mounted on
+      # light-scope runs, which run no tests and would only re-save it.
       - name: "Mount Nix store"
-        if: ${{ matrix.local }}
+        if: ${{ matrix.local && needs.scope.outputs.heavy != 'false' }}
         uses: useblacksmith/stickydisk@74f3f01ab1392726dd6ee06904f0452b0ec1e151 # v1
         with:
           key: "${{ github.repository }}-nix-${{ github.job }}-${{ runner.arch }}-${{ matrix.test-tags == 'containerize' && 'containerize' || 'cli' }}"
@@ -886,11 +887,17 @@ jobs:
         uses: "./.github/actions/common-setup"
         with:
           GITHUB_ACCESS_TOKEN: "${{ secrets.MANAGED_FLOXBOT_GITHUB_ACCESS_TOKEN_REPO_SCOPE }}"
-          SUBSTITUTER: "${{ vars.MANAGED_CACHE_PUBLIC_R2_BUCKET }}"
-          SUBSTITUTER_KEY: "${{ secrets.MANAGED_CACHE_PUBLIC_SECRET_KEY }}"
-          AWS_ACCESS_KEY_ID: "${{ secrets.MANAGED_CACHE_PUBLIC_R2_ACCESS_KEY_ID }}"
-          AWS_SECRET_ACCESS_KEY: "${{ secrets.MANAGED_CACHE_PUBLIC_R2_SECRET_ACCESS_KEY }}"
-          SSH_KEY: "${{ secrets.MANAGED_FLOXBOT_SSH_KEY }}"
+          # The local legs run the whole test suite on this machine, so they
+          # get no cache-signing key, no cache write credentials and no SSH
+          # key: they push nothing and reach no builder. Leaving out the
+          # substituter also turns off configure-nix-action's post push;
+          # reads still come from the flake's substituters (R2 via
+          # cache.floxsdlc.com).
+          SUBSTITUTER: "${{ !matrix.local && vars.MANAGED_CACHE_PUBLIC_R2_BUCKET || '' }}"
+          SUBSTITUTER_KEY: "${{ !matrix.local && secrets.MANAGED_CACHE_PUBLIC_SECRET_KEY || '' }}"
+          AWS_ACCESS_KEY_ID: "${{ !matrix.local && secrets.MANAGED_CACHE_PUBLIC_R2_ACCESS_KEY_ID || '' }}"
+          AWS_SECRET_ACCESS_KEY: "${{ !matrix.local && secrets.MANAGED_CACHE_PUBLIC_R2_SECRET_ACCESS_KEY || '' }}"
+          SSH_KEY: "${{ !matrix.local && secrets.MANAGED_FLOXBOT_SSH_KEY || '' }}"
           TAILSCALE_URL: "${{ !matrix.local && vars.MANAGED_TAILSCALE_URL || '' }}"
           TAILSCALE_AUTH_KEY: "${{ !matrix.local && secrets.MANAGED_TAILSCALE_AUTH_KEY || '' }}"
           REMOTE_BUILDERS: "${{ !matrix.local && vars.MANAGED_REMOTE_BUILDERS || '' }}"
@@ -925,7 +932,10 @@ jobs:
       # makes them a no-op, as on NixOS.
       - name: "Isolate test shells from the runner's profile scripts"
         if: ${{ matrix.local && needs.scope.outputs.heavy != 'false' }}
-        run: sudo mv /etc/profile.d/blacksmith.sh /etc/blacksmith-profile.sh.disabled
+        run: |
+          if [ -e /etc/profile.d/blacksmith.sh ]; then
+            sudo mv /etc/profile.d/blacksmith.sh /etc/blacksmith-profile.sh.disabled
+          fi
 
       - name: "Run Bats Tests (./#flox-cli-tests)"
         timeout-minutes: 30
@@ -954,14 +964,28 @@ jobs:
             sudo mv /etc/blacksmith-profile.sh.disabled /etc/profile.d/blacksmith.sh
           fi
 
-      # The sticky-disk post step must unmount /nix to commit the
-      # snapshot; the multi-user nix-daemon keeps the mount busy, so
-      # stop it as the job's last act.
-      - name: "Stop nix-daemon for sticky disk commit"
-        if: ${{ always() && matrix.local }}
+      # The sticky-disk post step must unmount /nix to commit the snapshot.
+      # On the merge queue, the only place that saves, first trim the store
+      # once it is 75% full: build outputs aren't GC roots, so a full GC
+      # would empty it, and nothing else bounds its size. Then stop the
+      # nix-daemon and whatever the tests left running from /nix (services,
+      # sleeps, podman), which otherwise keeps the mount busy.
+      - name: "Release /nix for sticky disk commit"
+        if: ${{ always() && matrix.local && needs.scope.outputs.heavy != 'false' }}
         run: |
+          if [ "${{ startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/') }}" = true ]; then
+            read -r size used < <(df -B1 --output=size,used /nix | tail -1)
+            if [ "$used" -gt $(( size * 75 / 100 )) ]; then
+              sudo /nix/var/nix/profiles/default/bin/nix-store --gc \
+                --max-freed $(( used - size / 2 )) || true
+            fi
+          fi
           sudo systemctl stop nix-daemon.socket nix-daemon.service 2>/dev/null || true
           sudo pkill -9 nix-daemon 2>/dev/null || true
+          command -v fuser >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q psmisc; } || true
+          echo "Processes still using /nix:"
+          sudo fuser -vm /nix || true
+          sudo fuser -km /nix || true
 
   summary:
     name: "Summary"
@@ -969,7 +993,7 @@ jobs:
     # a matrix (e.g. a runner label) never needs a ruleset change.
     #
     # Every needed job must succeed. A skipped job fails this check: GitHub
-    # treats skipped required checks as passing, and `nix-build` / `remote`
+    # treats skipped required checks as passing, and `nix-build` / `bats`
     # are skipped on fork PRs until the community-ci run (CONTRIBUTING.md)
     # posts this check for the same commit.
     #
