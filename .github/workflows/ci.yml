@@ -895,7 +895,6 @@ jobs:
           TAILSCALE_AUTH_KEY: "${{ !matrix.local && secrets.MANAGED_TAILSCALE_AUTH_KEY || '' }}"
           REMOTE_BUILDERS: "${{ !matrix.local && vars.MANAGED_REMOTE_BUILDERS || '' }}"
           SYSTEM: "${{ !matrix.local && matrix.system || '' }}"
-          SETUP_NIX: "${{ matrix.local == true }}"
 
       # The remote builders are NixOS, where rootless podman gets newuidmap
       # from /run/wrappers. On Ubuntu it comes from the uidmap package, the
