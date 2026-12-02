@@ -1,0 +1,45 @@
+name: Flox agent approval
+on:
+  # Scanning all open PRs on every main push is costly. If a merge changes
+  # approval rules or a PR's merge base, its decision waits for the next PR
+  # event or a manual reconciliation.
+  workflow_dispatch:
+  # Run on main so only the app's decision check is attached to the PR head.
+  workflow_run:
+    workflows: [Claude Code Review]
+    types: [requested, completed]
+
+permissions:
+  contents: read
+
+jobs:
+  reconcile:
+    # Each Claude inline finding creates both a comment and a COMMENTED review.
+    # The completed assessment already accounts for both.
+    if: |
+      github.ref == 'refs/heads/main' &&
+      (github.event.action != 'requested' || github.event.workflow_run.event == 'pull_request') &&
+      (github.event.workflow_run.actor.login != 'claude[bot]' ||
+        (github.event.workflow_run.event != 'pull_request_review_comment' &&
+          !(github.event.workflow_run.event == 'pull_request_review' &&
+            endsWith(github.event.workflow_run.display_title, ' · submitted commented review'))))
+    # Serialize approval writes, including sweeps, and keep pending PR events.
+    concurrency:
+      group: flox-agent-approval
+      queue: max
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        id: app
+        with:
+          app-id: ${{ vars.AGENT_REVIEW_APP_ID }}
+          private-key: ${{ secrets.AGENT_REVIEW_PRIVATE_KEY }}
+      - run: python3 .github/scripts/agent_approval.py
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          DECISION_JOB_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/job/${{ job.check_run_id }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}

@@ -102,6 +102,24 @@ jobs:
           # would force that back out as on-demand tree fetches.
           filter: "blob:none"
 
+      - name: Check for changes under .github/scripts
+        id: scripts
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if git diff --no-renames --quiet "$BASE_SHA...$HEAD_SHA" -- .github/scripts/; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          else
+            difference=$?
+            [[ "$difference" == 1 ]] || exit "$difference"
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Test review policy scripts
+        if: steps.scripts.outputs.changed == 'true'
+        run: python3 -m unittest discover -s .github/scripts
+
       - name: "Verify the classifier"
         # Canary, not a test suite: a pull request that widens the allowlist
         # necessarily edits `classify-ci-scope.sh`, which is itself always
