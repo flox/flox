@@ -66,8 +66,13 @@ function render_remote_cmd() {
   # only accepts paths whose references it holds. Best effort: a failed
   # push must not fail the build, and if the cache.nixos.org lookup fails
   # nothing is skipped.
+  #
+  # Keep in sync with the same block in local-nix-build.sh.
   if [ -n "$build_cache" ]; then
-    printf '  BUILD_CACHE_URL=%q\n' "$build_cache&secret-key=/tmp/nix-substituter-secret-key"
+    # The cache URL may already carry query parameters.
+    local sep='?'
+    [[ "$build_cache" == *\?* ]] && sep='&'
+    printf '  BUILD_CACHE_URL=%q\n' "$build_cache${sep}secret-key=/tmp/nix-substituter-secret-key&compression=zstd"
     cat <<'EOF'
   (
     paths=$(mktemp)
