@@ -1,33 +1,41 @@
 name: Claude Code Review
+# The downstream approval job needs the review state to distinguish findings from change requests.
+run-name: >-
+  ${{ github.event_name == 'pull_request_review' &&
+      format('PR #{0} · {1} {2} review', github.event.pull_request.number, github.event.action, github.event.review.state) || '' }}
 
 on:
-  # Deliberately no `synchronize`: automated review is a checkpoint for when a
-  # PR arrives ready for eyes, not a gate on every push. It runs on `opened`
-  # for a non-draft PR and on `ready_for_review` when a draft is promoted.
-  #
-  # An on-demand re-review trigger is deliberately out of scope here; see the
-  # follow-up PR. `@claude` (claude-mention.yml) is NOT a substitute for this
-  # reviewer — it is a general-purpose interactive agent on a different model,
-  # effort, harness and prompt, with no inline-comment tooling. Use it for
-  # questions and scoped asks, not as the re-review path.
   pull_request:
-    types: [opened, ready_for_review]
-
-# One review at a time per PR, and never interrupt one that is already running:
-# the review posts inline comments as it goes, so cancelling mid-flight leaves a
-# half-posted review behind — findings with no summary and no signal that
-# anything was dropped. A second trigger waits instead. Keyed by PR number
-# rather than head ref, because a branch name is not unique to a pull request
-# but the review's unit of work is exactly one.
-concurrency:
-  group: claude-review-pr-${{ github.event.pull_request.number }}
-  cancel-in-progress: false
+    types: [opened, reopened, ready_for_review, synchronize]
+  # These lifecycle changes also update approval eligibility. Keep them out of
+  # the assessment-producing pull_request runs so a PR edit cannot obscure
+  # the latest assessment on the same commit.
+  pull_request_target:
+    branches: [main]
+    types: [edited, converted_to_draft]
+  # Completing this workflow wakes the approval check for human reviews,
+  # including reviews on fork PRs where repository secrets are unavailable.
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+  pull_request_review_comment:
+    types: [created, edited, deleted]
 
 jobs:
   review:
     # Skip on fork PRs: the review needs CLAUDE_CODE_OAUTH_TOKEN, which isn't
     # available to pull_request runs from forks, so it only fails.
-    if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: |
+      github.event_name == 'pull_request' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.action != 'synchronize' || github.base_ref == 'main')
+    # One review at a time per PR, and never interrupt one that is already running:
+    # the review posts inline comments as it goes, so cancelling mid-flight leaves a
+    # half-posted review behind — findings with no summary and no signal that
+    # anything was dropped. A second trigger waits instead. Keyed by PR number
+    # rather than head ref, because a branch name is not unique to a pull request
+    # but the review's unit of work is exactly one.
+    concurrency:
+      group: claude-review-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
     runs-on: "blacksmith-4vcpu-ubuntu-2404"
     permissions:
       contents: read
@@ -36,15 +44,36 @@ jobs:
       id-token: write # Required in order for the Claude GitHub app to function
       actions: read # Required for Claude to read CI results on PRs
     steps:
-      - name: Checkout repository
+      - name: Check out the review policy at the PR base
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
-          fetch-depth: 1
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+
+      - name: Resolve the PR diff without checking out the proposed changes
+        id: diff
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags origin "$HEAD_SHA"
+          merge_base=$(git merge-base HEAD "$HEAD_SHA")
+          echo "merge_base=$merge_base" >> "$GITHUB_OUTPUT"
+
+      - name: Check eligibility for a repeat review
+        if: github.event.action == 'synchronize' && hashFiles('.github/scripts/agent_review_policy.py') != ''
+        id: repeat
+        env:
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          MERGE_BASE: ${{ steps.diff.outputs.merge_base }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 .github/scripts/agent_review_policy.py >> "$GITHUB_OUTPUT"
 
       - name: Install Nix
+        if: github.event.action != 'synchronize' || steps.repeat.outputs.eligible == 'true'
         uses: cachix/install-nix-action@96951a368ba55167b55f1c916f7d416bac6505fe # v31
 
       - name: Run Claude Code Review
+        if: github.event.action != 'synchronize' || steps.repeat.outputs.eligible == 'true'
         id: claude-review
         uses: anthropics/claude-code-action@12531344451323133b0493233c759991ac61da12 # v1.0.174
         with:
@@ -62,29 +91,46 @@ jobs:
           claude_args: |
             --model opus
             --effort xhigh
+            --json-schema '{"type":"object","required":["risk","rationale","highest_severity"],"additionalProperties":false,"properties":{"risk":{"enum":["low","medium","high"]},"rationale":{"type":"string"},"highest_severity":{"enum":["none","minor","important","critical"]}}}'
             --dangerously-skip-permissions
-            # Trigger MCP installations. No actual effect on permissions since
-            # we're allowing all.
-            --allowedTools "mcp__github_inline_comment__*,mcp__github_comment__*"
+            --allowedTools "Bash(git diff:*),Bash(git show:*),Bash(git fetch:*),Bash(gh pr view:*),Bash(gh pr comment:*),mcp__github_inline_comment__*,mcp__github_ci__*"
           plugins: 'superpowers@claude-plugins-official'
-          track_progress: true
+          # Progress tracking switches the action to tag mode, which checks out the PR branch.
+          track_progress: false
           prompt: |
             Review PR #${{ github.event.pull_request.number }} in ${{ github.repository }}.
 
-            Review the PR's full diff against its base.
+            Review the PR's full diff with `git diff ${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }} --`.
             Use the reviewing-flox-changes skill at
             .agents/skills/reviewing-flox-changes/SKILL.md.
 
-            Fetch whatever git history you need using `gh pr diff`, `gh pr
-            view`, or `git fetch`. The current checkout is shallow.
+            Use `gh pr view ${{ github.event.pull_request.number }}` for PR context and `git fetch` for additional history as needed.
 
             Reporting requirements:
             - Post each issue as an inline comment on the relevant line using
               the mcp__github_inline_comment__create_inline_comment tool, so
-              findings are threaded and individually addressable.
-            - Finish by writing the review summary into the tracking comment.
+              findings are threaded and individually addressable. Use commit_id
+              ${{ github.event.pull_request.head.sha }} and prefix findings with **Minor**, **Important**, or **Critical**.
+            - Finish by posting the review summary with `gh pr comment ${{ github.event.pull_request.number }} --body-file -`.
               If there are no issues, say specifically what you reviewed and
               verified rather than a bare "no issues found".
             - Append this feedback request to each inline finding only:
               "React with 👍 or 👎 if this was helpful or not to help build
               an eval data set."
+            - Use .agents/skills/assessing-pr-risk/SKILL.md for the structured risk and rationale
+              (at most 2000 characters). Report the highest finding severity, or none if there are no findings.
+
+      - name: Post the risk assessment and record its comment ID
+        if: github.base_ref == 'main' && steps.claude-review.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_BASE: ${{ steps.diff.outputs.merge_base }}
+          ASSESSMENT: ${{ steps.claude-review.outputs.structured_output }}
+        run: python3 .github/scripts/post_risk_thread.py
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.base_ref == 'main' && steps.claude-review.outcome == 'success'
+        with:
+          name: assessment-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/assessment.json
+          if-no-files-found: error
