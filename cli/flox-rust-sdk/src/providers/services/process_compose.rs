@@ -423,6 +423,10 @@ impl ProcessState {
     pub fn is_stopped(&self) -> bool {
         ["Disabled", "Completed", "Skipped", "Error"].contains(&self.status.as_str())
     }
+
+    pub fn is_terminating(&self) -> bool {
+        self.status == "Terminating"
+    }
 }
 
 #[derive(Deserialize, Debug, Clone, PartialEq, derive_more::From)]
