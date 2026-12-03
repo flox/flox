@@ -655,4 +655,49 @@ mod tests {
         ];
         assert_eq!(results, [true, true]);
     }
+
+    /// Upload one store path to an S3-compatible store (MinIO) through the
+    /// renewing profile. Not run by default; it needs, from the environment:
+    /// FLOX_TEST_S3_INGRESS_URI (`s3://bucket?endpoint=...&region=...`),
+    /// FLOX_TEST_FLOXHUB_API_URL (a stand-in answering `publish/info` with
+    /// short STS sessions), FLOX_TEST_INGRESS_AUTH (the first session, as
+    /// `ingress_auth` JSON), FLOX_TEST_FLOX_BIN (the `flox` serving
+    /// `publish-credentials`) and FLOX_TEST_STORE_PATH. With
+    /// FLOX_TEST_EXPECT_ERROR set, the upload must fail with that message.
+    #[test]
+    #[ignore]
+    fn s3_upload_renews_credentials() {
+        use super::super::{ClientSideCatalogStoreConfig, PackageOutput};
+        let env = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} not set"));
+        let auth: CatalogAuth = serde_json::from_str(&env("FLOX_TEST_INGRESS_AUTH")).unwrap();
+        let tmp = tempdir().unwrap();
+        let renewal = SessionRenewal {
+            renewal: UploadRenewal {
+                flox_bin: PathBuf::from(env("FLOX_TEST_FLOX_BIN")),
+                floxhub_api_url: env("FLOX_TEST_FLOXHUB_API_URL"),
+                credential: RenewalCredential::None,
+                token_expires_at: None,
+                temp_dir: tmp.path().to_path_buf(),
+            },
+            catalog: "testcatalog".to_string(),
+            package: "testpackage".to_string(),
+            issued_at: Utc::now(),
+        };
+        let store = ClientSideCatalogStoreConfig::Publisher {
+            ingress_uri: Url::parse(&env("FLOX_TEST_S3_INGRESS_URI")).unwrap(),
+            signing_private_key_path: None,
+            ingress_auth: Some(auth),
+        };
+        let output = PackageOutput {
+            name: "out".to_string(),
+            store_path: env("FLOX_TEST_STORE_PATH"),
+        };
+        let result = store.maybe_upload_artifacts(&[output], Some(&renewal));
+        match std::env::var("FLOX_TEST_EXPECT_ERROR") {
+            Ok(expected) => assert_eq!(result.unwrap_err().to_string(), expected),
+            Err(_) => {
+                result.unwrap();
+            },
+        }
+    }
 }
