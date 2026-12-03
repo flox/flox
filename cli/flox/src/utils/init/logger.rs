@@ -200,7 +200,9 @@ pub fn create_registry_and_filter_reload_handle() -> (
     let combined_log_layer = log_layer.and_then(message_layer).with_filter(filter);
 
     let metrics_layer = MetricsLayer::new();
-    let sentry_layer = sentry::integrations::tracing::layer().enable_span_attributes();
+    let sentry_layer = sentry::integrations::tracing::layer()
+        .span_filter(flox_core::sentry::sentry_span_filter)
+        .enable_span_attributes();
     // Filtered layer must come first.
     // This appears to be the only way to avoid logs of the `flox_command` trace
     // which is processed by the `log_layer` irrespective of the filter applied to it.
