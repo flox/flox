@@ -36,8 +36,8 @@ jobs:
       - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
         id: app
         with:
-          app-id: ${{ vars.AGENT_REVIEW_APP_ID }}
-          private-key: ${{ secrets.AGENT_REVIEW_PRIVATE_KEY }}
+          app-id: ${{ vars.MANAGED_AGENT_REVIEW_APP_ID }}
+          private-key: ${{ secrets.MANAGED_AGENT_REVIEW_PRIVATE_KEY }}
       - run: python3 .github/scripts/agent_approval.py
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
