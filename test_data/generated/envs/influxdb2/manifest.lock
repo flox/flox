@@ -8,14 +8,7 @@
         "outputs": "all"
       }
     },
-    "options": {
-      "systems": [
-        "aarch64-darwin",
-        "aarch64-linux",
-        "x86_64-darwin",
-        "x86_64-linux"
-      ]
-    }
+    "options": {}
   },
   "packages": [
     {
@@ -71,34 +64,6 @@
         "out": "/nix/store/5rjx8nrfy2l2ladsaxbk5jb4armg5asa-influxdb2"
       },
       "system": "aarch64-linux",
-      "group": "toplevel",
-      "priority": 5
-    },
-    {
-      "attr_path": "influxdb2",
-      "broken": false,
-      "derivation": "/nix/store/yz7vp2dmw3dbf283199vqzhfdnvv2x1p-influxdb2.drv",
-      "install_id": "influxdb2",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=d407951447dcd00442e97087bf374aad70c04cea",
-      "name": "influxdb2",
-      "pname": "influxdb2",
-      "rev": "d407951447dcd00442e97087bf374aad70c04cea",
-      "rev_count": 1027867,
-      "rev_date": "2026-07-05T04:06:12Z",
-      "scrape_date": "2026-07-06T04:09:21.379606Z",
-      "stabilities": [
-        "staging",
-        "unstable"
-      ],
-      "unfree": false,
-      "version": "influxdb2",
-      "outputs_to_install": [
-        "out"
-      ],
-      "outputs": {
-        "out": "/nix/store/6vqvrbrr2knc6rwkxq001smpjb792cnj-influxdb2"
-      },
-      "system": "x86_64-darwin",
       "group": "toplevel",
       "priority": 5
     },

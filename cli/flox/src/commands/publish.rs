@@ -418,6 +418,8 @@ impl Publish {
         let Some(lockfile) = path_env.existing_lockfile(&flox)? else {
             bail!(build_repo_err("Environment must be locked."));
         };
+        let _former_default_systems_notice =
+            message::FormerDefaultSystemsNotice::new(&path_env, &flox);
 
         let lockfile_manifest = lockfile.migrated_manifest()?;
         let package = {
