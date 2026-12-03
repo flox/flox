@@ -1420,7 +1420,7 @@ The environment SBOM endpoint generates a Software Bill of Materials
 for a Flox environment by analyzing its lockfile and dependencies.
 
 Attributes:
-    lockfile: The environment's lockfile dictionary (v0 or v1 format)
+    lockfile: The environment's lockfile dictionary (version 1 format)
     system: Target system architecture (e.g., "x86_64-linux", "aarch64-darwin")
     environment_name: Name of the environment (for informational purposes in SBOM)
     environment_owner: Owner of the environment (for informational purposes in SBOM)
@@ -1431,7 +1431,7 @@ Attributes:
     /// ```json
     ///{
     ///  "title": "EnvironmentSbomRequest",
-    ///  "description": "Request body for environment SBOM endpoint.\n\nThe environment SBOM endpoint generates a Software Bill of Materials\nfor a Flox environment by analyzing its lockfile and dependencies.\n\nAttributes:\n    lockfile: The environment's lockfile dictionary (v0 or v1 format)\n    system: Target system architecture (e.g., \"x86_64-linux\", \"aarch64-darwin\")\n    environment_name: Name of the environment (for informational purposes in SBOM)\n    environment_owner: Owner of the environment (for informational purposes in SBOM)\n    generation: Optional generation number (for informational purposes in SBOM)",
+    ///  "description": "Request body for environment SBOM endpoint.\n\nThe environment SBOM endpoint generates a Software Bill of Materials\nfor a Flox environment by analyzing its lockfile and dependencies.\n\nAttributes:\n    lockfile: The environment's lockfile dictionary (version 1 format)\n    system: Target system architecture (e.g., \"x86_64-linux\", \"aarch64-darwin\")\n    environment_name: Name of the environment (for informational purposes in SBOM)\n    environment_owner: Owner of the environment (for informational purposes in SBOM)\n    generation: Optional generation number (for informational purposes in SBOM)",
     ///  "type": "object",
     ///  "required": [
     ///    "environment_name",
@@ -2627,197 +2627,6 @@ Examples: `owner.package`, `owner.*` for the whole catalog, and
             value.clone()
         }
     }
-    ///`PackageBuild`
-    ///
-    /// <details><summary>JSON schema</summary>
-    ///
-    /// ```json
-    ///{
-    ///  "title": "PackageBuild",
-    ///  "examples": [
-    ///    {
-    ///      "base_catalog_rev_count": 11000,
-    ///      "base_catalog_rev_date": "2021-08-15T00:00:00Z",
-    ///      "derivation": {
-    ///        "broken": false,
-    ///        "description": "A command line tool for transferring files with URL syntax",
-    ///        "drv_path": "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-curl-8.5.0.drv",
-    ///        "license": "curl",
-    ///        "name": "curl-8.5.0",
-    ///        "outputs": [
-    ///          {
-    ///            "name": "out",
-    ///            "store_path": "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-curl-8.5.0"
-    ///          },
-    ///          {
-    ///            "name": "man",
-    ///            "store_path": "/nix/store/cccccccccccccccccccccccccccccccc-curl-8.5.0-man"
-    ///          }
-    ///        ],
-    ///        "outputs_to_install": [
-    ///          "out",
-    ///          "man"
-    ///        ],
-    ///        "pname": "curl",
-    ///        "system": "x86_64-linux",
-    ///        "unfree": false,
-    ///        "version": "8.5.0"
-    ///      },
-    ///      "locked_base_catalog_url": "https://github.com/flox/nixpkgs?rev=99dc8785f6a0adac95f5e2ab05cc2e1bf666d172",
-    ///      "rev": "99dc8785f6a0adac95f5e2ab05cc2e1bf666d172",
-    ///      "rev_count": 12345,
-    ///      "rev_date": "2021-09-01T00:00:00Z",
-    ///      "url": "https://github.com/org/example"
-    ///    }
-    ///  ],
-    ///  "type": "object",
-    ///  "required": [
-    ///    "derivation",
-    ///    "rev",
-    ///    "rev_count",
-    ///    "rev_date",
-    ///    "url"
-    ///  ],
-    ///  "properties": {
-    ///    "allow_lineage_change": {
-    ///      "title": "Allow Lineage Change",
-    ///      "description": "Allow this publish to replace the package's registered source repository or ref.",
-    ///      "default": false,
-    ///      "type": "boolean"
-    ///    },
-    ///    "base_catalog_rev_count": {
-    ///      "title": "Base Catalog Rev Count",
-    ///      "type": [
-    ///        "integer",
-    ///        "null"
-    ///      ]
-    ///    },
-    ///    "base_catalog_rev_date": {
-    ///      "title": "Base Catalog Rev Date",
-    ///      "type": [
-    ///        "string",
-    ///        "null"
-    ///      ],
-    ///      "format": "date-time"
-    ///    },
-    ///    "build_type": {
-    ///      "oneOf": [
-    ///        {
-    ///          "type": "null"
-    ///        },
-    ///        {
-    ///          "allOf": [
-    ///            {
-    ///              "$ref": "#/components/schemas/BuildType"
-    ///            }
-    ///          ]
-    ///        }
-    ///      ]
-    ///    },
-    ///    "cache_uri": {
-    ///      "title": "Cache Uri",
-    ///      "type": [
-    ///        "string",
-    ///        "null"
-    ///      ]
-    ///    },
-    ///    "derivation": {
-    ///      "$ref": "#/components/schemas/PackageDerivation"
-    ///    },
-    ///    "dot_flox_dir": {
-    ///      "title": "Dot Flox Dir",
-    ///      "default": ".flox",
-    ///      "type": "string"
-    ///    },
-    ///    "expected_registered_source": {
-    ///      "description": "With `allow_lineage_change`, replace the registration only while it still equals this source.",
-    ///      "oneOf": [
-    ///        {
-    ///          "type": "null"
-    ///        },
-    ///        {
-    ///          "allOf": [
-    ///            {
-    ///              "$ref": "#/components/schemas/RegisteredSource"
-    ///            }
-    ///          ]
-    ///        }
-    ///      ]
-    ///    },
-    ///    "locked_base_catalog_url": {
-    ///      "title": "Locked Base Catalog Url",
-    ///      "type": [
-    ///        "string",
-    ///        "null"
-    ///      ]
-    ///    },
-    ///    "ref": {
-    ///      "title": "Ref",
-    ///      "type": [
-    ///        "string",
-    ///        "null"
-    ///      ]
-    ///    },
-    ///    "rev": {
-    ///      "title": "Rev",
-    ///      "type": "string"
-    ///    },
-    ///    "rev_count": {
-    ///      "title": "Rev Count",
-    ///      "type": "integer"
-    ///    },
-    ///    "rev_date": {
-    ///      "title": "Rev Date",
-    ///      "type": "string",
-    ///      "format": "date-time"
-    ///    },
-    ///    "url": {
-    ///      "title": "Url",
-    ///      "type": "string"
-    ///    }
-    ///  }
-    ///}
-    /// ```
-    /// </details>
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
-    pub struct PackageBuild {
-        ///Allow this publish to replace the package's registered source repository or ref.
-        #[serde(default)]
-        pub allow_lineage_change: bool,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub base_catalog_rev_count: ::std::option::Option<i64>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub base_catalog_rev_date: ::std::option::Option<
-            ::chrono::DateTime<::chrono::offset::Utc>,
-        >,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub build_type: ::std::option::Option<BuildType>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub cache_uri: ::std::option::Option<::std::string::String>,
-        pub derivation: PackageDerivation,
-        #[serde(default = "defaults::package_build_dot_flox_dir")]
-        pub dot_flox_dir: ::std::string::String,
-        ///With `allow_lineage_change`, replace the registration only while it still equals this source.
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub expected_registered_source: ::std::option::Option<RegisteredSource>,
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub locked_base_catalog_url: ::std::option::Option<::std::string::String>,
-        #[serde(
-            rename = "ref",
-            default,
-            skip_serializing_if = "::std::option::Option::is_none"
-        )]
-        pub ref_: ::std::option::Option<::std::string::String>,
-        pub rev: ::std::string::String,
-        pub rev_count: i64,
-        pub rev_date: ::chrono::DateTime<::chrono::offset::Utc>,
-        pub url: ::std::string::String,
-    }
-    impl ::std::convert::From<&PackageBuild> for PackageBuild {
-        fn from(value: &PackageBuild) -> Self {
-            value.clone()
-        }
-    }
     ///`PackageBuildList`
     ///
     /// <details><summary>JSON schema</summary>
@@ -2844,7 +2653,7 @@ Examples: `owner.package`, `owner.*` for the whole catalog, and
     ///      "title": "Items",
     ///      "type": "array",
     ///      "items": {
-    ///        "$ref": "#/components/schemas/PackageBuild"
+    ///        "$ref": "#/components/schemas/PackageBuildWithStabilities"
     ///      }
     ///    }
     ///  }
@@ -2861,7 +2670,7 @@ Examples: `owner.package`, `owner.*` for the whole catalog, and
             ::std::string::String,
             ::std::vec::Vec<::std::string::String>,
         >,
-        pub items: ::std::vec::Vec<PackageBuild>,
+        pub items: ::std::vec::Vec<PackageBuildWithStabilities>,
     }
     impl ::std::convert::From<&PackageBuildList> for PackageBuildList {
         fn from(value: &PackageBuildList) -> Self {
@@ -3331,6 +3140,14 @@ Examples: `owner.package`, `owner.*` for the whole catalog, and
     ///      "type": "string",
     ///      "format": "date-time"
     ///    },
+    ///    "stabilities": {
+    ///      "title": "Stabilities",
+    ///      "description": "Stabilities of the build's base catalog page, strictest first.",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
     ///    "url": {
     ///      "title": "Url",
     ///      "type": "string"
@@ -3371,10 +3188,220 @@ Examples: `owner.package`, `owner.*` for the whole catalog, and
         pub rev: ::std::string::String,
         pub rev_count: i64,
         pub rev_date: ::chrono::DateTime<::chrono::offset::Utc>,
+        ///Stabilities of the build's base catalog page, strictest first.
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub stabilities: ::std::vec::Vec<::std::string::String>,
         pub url: ::std::string::String,
     }
     impl ::std::convert::From<&PackageBuildWithSizes> for PackageBuildWithSizes {
         fn from(value: &PackageBuildWithSizes) -> Self {
+            value.clone()
+        }
+    }
+    /**A build as the builds endpoints return it, with its stabilities.
+
+Response only: `PackageBuild` is also the publish request body, which
+must not accept stabilities.*/
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "PackageBuildWithStabilities",
+    ///  "description": "A build as the builds endpoints return it, with its stabilities.\n\nResponse only: `PackageBuild` is also the publish request body, which\nmust not accept stabilities.",
+    ///  "examples": [
+    ///    {
+    ///      "base_catalog_rev_count": 11000,
+    ///      "base_catalog_rev_date": "2021-08-15T00:00:00Z",
+    ///      "derivation": {
+    ///        "broken": false,
+    ///        "description": "A command line tool for transferring files with URL syntax",
+    ///        "drv_path": "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-curl-8.5.0.drv",
+    ///        "license": "curl",
+    ///        "name": "curl-8.5.0",
+    ///        "outputs": [
+    ///          {
+    ///            "name": "out",
+    ///            "store_path": "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-curl-8.5.0"
+    ///          },
+    ///          {
+    ///            "name": "man",
+    ///            "store_path": "/nix/store/cccccccccccccccccccccccccccccccc-curl-8.5.0-man"
+    ///          }
+    ///        ],
+    ///        "outputs_to_install": [
+    ///          "out",
+    ///          "man"
+    ///        ],
+    ///        "pname": "curl",
+    ///        "system": "x86_64-linux",
+    ///        "unfree": false,
+    ///        "version": "8.5.0"
+    ///      },
+    ///      "locked_base_catalog_url": "https://github.com/flox/nixpkgs?rev=99dc8785f6a0adac95f5e2ab05cc2e1bf666d172",
+    ///      "rev": "99dc8785f6a0adac95f5e2ab05cc2e1bf666d172",
+    ///      "rev_count": 12345,
+    ///      "rev_date": "2021-09-01T00:00:00Z",
+    ///      "url": "https://github.com/org/example"
+    ///    }
+    ///  ],
+    ///  "type": "object",
+    ///  "required": [
+    ///    "derivation",
+    ///    "rev",
+    ///    "rev_count",
+    ///    "rev_date",
+    ///    "url"
+    ///  ],
+    ///  "properties": {
+    ///    "allow_lineage_change": {
+    ///      "title": "Allow Lineage Change",
+    ///      "description": "Allow this publish to replace the package's registered source repository or ref.",
+    ///      "default": false,
+    ///      "type": "boolean"
+    ///    },
+    ///    "base_catalog_rev_count": {
+    ///      "title": "Base Catalog Rev Count",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "base_catalog_rev_date": {
+    ///      "title": "Base Catalog Rev Date",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ],
+    ///      "format": "date-time"
+    ///    },
+    ///    "build_type": {
+    ///      "oneOf": [
+    ///        {
+    ///          "type": "null"
+    ///        },
+    ///        {
+    ///          "allOf": [
+    ///            {
+    ///              "$ref": "#/components/schemas/BuildType"
+    ///            }
+    ///          ]
+    ///        }
+    ///      ]
+    ///    },
+    ///    "cache_uri": {
+    ///      "title": "Cache Uri",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "derivation": {
+    ///      "$ref": "#/components/schemas/PackageDerivation"
+    ///    },
+    ///    "dot_flox_dir": {
+    ///      "title": "Dot Flox Dir",
+    ///      "default": ".flox",
+    ///      "type": "string"
+    ///    },
+    ///    "expected_registered_source": {
+    ///      "description": "With `allow_lineage_change`, replace the registration only while it still equals this source.",
+    ///      "oneOf": [
+    ///        {
+    ///          "type": "null"
+    ///        },
+    ///        {
+    ///          "allOf": [
+    ///            {
+    ///              "$ref": "#/components/schemas/RegisteredSource"
+    ///            }
+    ///          ]
+    ///        }
+    ///      ]
+    ///    },
+    ///    "locked_base_catalog_url": {
+    ///      "title": "Locked Base Catalog Url",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "ref": {
+    ///      "title": "Ref",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "rev": {
+    ///      "title": "Rev",
+    ///      "type": "string"
+    ///    },
+    ///    "rev_count": {
+    ///      "title": "Rev Count",
+    ///      "type": "integer"
+    ///    },
+    ///    "rev_date": {
+    ///      "title": "Rev Date",
+    ///      "type": "string",
+    ///      "format": "date-time"
+    ///    },
+    ///    "stabilities": {
+    ///      "title": "Stabilities",
+    ///      "description": "Stabilities of the build's base catalog page, strictest first.",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "string"
+    ///      }
+    ///    },
+    ///    "url": {
+    ///      "title": "Url",
+    ///      "type": "string"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct PackageBuildWithStabilities {
+        ///Allow this publish to replace the package's registered source repository or ref.
+        #[serde(default)]
+        pub allow_lineage_change: bool,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub base_catalog_rev_count: ::std::option::Option<i64>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub base_catalog_rev_date: ::std::option::Option<
+            ::chrono::DateTime<::chrono::offset::Utc>,
+        >,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub build_type: ::std::option::Option<BuildType>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub cache_uri: ::std::option::Option<::std::string::String>,
+        pub derivation: PackageDerivation,
+        #[serde(default = "defaults::package_build_with_stabilities_dot_flox_dir")]
+        pub dot_flox_dir: ::std::string::String,
+        ///With `allow_lineage_change`, replace the registration only while it still equals this source.
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub expected_registered_source: ::std::option::Option<RegisteredSource>,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub locked_base_catalog_url: ::std::option::Option<::std::string::String>,
+        #[serde(
+            rename = "ref",
+            default,
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        pub ref_: ::std::option::Option<::std::string::String>,
+        pub rev: ::std::string::String,
+        pub rev_count: i64,
+        pub rev_date: ::chrono::DateTime<::chrono::offset::Utc>,
+        ///Stabilities of the build's base catalog page, strictest first.
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub stabilities: ::std::vec::Vec<::std::string::String>,
+        pub url: ::std::string::String,
+    }
+    impl ::std::convert::From<&PackageBuildWithStabilities>
+    for PackageBuildWithStabilities {
+        fn from(value: &PackageBuildWithStabilities) -> Self {
             value.clone()
         }
     }
@@ -6915,13 +6942,13 @@ causes.*/
         pub(super) fn catalog_store_config_publisher_store_type() -> ::std::string::String {
             "publisher".to_string()
         }
-        pub(super) fn package_build_dot_flox_dir() -> ::std::string::String {
-            ".flox".to_string()
-        }
         pub(super) fn package_build_with_nar_info_dot_flox_dir() -> ::std::string::String {
             ".flox".to_string()
         }
         pub(super) fn package_build_with_sizes_dot_flox_dir() -> ::std::string::String {
+            ".flox".to_string()
+        }
+        pub(super) fn package_build_with_stabilities_dot_flox_dir() -> ::std::string::String {
             ".flox".to_string()
         }
         pub(super) fn package_descriptor_allow_broken() -> ::std::option::Option<bool> {
@@ -8357,6 +8384,11 @@ Stability:
   and `available_stabilities`, the comma-separated stabilities, strictest
   first, with a build the descriptor accepts. It is empty when no
   stability has one.
+
+Deprecated Systems:
+- A request naming a system this realm has deprecated is refused without
+  resolving anything: every group comes back without a page, carrying one
+  error-level `general` message that names the deprecated systems.
 
 PackageDescriptor Fields:
 - **install_id**: [required] Reference identifier for the package in the
