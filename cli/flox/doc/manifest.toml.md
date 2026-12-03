@@ -956,6 +956,10 @@ VersionCommand ::= {
     1. **as read from a file**: `version.file = "<path>"`
     1. **as returned by a command**: `version.command = "<cmd> <args>"`
 
+    If <path> is relative, it's treated as relative to the directory containing `.flox`.
+    The path must be inside the git repository containing the environment,
+    or inside the parent directory of `.flox` when the environment is not in a repository.
+
 `description`
 :   The description string to attach to this build artifact.
 

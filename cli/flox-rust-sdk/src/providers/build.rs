@@ -1587,6 +1587,7 @@ mod tests {
     use flox_manifest::interfaces::{AsWritableManifest, WriteManifest};
     use flox_test_utils::{GENERATED_DATA, init_tracing};
     use indoc::{formatdoc, indoc};
+    use tempfile::tempdir_in;
 
     use super::test_helpers::*;
     use super::*;
@@ -3739,6 +3740,179 @@ mod tests {
                 assert_derivation_metadata_propagated(&["env", "version"], version, &realpath);
             }
         }
+    }
+
+    /// A manifest build that only runs `version.command` to learn its version.
+    fn manifest_build_with_version_command(pname: &str, version_command: &str) -> String {
+        formatdoc! {r#"
+            [build.{pname}]
+            command = """
+                echo "{pname}" > $out
+            """
+            version.command = "{version_command}"
+        "#}
+    }
+
+    #[test]
+    fn building_a_nix_expression_does_not_run_manifest_version_commands() {
+        let pname = "foo".to_string();
+        let (flox, tempdir) = flox_instance();
+        let marker = tempdir.path().join("version-command-ran");
+
+        let manifest = formatdoc! {r#"
+            version = 1
+            {}
+        "#, manifest_build_with_version_command("bar", &format!("touch {}; echo 1.0.0", marker.display()))};
+        let mut env = new_path_environment(&flox, &manifest);
+        let expressions_ref = prepare_nix_expressions_in(&tempdir, &[(&[&pname], indoc! {r#"
+            {runCommand}: runCommand "foo" {} "touch $out"
+            "#})]);
+
+        assert_build_status_with_nix_expr(
+            &flox,
+            &mut env,
+            &expressions_ref,
+            &pname,
+            None,
+            None,
+            true,
+        );
+
+        assert!(
+            !marker.exists(),
+            "building a Nix expression ran another build's version.command"
+        );
+    }
+
+    #[test]
+    fn building_a_manifest_build_does_not_run_other_version_commands() {
+        let (flox, tempdir) = flox_instance();
+        let marker = tempdir.path().join("version-command-ran");
+
+        let manifest = formatdoc! {r#"
+            version = 1
+            {}
+            {}
+        "#,
+            manifest_build_with_version_command("foo", "echo 2.0.0"),
+            manifest_build_with_version_command("bar", &format!("touch {}; echo 1.0.0", marker.display())),
+        };
+        let mut env = new_path_environment(&flox, &manifest);
+
+        let collected = assert_build_status(&flox, &mut env, "foo", None, true);
+
+        // The build being built still gets its version from its command.
+        assert_eq!(collected.build_results.unwrap()[0].version, "2.0.0");
+        assert!(
+            !marker.exists(),
+            "building one manifest build ran another's version.command"
+        );
+    }
+
+    #[test]
+    fn building_a_manifest_build_runs_version_commands_of_builds_it_references() {
+        let (flox, tempdir) = flox_instance();
+        let marker = tempdir.path().join("version-command-ran");
+
+        let manifest = formatdoc! {r#"
+            version = 1
+            [build.foo]
+            command = """
+                cat ${{bar}} > $out
+            """
+            {}
+        "#, manifest_build_with_version_command("bar", &format!("touch {}; echo 1.0.0", marker.display()))};
+        let mut env = new_path_environment(&flox, &manifest);
+
+        assert_build_status(&flox, &mut env, "foo", None, true);
+
+        // `bar` is built as a prerequisite of `foo`, so it needs its version.
+        assert!(
+            marker.exists(),
+            "a referenced build did not get its version"
+        );
+    }
+
+    /// Builds `foo`, whose `version.file` is `version_file`, in an environment
+    /// holding `files` and optionally inside a git repository.
+    fn build_with_version_file(
+        flox: &Flox,
+        version_file: &str,
+        files: &[(&str, &str)],
+        in_git_repo: bool,
+        expect_success: bool,
+    ) -> (PathBuf, CollectedOutput) {
+        let manifest = formatdoc! {r#"
+            version = 1
+            [build.foo]
+            command = """
+                echo foo > $out
+            """
+            version.file = "{version_file}"
+        "#};
+        let mut env = new_path_environment(flox, &manifest);
+        let env_path = env.parent_path().unwrap();
+        for (name, contents) in files {
+            fs::write(env_path.join(name), contents).unwrap();
+        }
+        if in_git_repo {
+            let _git = GitCommandProvider::init(&env_path, false).unwrap();
+        }
+        let collected = assert_build_status(flox, &mut env, "foo", None, expect_success);
+        (env_path, collected)
+    }
+
+    #[test]
+    fn version_file_is_read_as_a_path_not_run_as_a_shell_command() {
+        let (flox, _tempdir) = flox_instance();
+        // Run by a shell, this would create `marker` in the environment's
+        // directory. Read as a path, it names this file.
+        let version_file = "VERSION; touch marker";
+
+        let (env_path, collected) =
+            build_with_version_file(&flox, version_file, &[(version_file, "3.1.4")], true, true);
+
+        assert_eq!(collected.build_results.unwrap()[0].version, "3.1.4");
+        assert!(
+            !env_path.join("marker").exists(),
+            "version.file was run as a shell command"
+        );
+    }
+
+    #[test]
+    fn version_file_outside_the_repository_is_refused() {
+        let (flox, _tempdir) = flox_instance();
+
+        for in_git_repo in [true, false] {
+            let outside_dir = tempdir_in(&flox.temp_dir).unwrap().keep();
+            fs::write(outside_dir.join("VERSION"), "9.9.9").unwrap();
+            let outside_name = outside_dir.file_name().unwrap().to_str().unwrap();
+            // The environment is created in a sibling directory, so the
+            // relative form reaches the same file.
+            for version_file in [
+                outside_dir.join("VERSION").display().to_string(),
+                format!("../{outside_name}/VERSION"),
+            ] {
+                let (_, collected) =
+                    build_with_version_file(&flox, &version_file, &[], in_git_repo, false);
+
+                assert!(
+                    collected.stderr.contains(&version_file),
+                    "error does not name {version_file} (in git repository: {in_git_repo}): {}",
+                    collected.stderr
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn version_file_in_the_environment_directory_is_read_without_a_repository() {
+        let (flox, _tempdir) = flox_instance();
+
+        let (_, collected) =
+            build_with_version_file(&flox, "VERSION", &[("VERSION", "1.2.3")], false, true);
+
+        assert_eq!(collected.build_results.unwrap()[0].version, "1.2.3");
     }
 
     fn build_does_not_run_profile(sandbox: bool) {
