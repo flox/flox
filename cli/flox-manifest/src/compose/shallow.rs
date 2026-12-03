@@ -41,7 +41,7 @@ use crate::parsed::v1_16_0::Services;
 pub struct ShallowMerger;
 
 impl ShallowMerger {
-    #[instrument(skip_all)]
+    #[instrument(level = "debug", skip_all)]
     fn merge_version(_low_priority: &str, high_priority: &str) -> Result<String, MergeError> {
         // To be consistent with other "composing manifest wins" behaviors,
         // the higher priority manifest determines the manifest version
@@ -51,7 +51,7 @@ impl ShallowMerger {
 
     /// Only the composing (high-priority) environment's description surfaces.
     /// An included environment's description is never used as a fallback.
-    #[instrument(skip_all)]
+    #[instrument(level = "debug", skip_all)]
     fn merge_description(
         _low_priority: Option<&String>,
         high_priority: Option<&String>,
@@ -59,7 +59,7 @@ impl ShallowMerger {
         high_priority.cloned()
     }
 
-    #[instrument(skip_all)]
+    #[instrument(level = "debug", skip_all)]
     fn merge_minimum_cli_version(
         low_priority: Option<&MinimumCliVersion>,
         high_priority: Option<&MinimumCliVersion>,
@@ -77,7 +77,7 @@ impl ShallowMerger {
         Ok((merged, warning))
     }
 
-    #[instrument(skip_all)]
+    #[instrument(level = "debug", skip_all)]
     fn merge_install(
         low_priority: &Install,
         high_priority: &Install,
@@ -91,7 +91,7 @@ impl ShallowMerger {
     }
 
     /// Keys in `manifest2` overwrite keys in `manifest1`.
-    #[instrument(skip_all)]
+    #[instrument(level = "debug", skip_all)]
     fn merge_vars(
         low_priority: &Vars,
         high_priority: &Vars,
@@ -104,7 +104,7 @@ impl ShallowMerger {
         Ok((Vars(merged), warnings))
     }
 
-    #[instrument(skip_all)]
+    #[instrument(level = "debug", skip_all)]
     fn merge_hook(
         low_priority: Option<&Hook>,
         high_priority: Option<&Hook>,
@@ -130,7 +130,7 @@ impl ShallowMerger {
         }
     }
 
-    #[instrument(skip_all)]
+    #[instrument(level = "debug", skip_all)]
     fn merge_profile(
         low_priority: Option<&Profile>,
         high_priority: Option<&Profile>,
@@ -178,7 +178,7 @@ impl ShallowMerger {
     /// order from activation (LIFO cleanup), so a low-priority deactivate
     /// snippet should run *after* the high-priority one. Append accordingly:
     /// high first, then low.
-    #[instrument(skip_all)]
+    #[instrument(level = "debug", skip_all)]
     fn merge_profile_deactivate(
         low_priority: Option<&ProfileDeactivate>,
         high_priority: Option<&ProfileDeactivate>,
@@ -197,7 +197,7 @@ impl ShallowMerger {
         }
     }
 
-    #[instrument(skip_all)]
+    #[instrument(level = "debug", skip_all)]
     fn merge_options(
         low_priority: &Options,
         high_priority: &Options,
@@ -298,7 +298,7 @@ impl ShallowMerger {
         Ok((merged, warnings))
     }
 
-    #[instrument(skip_all)]
+    #[instrument(level = "debug", skip_all)]
     fn merge_services(
         low_priority: &Services,
         high_priority: &Services,
@@ -320,7 +320,7 @@ impl ShallowMerger {
         ))
     }
 
-    #[instrument(skip_all)]
+    #[instrument(level = "debug", skip_all)]
     fn merge_build(
         low_priority: &Build,
         high_priority: &Build,
@@ -337,7 +337,7 @@ impl ShallowMerger {
     /// manifest's table for a given plugin wins outright rather than being
     /// merged key-by-key, since plugin data is opaque to Flox and partial
     /// merges could produce a table the plugin never intended.
-    #[instrument(skip_all)]
+    #[instrument(level = "debug", skip_all)]
     fn merge_plugins(
         low_priority: &Plugins,
         high_priority: &Plugins,
@@ -356,7 +356,7 @@ impl ShallowMerger {
     ///
     /// Identical settings for the same group don't override anything, so
     /// only differing settings warn.
-    #[instrument(skip_all)]
+    #[instrument(level = "debug", skip_all)]
     fn merge_pkg_groups(
         low_priority: &PkgGroups,
         high_priority: &PkgGroups,
@@ -376,7 +376,7 @@ impl ShallowMerger {
         Ok((PkgGroups(merged), warnings))
     }
 
-    #[instrument(skip_all)]
+    #[instrument(level = "debug", skip_all)]
     fn merge_containerize(
         low_priority: Option<&Containerize>,
         high_priority: Option<&Containerize>,
