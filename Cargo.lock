@@ -1723,6 +1723,7 @@ dependencies = [
  "thiserror 2.0.18",
  "time",
  "tracing",
+ "tracing-subscriber",
  "url",
  "uuid",
 ]

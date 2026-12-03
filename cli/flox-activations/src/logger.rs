@@ -94,7 +94,9 @@ pub fn init_executive_logger(
 
     // The sentry layer is safe to add unconditionally - it checks for an active
     // Sentry client at span capture time and is a no-op when none exists.
-    let sentry_layer = sentry::integrations::tracing::layer().enable_span_attributes();
+    let sentry_layer = sentry::integrations::tracing::layer()
+        .span_filter(flox_core::sentry::sentry_span_filter)
+        .enable_span_attributes();
 
     tracing_subscriber::registry()
         .with(file_layer)

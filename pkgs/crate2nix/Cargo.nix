@@ -5915,6 +5915,11 @@ rec {
             name = "temp-env";
             packageId = "temp-env";
           }
+          {
+            name = "tracing-subscriber";
+            packageId = "tracing-subscriber";
+            features = [ "env-filter" ];
+          }
         ];
         features = {
           "default" = [ "proc_status" ];
