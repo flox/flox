@@ -420,7 +420,8 @@ pub fn build_catalog_pkg_from_source(
 
     let _span = info_span!(
         "build_catalog_pkg_from_source",
-        progress = format!("Building '{attr_path}' from source{reason}")
+        progress = format!("Building '{attr_path}' from source{reason}"),
+        print_when_non_interactive = true
     )
     .entered();
 

@@ -13,7 +13,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Registry, filter};
 
 use crate::commands::Verbosity;
-use crate::utils::init::logger::indicatif::PROGRESS_TAG;
+use crate::utils::init::logger::indicatif::{PRINT_WHEN_NON_INTERACTIVE_TAG, PROGRESS_TAG};
 use crate::utils::message::stderr_supports_color;
 use crate::utils::metrics::MetricsLayer;
 
@@ -134,6 +134,8 @@ pub fn create_registry_and_filter_reload_handle() -> (
     debug!("Initializing logger (how are you seeing this?)");
 
     let (progress_layer, writer) = indicatif::progress_layer();
+    let progress_message_layer =
+        indicatif::spinners_hidden().then(indicatif::progress_message_layer);
     // The first time this layer is set it establishes an upper boundary for `log` verbosity.
     // If you try to `modify` this layer later, `log` will not accept any higher verbosity events.
     //
@@ -179,7 +181,7 @@ pub fn create_registry_and_filter_reload_handle() -> (
     // so that spans are still printed but we don't repeat the messages.
     // That is using the `FilteredFormatFields` utility from `tracing_indicative`,
     // which is a visitor implementation that just drops fields based on a filter function,
-    // here: a test for the field name "progress".
+    // here: a test for the names of the fields that control progress output.
     let log_layer = tracing_subscriber::fmt::layer()
         .with_writer(writer.clone())
         .with_ansi(use_colors)
@@ -188,7 +190,9 @@ pub fn create_registry_and_filter_reload_handle() -> (
         .with_ansi_sanitization(false)
         .with_timer(DeltaTimer::new(use_colors))
         .map_fmt_fields(|format| {
-            FilteredFormatFields::new(format, |field| field.name() != PROGRESS_TAG)
+            FilteredFormatFields::new(format, |field| {
+                ![PROGRESS_TAG, PRINT_WHEN_NON_INTERACTIVE_TAG].contains(&field.name())
+            })
         })
         .with_filter(filter::filter_fn(|meta| {
             !meta.target().starts_with("flox::utils::message")
@@ -209,6 +213,7 @@ pub fn create_registry_and_filter_reload_handle() -> (
     let registry = tracing_subscriber::registry()
         .with(combined_log_layer)
         .with(progress_layer)
+        .with(progress_message_layer)
         .with(metrics_layer)
         .with(sentry_layer);
 
@@ -219,47 +224,71 @@ pub fn create_registry_and_filter_reload_handle() -> (
 mod indicatif {
     use std::fmt::{self, Display, Write};
 
-    use indicatif::{ProgressState, ProgressStyle};
-    use tracing::Subscriber;
+    use indicatif::{ProgressDrawTarget, ProgressState, ProgressStyle};
     use tracing::field::{Field, Visit};
+    use tracing::span::{Attributes, Id};
+    use tracing::{Metadata, Subscriber, info};
     use tracing_indicatif::IndicatifWriter;
     use tracing_subscriber::field::RecordFields;
     use tracing_subscriber::fmt::FormatFields;
     use tracing_subscriber::fmt::format::Writer;
-    use tracing_subscriber::layer::Layer;
+    use tracing_subscriber::layer::{Context, Layer};
     use tracing_subscriber::registry;
 
     pub(super) const PROGRESS_TAG: &str = "progress";
+    /// Prints the progress of a span as a message when spinners are hidden, so
+    /// that, for example, agents and CI logs show what is taking so long.
+    ///
+    /// The message is read when the span is created, so it has to be set then
+    /// rather than recorded later.
+    ///
+    /// Only set this on spans that are very likely to be slow.
+    /// Printing quick ones adds noise to scripts, and breaks those that merge
+    /// stderr into stdout.
+    pub(super) const PRINT_WHEN_NON_INTERACTIVE_TAG: &str = "print_when_non_interactive";
+    /// Under `flox::utils::message` so the message layer shows it.
+    const PROGRESS_MESSAGE_TARGET: &str = "flox::utils::message::progress";
+
+    #[derive(Clone, Debug, Default)]
+    struct ProgressVisitor {
+        message: Option<String>,
+        print_when_non_interactive: bool,
+    }
+    impl Display for ProgressVisitor {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            if let Some(message) = &self.message {
+                write!(f, "{message}")
+            } else {
+                write!(f, "👻 How can you see me?")
+            }
+        }
+    }
+    impl Visit for ProgressVisitor {
+        fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+            self.record_str(field, &format!("{:?}", value));
+        }
+
+        fn record_bool(&mut self, field: &Field, value: bool) {
+            if field.name() == PRINT_WHEN_NON_INTERACTIVE_TAG {
+                self.print_when_non_interactive = value;
+            }
+        }
+
+        fn record_str(&mut self, field: &Field, value: &str) {
+            if field.name() == PROGRESS_TAG {
+                self.message = Some(value.to_string());
+            }
+        }
+    }
+
+    fn has_progress(meta: &Metadata<'_>) -> bool {
+        meta.fields().field(PROGRESS_TAG).is_some()
+    }
 
     pub fn progress_layer<S>() -> (impl tracing_subscriber::Layer<S>, IndicatifWriter)
     where
         S: Subscriber + for<'span> registry::LookupSpan<'span> + 'static,
     {
-        #[derive(Debug, Default)]
-        struct Visitor {
-            message: Option<String>,
-        }
-        impl Display for Visitor {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                if let Some(message) = &self.message {
-                    write!(f, "{message}")
-                } else {
-                    write!(f, "👻 How can you see me?")
-                }
-            }
-        }
-        impl Visit for Visitor {
-            fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
-                self.record_str(field, &format!("{:?}", value));
-            }
-
-            fn record_str(&mut self, field: &Field, value: &str) {
-                if field.name() == PROGRESS_TAG {
-                    self.message = Some(value.to_string());
-                }
-            }
-        }
-
         struct Formatter;
         impl<'writer> FormatFields<'writer> for Formatter {
             /// Format the provided `fields` to the provided [`Writer`], returning a result.
@@ -268,7 +297,7 @@ mod indicatif {
                 mut writer: Writer<'writer>,
                 fields: R,
             ) -> fmt::Result {
-                let mut visitor = Visitor::default();
+                let mut visitor = ProgressVisitor::default();
                 fields.record(&mut visitor);
 
                 write!(&mut writer, "{visitor}")?;
@@ -299,13 +328,112 @@ mod indicatif {
 
         let writer = layer.get_stderr_writer();
 
-        let filtered = layer.with_filter(tracing_subscriber::filter::FilterFn::new(|meta| {
-            meta.fields()
-                .iter()
-                .any(|field| field.name() == PROGRESS_TAG)
-        }));
+        let filtered = layer.with_filter(tracing_subscriber::filter::FilterFn::new(has_progress));
 
         (filtered, writer)
+    }
+
+    /// Whether indicatif hides spinners, e.g. because stderr isn't a terminal.
+    pub fn spinners_hidden() -> bool {
+        ProgressDrawTarget::stderr().is_hidden()
+    }
+
+    /// Progress text of a span that has not been entered yet.
+    #[derive(Clone, Debug)]
+    struct PendingProgress(String);
+
+    /// Prints progress marked with [PRINT_WHEN_NON_INTERACTIVE_TAG] as a message
+    /// when its span is first entered.
+    #[derive(Clone, Debug)]
+    struct ProgressMessageLayer;
+
+    impl<S> Layer<S> for ProgressMessageLayer
+    where
+        S: Subscriber + for<'span> registry::LookupSpan<'span>,
+    {
+        fn on_new_span(&self, attrs: &Attributes<'_>, id: &Id, ctx: Context<'_, S>) {
+            let mut visitor = ProgressVisitor::default();
+            attrs.record(&mut visitor);
+            if !visitor.print_when_non_interactive {
+                return;
+            }
+            if let (Some(message), Some(span)) = (visitor.message, ctx.span(id)) {
+                span.extensions_mut().insert(PendingProgress(message));
+            }
+        }
+
+        fn on_enter(&self, id: &Id, ctx: Context<'_, S>) {
+            // Async spans are entered on every poll, so the text is removed.
+            // Bound separately to release the lock on the extensions,
+            // which the layers that handle the event need.
+            let pending = ctx
+                .span(id)
+                .and_then(|span| span.extensions_mut().remove::<PendingProgress>());
+
+            if let Some(PendingProgress(message)) = pending {
+                info!(target: PROGRESS_MESSAGE_TARGET, "{message}");
+            }
+        }
+    }
+
+    pub fn progress_message_layer<S>() -> impl Layer<S>
+    where
+        S: Subscriber + for<'span> registry::LookupSpan<'span>,
+    {
+        ProgressMessageLayer.with_filter(tracing_subscriber::filter::FilterFn::new(has_progress))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use flox_rust_sdk::utils::logging::test_helpers::CollectingWriter;
+        use tracing::info_span;
+        use tracing_subscriber::Layer;
+        use tracing_subscriber::filter::filter_fn;
+        use tracing_subscriber::layer::SubscriberExt;
+
+        use super::{PROGRESS_MESSAGE_TARGET, progress_message_layer};
+
+        #[test]
+        fn prints_marked_progress_once_per_span() {
+            let writer = CollectingWriter::default();
+            let message_layer = tracing_subscriber::fmt::layer()
+                .with_writer(writer.clone())
+                .compact()
+                .without_time()
+                .with_level(false)
+                .with_target(false)
+                .with_filter(filter_fn(|meta| meta.target() == PROGRESS_MESSAGE_TARGET));
+            let subscriber = tracing_subscriber::registry()
+                .with(message_layer)
+                .with(progress_message_layer());
+
+            tracing::subscriber::with_default(subscriber, || {
+                let outer = info_span!(
+                    "outer",
+                    progress = "Outer",
+                    print_when_non_interactive = true
+                );
+                let unmarked = info_span!("unmarked", progress = "Unmarked");
+                outer.in_scope(|| {
+                    unmarked.in_scope(|| {
+                        info_span!(
+                            "inner",
+                            progress = format!("Inner {}", 1),
+                            print_when_non_interactive = true
+                        )
+                        .in_scope(|| {});
+                    })
+                });
+                outer.in_scope(|| {});
+                let _never_entered = info_span!(
+                    "never_entered",
+                    progress = "Never entered",
+                    print_when_non_interactive = true
+                );
+            });
+
+            assert_eq!(writer.to_string(), "Outer\nInner 1\n");
+        }
     }
 }
 // endregion: indicatif
