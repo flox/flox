@@ -135,7 +135,11 @@ impl ActivateArgs {
         if let Some(project) = &context.project_ctx
             && !project.services_to_start.is_empty()
         {
-            start_services_with_new_process_compose(&context.activation_state_dir, project)?;
+            start_services_with_new_process_compose(
+                &context.activation_state_dir,
+                project,
+                &start_id,
+            )?;
         }
 
         attach(
