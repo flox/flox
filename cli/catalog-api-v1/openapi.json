@@ -290,7 +290,7 @@
           "catalog"
         ],
         "summary": "Resolve a list of Package Groups",
-        "description": "Resolves a list of package groups, each being a list of package descriptors.\n\nRequired Body:\n- **groups**: An object with an `items` array of PackageGroups to resolve.\n\nOptional Query Parameters:\n- **candidate_pages**: Number of additional candidate pages to return\n  (default: 0)\n\nReturns:\n- **ResolvedPackageGroups**: An object with an `items` array of\n  `ResolvedPackageGroup` items.\n\nResolution Rules:\n- Each `PackageGroup` is resolved independently.\n- Each page that has packages meeting all descriptors in the group is\n  returned.\n- The latest complete page includes full package details.\n- Additional candidate pages are returned without full details.\n\nStability:\n- A group that resolves at one stability, its own or the realm default,\n  and fails with a `version_not_found` or\n  `attr_path_not_found.not_on_current_stability` message carries two more\n  context keys on that message: `stability`, the stability it resolved at,\n  and `available_stabilities`, the comma-separated stabilities, strictest\n  first, with a build the descriptor accepts. It is empty when no\n  stability has one.\n\nPackageDescriptor Fields:\n- **install_id**: [required] Reference identifier for the package in the\n  manifest. Used for error messages and result correlation.\n- **attr_path**: [required] The nix attribute path to match exactly.\n- **systems**: [required] List of systems to resolve for (e.g.,\n  x86_64-linux).\n- **version**: [optional] Version constraint. Can be a literal version or\n  semver constraint. Packages whose version cannot be parsed as semver are\n  excluded when using semver constraints.\n- **derivation**: [optional] Specific derivation path to match.\n- **allow_pre_releases**: [optional] Include pre-release versions when using\n  semver constraints (default: False).\n- **allow_broken**: [optional] Include packages marked as broken\n  (default: False).\n- **allow_unfree**: [optional] Include packages with unfree licenses\n  (default: True).\n- **allow_insecure**: [optional] Include packages marked as insecure\n  (default: False).\n- **allowed_licenses**: [optional] List of acceptable license identifiers.\n- **allow_missing_builds**: [optional] Include packages without confirmed\n  build artifacts (default: False). If resolution fails with this\n  constraint, it may be relaxed with a warning message.",
+        "description": "Resolves a list of package groups, each being a list of package descriptors.\n\nRequired Body:\n- **groups**: An object with an `items` array of PackageGroups to resolve.\n\nOptional Query Parameters:\n- **candidate_pages**: Number of additional candidate pages to return\n  (default: 0)\n\nReturns:\n- **ResolvedPackageGroups**: An object with an `items` array of\n  `ResolvedPackageGroup` items.\n\nResolution Rules:\n- Each `PackageGroup` is resolved independently.\n- Each page that has packages meeting all descriptors in the group is\n  returned.\n- The latest complete page includes full package details.\n- Additional candidate pages are returned without full details.\n\nStability:\n- A group that resolves at one stability, its own or the realm default,\n  and fails with a `version_not_found` or\n  `attr_path_not_found.not_on_current_stability` message carries two more\n  context keys on that message: `stability`, the stability it resolved at,\n  and `available_stabilities`, the comma-separated stabilities, strictest\n  first, with a build the descriptor accepts. It is empty when no\n  stability has one.\n\nDeprecated Systems:\n- A request naming a system this realm has deprecated is refused without\n  resolving anything: every group comes back without a page, carrying one\n  error-level `general` message that names the deprecated systems.\n\nPackageDescriptor Fields:\n- **install_id**: [required] Reference identifier for the package in the\n  manifest. Used for error messages and result correlation.\n- **attr_path**: [required] The nix attribute path to match exactly.\n- **systems**: [required] List of systems to resolve for (e.g.,\n  x86_64-linux).\n- **version**: [optional] Version constraint. Can be a literal version or\n  semver constraint. Packages whose version cannot be parsed as semver are\n  excluded when using semver constraints.\n- **derivation**: [optional] Specific derivation path to match.\n- **allow_pre_releases**: [optional] Include pre-release versions when using\n  semver constraints (default: False).\n- **allow_broken**: [optional] Include packages marked as broken\n  (default: False).\n- **allow_unfree**: [optional] Include packages with unfree licenses\n  (default: True).\n- **allow_insecure**: [optional] Include packages marked as insecure\n  (default: False).\n- **allowed_licenses**: [optional] List of acceptable license identifiers.\n- **allow_missing_builds**: [optional] Include packages without confirmed\n  build artifacts (default: False). If resolution fails with this\n  constraint, it may be relaxed with a warning message.",
         "operationId": "resolve_api_v1_catalog_resolve_post",
         "security": [
           {
@@ -1368,7 +1368,7 @@
           "catalogs"
         ],
         "summary": "Submit a build of a particular package",
-        "description": "Create or update a build of a package\n\nPath Parameters:\n- **catalog_name**: The name of the catalog\n- **package_name**: The name of the package\nBody Content:\n- **PackageBuild**: The build info to submit\n\nReturns:\n- **PackageBuildResponse**",
+        "description": "Create or update a build of a package\n\nPath Parameters:\n- **catalog_name**: The name of the catalog\n- **package_name**: The name of the package\nBody Content:\n- **PackageBuildWithNarInfo**: The build info to submit\n\nReturns:\n- **PackageBuildResponse**",
         "operationId": "create_package_build_api_v1_catalog_catalogs__catalog_name__packages__package_name__builds_post",
         "security": [
           {
@@ -1482,7 +1482,7 @@
           "catalogs"
         ],
         "summary": "Update a build of a particular package",
-        "description": "Create or update a build of a package\n\nPath Parameters:\n- **catalog_name**: The name of the catalog\n- **package_name**: The name of the package\nBody Content:\n- **PackageBuild**: The build info to submit\n\nReturns:\n- **PackageBuildResponse**",
+        "description": "Create or update a build of a package\n\nPath Parameters:\n- **catalog_name**: The name of the catalog\n- **package_name**: The name of the package\nBody Content:\n- **PackageBuildWithNarInfo**: The build info to submit\n\nReturns:\n- **PackageBuildResponse**",
         "operationId": "create_package_build_api_v1_catalog_catalogs__catalog_name__packages__package_name__builds_put",
         "security": [
           {
@@ -2661,6 +2661,33 @@
         ],
         "title": "BaseCatalogInfo"
       },
+      "BuildCoordinate": {
+        "properties": {
+          "src_rev_count": {
+            "type": "integer",
+            "title": "Src Rev Count",
+            "description": "Revision count of the source the package was built from."
+          },
+          "catalog_inputs_index": {
+            "type": "integer",
+            "title": "Catalog Inputs Index",
+            "description": "Index of the catalog-inputs closure the package was built against: 0 for none, then 1 and up for each distinct closure. Also 0 when no index was recorded for the closure, as for a legacy-mode publish."
+          },
+          "base_rev_count": {
+            "type": "integer",
+            "title": "Base Rev Count",
+            "description": "Revision count of the base catalog the package was built against."
+          }
+        },
+        "type": "object",
+        "required": [
+          "src_rev_count",
+          "catalog_inputs_index",
+          "base_rev_count"
+        ],
+        "title": "BuildCoordinate",
+        "description": "Build coordinate `<src_rev_count>.<catalog_inputs_index>.<base_rev_count>`.\n\nCompare coordinates part by part, as numbers. Compared as text,\n`10.0.1078696` sorts before `9.0.1078696`."
+      },
       "BuildInputsLookupRequest": {
         "properties": {
           "stability": {
@@ -3270,7 +3297,7 @@
           "environment_owner"
         ],
         "title": "EnvironmentSbomRequest",
-        "description": "Request body for environment SBOM endpoint.\n\nThe environment SBOM endpoint generates a Software Bill of Materials\nfor a Flox environment by analyzing its lockfile and dependencies.\n\nAttributes:\n    lockfile: The environment's lockfile dictionary (v0 or v1 format)\n    system: Target system architecture (e.g., \"x86_64-linux\", \"aarch64-darwin\")\n    environment_name: Name of the environment (for informational purposes in SBOM)\n    environment_owner: Owner of the environment (for informational purposes in SBOM)\n    generation: Optional generation number (for informational purposes in SBOM)"
+        "description": "Request body for environment SBOM endpoint.\n\nThe environment SBOM endpoint generates a Software Bill of Materials\nfor a Flox environment by analyzing its lockfile and dependencies.\n\nAttributes:\n    lockfile: The environment's lockfile dictionary (version 1 format)\n    system: Target system architecture (e.g., \"x86_64-linux\", \"aarch64-darwin\")\n    environment_name: Name of the environment (for informational purposes in SBOM)\n    environment_owner: Owner of the environment (for informational purposes in SBOM)\n    generation: Optional generation number (for informational purposes in SBOM)"
       },
       "ErrorResponse": {
         "properties": {
@@ -3742,132 +3769,11 @@
         ],
         "title": "PackageArchiveResponse"
       },
-      "PackageBuild": {
-        "properties": {
-          "url": {
-            "type": "string",
-            "title": "Url"
-          },
-          "rev": {
-            "type": "string",
-            "title": "Rev"
-          },
-          "rev_count": {
-            "type": "integer",
-            "title": "Rev Count"
-          },
-          "rev_date": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Rev Date"
-          },
-          "locked_base_catalog_url": {
-            "title": "Locked Base Catalog Url",
-            "nullable": true,
-            "type": "string"
-          },
-          "base_catalog_rev_date": {
-            "title": "Base Catalog Rev Date",
-            "nullable": true,
-            "type": "string",
-            "format": "date-time"
-          },
-          "base_catalog_rev_count": {
-            "title": "Base Catalog Rev Count",
-            "nullable": true,
-            "type": "integer"
-          },
-          "derivation": {
-            "$ref": "#/components/schemas/PackageDerivation"
-          },
-          "cache_uri": {
-            "title": "Cache Uri",
-            "nullable": true,
-            "type": "string"
-          },
-          "ref": {
-            "title": "Ref",
-            "nullable": true,
-            "type": "string"
-          },
-          "dot_flox_dir": {
-            "type": "string",
-            "title": "Dot Flox Dir",
-            "default": ".flox"
-          },
-          "build_type": {
-            "nullable": true,
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/BuildType"
-              }
-            ]
-          },
-          "allow_lineage_change": {
-            "type": "boolean",
-            "title": "Allow Lineage Change",
-            "description": "Allow this publish to replace the package's registered source repository or ref.",
-            "default": false
-          },
-          "expected_registered_source": {
-            "description": "With `allow_lineage_change`, replace the registration only while it still equals this source.",
-            "nullable": true,
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/RegisteredSource"
-              }
-            ]
-          }
-        },
-        "type": "object",
-        "required": [
-          "url",
-          "rev",
-          "rev_count",
-          "rev_date",
-          "derivation"
-        ],
-        "title": "PackageBuild",
-        "example": {
-          "base_catalog_rev_count": 11000,
-          "base_catalog_rev_date": "2021-08-15T00:00:00Z",
-          "derivation": {
-            "broken": false,
-            "description": "A command line tool for transferring files with URL syntax",
-            "drv_path": "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-curl-8.5.0.drv",
-            "license": "curl",
-            "name": "curl-8.5.0",
-            "outputs": [
-              {
-                "name": "out",
-                "store_path": "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-curl-8.5.0"
-              },
-              {
-                "name": "man",
-                "store_path": "/nix/store/cccccccccccccccccccccccccccccccc-curl-8.5.0-man"
-              }
-            ],
-            "outputs_to_install": [
-              "out",
-              "man"
-            ],
-            "pname": "curl",
-            "system": "x86_64-linux",
-            "unfree": false,
-            "version": "8.5.0"
-          },
-          "locked_base_catalog_url": "https://github.com/flox/nixpkgs?rev=99dc8785f6a0adac95f5e2ab05cc2e1bf666d172",
-          "rev": "99dc8785f6a0adac95f5e2ab05cc2e1bf666d172",
-          "rev_count": 12345,
-          "rev_date": "2021-09-01T00:00:00Z",
-          "url": "https://github.com/org/example"
-        }
-      },
       "PackageBuildList": {
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/PackageBuild"
+              "$ref": "#/components/schemas/PackageBuildWithStabilities"
             },
             "type": "array",
             "title": "Items"
@@ -3922,20 +3828,9 @@
             "title": "Rev Date"
           },
           "locked_base_catalog_url": {
-            "title": "Locked Base Catalog Url",
-            "nullable": true,
-            "type": "string"
-          },
-          "base_catalog_rev_date": {
-            "title": "Base Catalog Rev Date",
-            "nullable": true,
             "type": "string",
-            "format": "date-time"
-          },
-          "base_catalog_rev_count": {
-            "title": "Base Catalog Rev Count",
-            "nullable": true,
-            "type": "integer"
+            "minLength": 1,
+            "title": "Locked Base Catalog Url"
           },
           "derivation": {
             "$ref": "#/components/schemas/PackageDerivation"
@@ -4037,12 +3932,12 @@
           "rev",
           "rev_count",
           "rev_date",
+          "locked_base_catalog_url",
           "derivation"
         ],
         "title": "PackageBuildWithNarInfo",
+        "description": "The publish request body. Undeclared fields are ignored.",
         "example": {
-          "base_catalog_rev_count": 11000,
-          "base_catalog_rev_date": "2021-08-15T00:00:00Z",
           "derivation": {
             "broken": false,
             "description": "A command line tool for transferring files with URL syntax",
@@ -4095,20 +3990,9 @@
             "title": "Rev Date"
           },
           "locked_base_catalog_url": {
-            "title": "Locked Base Catalog Url",
-            "nullable": true,
-            "type": "string"
-          },
-          "base_catalog_rev_date": {
-            "title": "Base Catalog Rev Date",
-            "nullable": true,
             "type": "string",
-            "format": "date-time"
-          },
-          "base_catalog_rev_count": {
-            "title": "Base Catalog Rev Count",
-            "nullable": true,
-            "type": "integer"
+            "minLength": 1,
+            "title": "Locked Base Catalog Url"
           },
           "derivation": {
             "$ref": "#/components/schemas/PackageDerivationResponse"
@@ -4136,20 +4020,31 @@
               }
             ]
           },
-          "allow_lineage_change": {
-            "type": "boolean",
-            "title": "Allow Lineage Change",
-            "description": "Allow this publish to replace the package's registered source repository or ref.",
-            "default": false
+          "base_catalog_rev_date": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Base Catalog Rev Date"
           },
-          "expected_registered_source": {
-            "description": "With `allow_lineage_change`, replace the registration only while it still equals this source.",
+          "base_catalog_rev_count": {
+            "title": "Base Catalog Rev Count",
             "nullable": true,
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/RegisteredSource"
-              }
-            ]
+            "type": "integer"
+          },
+          "build_coordinate": {
+            "$ref": "#/components/schemas/BuildCoordinate"
+          },
+          "source_is_base_catalog": {
+            "type": "boolean",
+            "title": "Source Is Base Catalog",
+            "description": "Whether the build's source revision is its base catalog revision, as for nixpkgs builds and variants such as `flox-cuda`. Clients that show a coordinate to people show only its base part for such a build."
+          },
+          "stabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Stabilities",
+            "description": "Stabilities of the build's base catalog page, strictest first."
           }
         },
         "type": "object",
@@ -4158,12 +4053,21 @@
           "rev",
           "rev_count",
           "rev_date",
-          "derivation"
+          "locked_base_catalog_url",
+          "derivation",
+          "base_catalog_rev_date",
+          "build_coordinate",
+          "source_is_base_catalog"
         ],
         "title": "PackageBuildWithSizes",
         "example": {
-          "base_catalog_rev_count": 11000,
+          "base_catalog_rev_count": 1078696,
           "base_catalog_rev_date": "2021-08-15T00:00:00Z",
+          "build_coordinate": {
+            "base_rev_count": 1078696,
+            "catalog_inputs_index": 0,
+            "src_rev_count": 12345
+          },
           "derivation": {
             "broken": false,
             "description": "A command line tool for transferring files with URL syntax",
@@ -4193,6 +4097,139 @@
           "rev": "99dc8785f6a0adac95f5e2ab05cc2e1bf666d172",
           "rev_count": 12345,
           "rev_date": "2021-09-01T00:00:00Z",
+          "source_is_base_catalog": false,
+          "url": "https://github.com/org/example"
+        }
+      },
+      "PackageBuildWithStabilities": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "rev": {
+            "type": "string",
+            "title": "Rev"
+          },
+          "rev_count": {
+            "type": "integer",
+            "title": "Rev Count"
+          },
+          "rev_date": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Rev Date"
+          },
+          "locked_base_catalog_url": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Locked Base Catalog Url"
+          },
+          "derivation": {
+            "$ref": "#/components/schemas/PackageDerivation"
+          },
+          "cache_uri": {
+            "title": "Cache Uri",
+            "nullable": true,
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "nullable": true,
+            "type": "string"
+          },
+          "dot_flox_dir": {
+            "type": "string",
+            "title": "Dot Flox Dir",
+            "default": ".flox"
+          },
+          "build_type": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BuildType"
+              }
+            ]
+          },
+          "base_catalog_rev_date": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Base Catalog Rev Date"
+          },
+          "base_catalog_rev_count": {
+            "title": "Base Catalog Rev Count",
+            "nullable": true,
+            "type": "integer"
+          },
+          "build_coordinate": {
+            "$ref": "#/components/schemas/BuildCoordinate"
+          },
+          "source_is_base_catalog": {
+            "type": "boolean",
+            "title": "Source Is Base Catalog",
+            "description": "Whether the build's source revision is its base catalog revision, as for nixpkgs builds and variants such as `flox-cuda`. Clients that show a coordinate to people show only its base part for such a build."
+          },
+          "stabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Stabilities",
+            "description": "Stabilities of the build's base catalog page, strictest first."
+          }
+        },
+        "type": "object",
+        "required": [
+          "url",
+          "rev",
+          "rev_count",
+          "rev_date",
+          "locked_base_catalog_url",
+          "derivation",
+          "base_catalog_rev_date",
+          "build_coordinate",
+          "source_is_base_catalog"
+        ],
+        "title": "PackageBuildWithStabilities",
+        "description": "A build as the builds endpoints return it, with its stabilities.",
+        "example": {
+          "base_catalog_rev_count": 1078696,
+          "base_catalog_rev_date": "2021-08-15T00:00:00Z",
+          "build_coordinate": {
+            "base_rev_count": 1078696,
+            "catalog_inputs_index": 0,
+            "src_rev_count": 12345
+          },
+          "derivation": {
+            "broken": false,
+            "description": "A command line tool for transferring files with URL syntax",
+            "drv_path": "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-curl-8.5.0.drv",
+            "license": "curl",
+            "name": "curl-8.5.0",
+            "outputs": [
+              {
+                "name": "out",
+                "store_path": "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-curl-8.5.0"
+              },
+              {
+                "name": "man",
+                "store_path": "/nix/store/cccccccccccccccccccccccccccccccc-curl-8.5.0-man"
+              }
+            ],
+            "outputs_to_install": [
+              "out",
+              "man"
+            ],
+            "pname": "curl",
+            "system": "x86_64-linux",
+            "unfree": false,
+            "version": "8.5.0"
+          },
+          "locked_base_catalog_url": "https://github.com/flox/nixpkgs?rev=99dc8785f6a0adac95f5e2ab05cc2e1bf666d172",
+          "rev": "99dc8785f6a0adac95f5e2ab05cc2e1bf666d172",
+          "rev_count": 12345,
+          "rev_date": "2021-09-01T00:00:00Z",
+          "source_is_base_catalog": false,
           "url": "https://github.com/org/example"
         }
       },
