@@ -937,13 +937,14 @@ impl LockManifest {
         client: &impl floxhub_client::CatalogClientTrait,
         installable_locker: &impl InstallableLocker,
     ) -> Result<Vec<LockedPackage>, ResolveError> {
-        let catalog_groups = Self::collect_resolution_package_groups(manifest, seed_lockfile)?;
+        let catalog_groups =
+            Self::collect_resolution_package_groups(manifest, seed_lockfile)?.collect::<Vec<_>>();
         let (mut already_locked_packages, groups_to_lock) =
-            Self::split_fully_locked_groups(catalog_groups, seed_lockfile)?;
+            Self::split_fully_locked_groups(catalog_groups.clone(), seed_lockfile)?;
 
-        let flake_installables = Self::collect_flake_installables(manifest);
+        let flake_installables = Self::collect_flake_installables(manifest).collect::<Vec<_>>();
         let (already_locked_installables, installables_to_lock) =
-            Self::split_locked_flake_installables(flake_installables, seed_lockfile)?;
+            Self::split_locked_flake_installables(flake_installables.clone(), seed_lockfile)?;
 
         // Store paths are locked by definition
         let locked_store_paths = Self::collect_store_paths(manifest)
@@ -1020,14 +1021,57 @@ impl LockManifest {
             &manifest.options.allow,
         )?;
 
+        let ordered_catalog_packages = Self::order_locked_packages(
+            already_locked_packages.into_iter().chain(locked_packages),
+            catalog_groups
+                .iter()
+                .flat_map(|group| &group.descriptors)
+                .flat_map(|descriptor| {
+                    descriptor
+                        .systems
+                        .iter()
+                        .map(move |system| (descriptor.install_id.clone(), system.to_string()))
+                }),
+        );
+
+        let ordered_flake_packages = Self::order_locked_packages(
+            already_locked_installables
+                .into_iter()
+                .chain(locked_installables),
+            flake_installables
+                .iter()
+                .map(|installable| (installable.install_id.clone(), installable.system.clone())),
+        );
+
         Ok([
             locked_store_paths,
-            already_locked_packages,
-            locked_packages,
-            already_locked_installables,
-            locked_installables,
+            ordered_catalog_packages,
+            ordered_flake_packages,
         ]
         .concat())
+    }
+
+    /// Order locked packages to match the `(install_id, system)` sequence derived
+    /// from the manifest, keeping duplicates or unmatched remainders in a
+    /// deterministic order.
+    fn order_locked_packages(
+        packages: impl IntoIterator<Item = LockedPackage>,
+        expected_order: impl IntoIterator<Item = (String, System)>,
+    ) -> Vec<LockedPackage> {
+        let mut order_index = HashMap::new();
+        for (idx, key) in expected_order.into_iter().enumerate() {
+            order_index.entry(key).or_insert(idx);
+        }
+
+        let mut ordered: Vec<_> = packages.into_iter().collect();
+        ordered.sort_by_cached_key(|pkg| {
+            let key = (pkg.install_id().to_string(), pkg.system().clone());
+            match order_index.get(&key) {
+                Some(&idx) => (idx, None),
+                None => (usize::MAX, Some(key)),
+            }
+        });
+        ordered
     }
 
     /// Explain a failed resolve request that set a stability the Flox Catalog
@@ -6563,5 +6607,233 @@ mod tests {
 
         assert_eq!(found, vec![]);
         assert_eq!(*client.last_candidate_pages.lock().unwrap(), None);
+    }
+
+    fn resolved_pkg_info(
+        install_id: &str,
+        pkg_path: &str,
+        system: PackageSystem,
+    ) -> PackageResolutionInfo {
+        let timestamp = chrono::DateTime::parse_from_rfc3339("2021-08-31T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::offset::Utc);
+        PackageResolutionInfo {
+            catalog: None,
+            attr_path: pkg_path.to_string(),
+            pkg_path: pkg_path.to_string(),
+            broken: Some(false),
+            derivation: format!("derivation-{install_id}-{system}"),
+            description: None,
+            insecure: Some(false),
+            install_id: install_id.to_string(),
+            license: None,
+            locked_url: "locked_url".to_string(),
+            name: pkg_path.to_string(),
+            outputs: PackageOutputs(vec![]),
+            outputs_to_install: None,
+            pname: pkg_path.to_string(),
+            rev: "rev".to_string(),
+            rev_count: 1,
+            rev_date: timestamp,
+            scrape_date: Some(timestamp),
+            stabilities: None,
+            unfree: Some(false),
+            version: "1.0.0".to_string(),
+            system,
+            cache_uri: None,
+            missing_builds: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn resolve_manifest_preserves_catalog_order_across_partial_and_consecutive_locks() {
+        let (alpha_iid, alpha_descriptor, _) = fake_catalog_package_lock("alpha", Some("group_a"));
+        let mut alpha_catalog_desc = alpha_descriptor.unwrap_catalog_descriptor().unwrap();
+        alpha_catalog_desc.systems = Some(vec![
+            PackageSystem::X8664Linux.to_string(),
+            PackageSystem::Aarch64Darwin.to_string(),
+        ]);
+
+        let (beta_iid, beta_descriptor, beta_locked) =
+            fake_catalog_package_lock("beta", Some("group_b"));
+
+        let mut manifest = ManifestLatest::default();
+        manifest.options.systems = Some(vec![
+            PackageSystem::X8664Linux.to_string(),
+            PackageSystem::Aarch64Darwin.to_string(),
+        ]);
+        manifest
+            .install
+            .inner_mut()
+            .insert(alpha_iid.clone(), alpha_catalog_desc.clone().into());
+        manifest
+            .install
+            .inner_mut()
+            .insert(beta_iid.clone(), beta_descriptor);
+
+        // Seed only `group_b` (`beta`), leaving `group_a` (`alpha`) unlocked.
+        let seed_lockfile = Lockfile {
+            version: Version::<1>,
+            manifest: manifest.as_typed_only(),
+            packages: vec![beta_locked.clone().into()],
+            compose: None,
+        };
+
+        // Return `alpha` systems out of sorted order from the mock catalog.
+        let alpha_x86_linux = resolved_pkg_info(&alpha_iid, "alpha", PackageSystem::X8664Linux);
+        let alpha_aarch64_darwin =
+            resolved_pkg_info(&alpha_iid, "alpha", PackageSystem::Aarch64Darwin);
+        let resolved_groups = vec![ResolvedPackageGroup {
+            name: "group_a".to_string(),
+            msgs: vec![],
+            page: Some(CatalogPage {
+                page: 1,
+                complete: true,
+                url: "url".to_string(),
+                packages: Some(vec![alpha_x86_linux.clone(), alpha_aarch64_darwin.clone()]),
+                msgs: vec![],
+            }),
+            candidate_pages: vec![],
+        }];
+        let mut client = MockClient::new();
+        reset_mocks(&mut client, vec![Response::Resolve(resolved_groups)]);
+
+        let expected: Vec<LockedPackage> = vec![
+            LockedPackageCatalog::from_parts(alpha_aarch64_darwin, alpha_catalog_desc.clone())
+                .into(),
+            LockedPackageCatalog::from_parts(alpha_x86_linux, alpha_catalog_desc).into(),
+            beta_locked.into(),
+        ];
+
+        let first_lock = LockManifest::resolve_manifest(
+            &manifest,
+            Some(&seed_lockfile),
+            &client,
+            &InstallableLockerMock::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(first_lock, expected);
+
+        let relock_seed = Lockfile {
+            version: Version::<1>,
+            manifest: manifest.as_typed_only(),
+            packages: first_lock.clone(),
+            compose: None,
+        };
+        let second_lock = LockManifest::resolve_manifest(
+            &manifest,
+            Some(&relock_seed),
+            &MockClient::new(),
+            &InstallableLockerMock::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(second_lock, first_lock);
+    }
+
+    #[tokio::test]
+    async fn resolve_manifest_preserves_flake_order_across_partial_and_consecutive_locks() {
+        let (alpha_iid, alpha_descriptor, alpha_locked) = fake_flake_installable_lock("alpha");
+        let (beta_iid, beta_descriptor, beta_locked) = fake_flake_installable_lock("beta");
+        let (gamma_iid, gamma_descriptor, gamma_locked) = fake_store_path_lock("gamma");
+
+        let mut manifest = ManifestLatest::default();
+        manifest.options.systems = Some(vec![PackageSystem::Aarch64Darwin.to_string()]);
+        manifest
+            .install
+            .inner_mut()
+            .insert(alpha_iid, alpha_descriptor.into());
+        manifest
+            .install
+            .inner_mut()
+            .insert(beta_iid, beta_descriptor.into());
+        manifest
+            .install
+            .inner_mut()
+            .insert(gamma_iid, gamma_descriptor.into());
+
+        // Seed only `beta`, leaving `alpha` unlocked.
+        let seed_lockfile = Lockfile {
+            version: Version::<1>,
+            manifest: manifest.as_typed_only(),
+            packages: vec![beta_locked.clone().into()],
+            compose: None,
+        };
+
+        let locker_mock = InstallableLockerMock::new();
+        locker_mock.push_lock_result(Ok(alpha_locked.locked_installable.clone()));
+
+        let expected: Vec<LockedPackage> =
+            vec![gamma_locked.into(), alpha_locked.into(), beta_locked.into()];
+
+        let first_lock = LockManifest::resolve_manifest(
+            &manifest,
+            Some(&seed_lockfile),
+            &MockClient::new(),
+            &locker_mock,
+        )
+        .await
+        .unwrap();
+        assert_eq!(first_lock, expected);
+
+        let relock_seed = Lockfile {
+            version: Version::<1>,
+            manifest: manifest.as_typed_only(),
+            packages: first_lock.clone(),
+            compose: None,
+        };
+        let second_lock = LockManifest::resolve_manifest(
+            &manifest,
+            Some(&relock_seed),
+            &MockClient::new(),
+            &InstallableLockerMock::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(second_lock, first_lock);
+    }
+
+    #[test]
+    fn order_locked_packages_keeps_duplicates_and_unmatched_deterministic() {
+        let (_, _, mut alpha_dup_1) = fake_catalog_package_lock("alpha", None);
+        alpha_dup_1.derivation = "drv-1".to_string();
+        let (_, _, mut alpha_dup_2) = fake_catalog_package_lock("alpha", None);
+        alpha_dup_2.derivation = "drv-2".to_string();
+        let (_, _, beta) = fake_catalog_package_lock("beta", None);
+        let (_, _, extra_z) = fake_catalog_package_lock("extra_z", None);
+        let (_, _, extra_a) = fake_catalog_package_lock("extra_a", None);
+
+        let alpha_dup_1: LockedPackage = alpha_dup_1.into();
+        let alpha_dup_2: LockedPackage = alpha_dup_2.into();
+        let beta: LockedPackage = beta.into();
+        let extra_z: LockedPackage = extra_z.into();
+        let extra_a: LockedPackage = extra_a.into();
+
+        let expected_order = vec![
+            (beta.install_id().to_string(), beta.system().clone()),
+            (
+                alpha_dup_1.install_id().to_string(),
+                alpha_dup_1.system().clone(),
+            ),
+            (
+                alpha_dup_1.install_id().to_string(),
+                alpha_dup_1.system().clone(),
+            ),
+        ];
+
+        let ordered = LockManifest::order_locked_packages(
+            vec![
+                extra_z.clone(),
+                alpha_dup_1.clone(),
+                beta.clone(),
+                extra_a.clone(),
+                alpha_dup_2.clone(),
+            ],
+            expected_order,
+        );
+
+        let expected = vec![beta, alpha_dup_1, alpha_dup_2, extra_a, extra_z];
+        assert_eq!(ordered, expected);
     }
 }
