@@ -1,0 +1,16 @@
+schema-version = "1.16.0"
+
+[services.gated]
+command = '''
+echo $$ > "$PWD/gated.pid"
+exec sleep infinity
+'''
+# Keep shutdown pending until the test releases it, including on assertion failure.
+shutdown.command = '''
+while [ ! -e "$PWD/release-shutdown" ]; do sleep 0.1; done
+kill "$(cat "$PWD/gated.pid")"
+'''
+shutdown.timeout-seconds = 60
+
+[services.other]
+command = "sleep infinity"
