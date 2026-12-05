@@ -151,12 +151,22 @@ pub enum PublishError {
     /// The FloxHub credential, which renews upload credentials, would
     /// expire before the upload is estimated to finish.
     #[error(
-        "FloxHub login expires in {expires_in_minutes} minutes, before this upload may finish.\nOn a slow connection the upload may take up to {upload_minutes} minutes.\nRun 'flox auth login' to start a new login, then publish again."
+        "FloxHub login {}.\nOn a slow connection the upload may take up to {upload_minutes} minutes.\nRun 'flox auth login' to start a new login, then publish again.",
+        login_expiry(*.expires_in_minutes)
     )]
     TokenExpiresDuringUpload {
         expires_in_minutes: i64,
         upload_minutes: i64,
     },
+}
+
+/// How [PublishError::TokenExpiresDuringUpload] says when the login runs out.
+fn login_expiry(minutes: i64) -> String {
+    match minutes {
+        ..=0 => "has expired, and this upload needs it until it finishes".to_string(),
+        1 => "expires in 1 minute, before this upload may finish".to_string(),
+        n => format!("expires in {n} minutes, before this upload may finish"),
+    }
 }
 
 /// Whether a publish may replace the package's registered source.
