@@ -1219,9 +1219,11 @@ impl InternalCommands {
             InternalCommands::ServicesSocket(args) => args.handle(flox).await?,
             InternalCommands::HookEnv(args) => args.handle(config, flox).await?,
             InternalCommands::SendTelemetry(args) => args.handle(config, flox).await?,
-            // Dispatched from `main` before startup; see `FloxArgs::publish_credentials`.
-            InternalCommands::PublishCredentials(args) => {
-                args.run();
+            // Dispatched from `main` before the async runtime starts; see
+            // `FloxArgs::publish_credentials`. `run` starts a runtime of its
+            // own, which would panic here, inside this one.
+            InternalCommands::PublishCredentials(_) => {
+                unreachable!("publish-credentials is handled in main() before the runtime starts")
             },
         }
         Ok(())
