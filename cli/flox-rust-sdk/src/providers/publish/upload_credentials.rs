@@ -648,6 +648,30 @@ mod tests {
     }
 
     #[test]
+    fn publish_refusal_says_one_minute_and_expired() {
+        let fifteen_gb = 15 * 1000 * 1000 * 1000;
+        let first_line = |expires_at| {
+            check_token_outlives_upload(Some(expires_at), t0(), fifteen_gb)
+                .unwrap_err()
+                .to_string()
+                .lines()
+                .next()
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(
+            [
+                first_line(t0() + Duration::minutes(1)),
+                first_line(t0() - Duration::minutes(5)),
+            ],
+            [
+                "FloxHub login expires in 1 minute, before this upload may finish.",
+                "FloxHub login has expired, and this upload needs it until it finishes.",
+            ]
+        );
+    }
+
+    #[test]
     fn token_outliving_upload_is_accepted() {
         let results = [
             check_token_outlives_upload(None, t0(), u64::MAX).is_ok(),
