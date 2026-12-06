@@ -809,10 +809,10 @@ jobs:
     # `nix-build` succeeding is the only precondition, exactly as before, and a
     # skipped `nix-build` (fork PR) still skips this job.
     #
-    # Also skipped outright on push to main; already run in the merge queue.
-    # See `nix-plugins-dev` for why a job-level skip is safe here specifically
-    # for the `push` event.
-    if: ${{ !cancelled() && needs.nix-build.result == 'success' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    # On push to main only the Linux legs do work: they save the sticky
+    # disks (only main may, see "Mount Nix store"). The darwin legs were
+    # already tested in the merge queue and skip their steps there.
+    if: ${{ !cancelled() && needs.nix-build.result == 'success' }}
 
     strategy:
       fail-fast: false
@@ -864,14 +864,13 @@ jobs:
         with:
           key: "${{ github.repository }}-nix-${{ github.job }}-${{ runner.arch }}-${{ matrix.test-tags == 'containerize' && 'containerize' || 'cli' }}"
           path: "/nix"
-          # This job is skipped on push to main, so the merge queue, which
-          # tests what is about to become main, saves the snapshot instead.
-          # PR runs only read it.
-          commit: "${{ startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/') }}"
+          # Only main saves, which Blacksmith's branch protection for sticky
+          # disks enforces too. PR and merge-queue runs only read it.
+          commit: "${{ github.ref == 'refs/heads/main' }}"
 
       # Only where the snapshot is saved, see above.
       - name: "Verify Nix store"
-        if: ${{ matrix.local && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/') && needs.scope.outputs.heavy != 'false' }}
+        if: ${{ matrix.local && github.ref == 'refs/heads/main' && needs.scope.outputs.heavy != 'false' }}
         run: ".github/scripts/verify-nix-store.sh"
 
       - name: "Setup upterm session"
@@ -883,7 +882,7 @@ jobs:
           wait-timeout-minutes: 15
 
       - name: "Setup"
-        if: ${{ needs.scope.outputs.heavy != 'false' }}
+        if: ${{ needs.scope.outputs.heavy != 'false' && (matrix.local || github.event_name != 'push') }}
         uses: "./.github/actions/common-setup"
         with:
           GITHUB_ACCESS_TOKEN: "${{ secrets.MANAGED_FLOXBOT_GITHUB_ACCESS_TOKEN_REPO_SCOPE }}"
@@ -939,7 +938,7 @@ jobs:
 
       - name: "Run Bats Tests (./#flox-cli-tests)"
         timeout-minutes: 30
-        if: ${{ needs.scope.outputs.heavy != 'false' }}
+        if: ${{ needs.scope.outputs.heavy != 'false' && (matrix.local || github.event_name != 'push') }}
         env:
           MATRIX_SYSTEM: ${{ matrix.system }}
           MATRIX_TEST_TAGS: ${{ matrix.test-tags }}
@@ -965,7 +964,7 @@ jobs:
           fi
 
       # The sticky-disk post step must unmount /nix to commit the snapshot.
-      # On the merge queue, the only place that saves, first trim the store
+      # On main, the only place that saves, first trim the store
       # once it is 75% full: build outputs aren't GC roots, so a full GC
       # would empty it, and nothing else bounds its size. Then stop the
       # nix-daemon and whatever the tests left running from /nix (services,
@@ -973,7 +972,7 @@ jobs:
       - name: "Release /nix for sticky disk commit"
         if: ${{ always() && matrix.local && needs.scope.outputs.heavy != 'false' }}
         run: |
-          if [ "${{ startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/') }}" = true ]; then
+          if [ "${{ github.ref == 'refs/heads/main' }}" = true ]; then
             read -r size used < <(df -B1 --output=size,used /nix | tail -1)
             if [ "$used" -gt $(( size * 75 / 100 )) ]; then
               sudo /nix/var/nix/profiles/default/bin/nix-store --gc \
