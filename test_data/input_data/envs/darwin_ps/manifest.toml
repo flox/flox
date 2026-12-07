@@ -4,4 +4,4 @@ version = 1
 darwin_ps.pkg-path = "darwin.ps"
 
 [options]
-systems = ["aarch64-darwin", "x86_64-darwin"] 
+systems = ["aarch64-darwin"]

@@ -426,13 +426,13 @@ mod tests {
         // - gnumake: all systems
         //     - outputs: info, man, out, (debug, on *-linux)
         //     - oti: man, out
-        // - clang: *-darwin
+        // - clang: aarch64-darwin
         //     - outputs: out
         //     - oti: out
-        // - cctools: *-darwin
+        // - cctools: aarch64-darwin
         //     - outputs: dev, gas, libtool, man, out
         //     - oti: man, out
-        // - libcxx: *-darwin
+        // - libcxx: aarch64-darwin
         //     - outputs: dev, out
         //     - oti: out
         // - gcc: *-linux
@@ -460,42 +460,42 @@ mod tests {
             .iter()
             .find(|p| p.install_id.as_str() == "nodejs")
             .unwrap();
-        assert_eq!(nodejs.locked.len(), 4);
+        assert_eq!(nodejs.locked.len(), 3);
 
         let python3 = collected
             .catalog
             .iter()
             .find(|p| p.install_id.as_str() == "python3")
             .unwrap();
-        assert_eq!(python3.locked.len(), 4);
+        assert_eq!(python3.locked.len(), 3);
 
         let gnumake = collected
             .catalog
             .iter()
             .find(|p| p.install_id.as_str() == "make")
             .unwrap();
-        assert_eq!(gnumake.locked.len(), 4);
+        assert_eq!(gnumake.locked.len(), 3);
 
         let clang = collected
             .catalog
             .iter()
             .find(|p| p.install_id.as_str() == "clang")
             .unwrap();
-        assert_eq!(clang.locked.len(), 2);
+        assert_eq!(clang.locked.len(), 1);
 
         let cctools = collected
             .catalog
             .iter()
             .find(|p| p.install_id.as_str() == "cctools")
             .unwrap();
-        assert_eq!(cctools.locked.len(), 2);
+        assert_eq!(cctools.locked.len(), 1);
 
         let libcxx = collected
             .catalog
             .iter()
             .find(|p| p.install_id.as_str() == "libcxx")
             .unwrap();
-        assert_eq!(libcxx.locked.len(), 2);
+        assert_eq!(libcxx.locked.len(), 1);
 
         let gcc = collected
             .catalog
