@@ -3,12 +3,17 @@ name: Apply label to new issues and PRs
 on:
   issues:
     types: [opened]
-  pull_request_target:
+  pull_request:
     types: [opened]
   workflow_dispatch: # Allows manual triggering of the workflow
 
 jobs:
   add-label:
+    # Fork and Dependabot PRs get a read-only token, so labeling would fail.
+    if: |
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.user.login != 'dependabot[bot]')
     runs-on: "blacksmith-2vcpu-ubuntu-2404"
     permissions:
       pull-requests: write
