@@ -840,30 +840,6 @@ define JSON_VERSION_TO_COMMAND_jq =
   )
 endef
 
-# Prints a build's version.file, followed by the path it resolves to, when that
-# path lies outside the git repository containing the environment. Prints
-# nothing for any other version, and for a file inside the repository. A
-# relative path is resolved against the directory make runs in, which is the
-# directory containing the environment. Outside a git repository, that
-# directory is the boundary instead.
-define versionFileOutsideRepo =
-$(shell $(_jq) -r --arg pname "$(1)" \
-    '(.manifest.build[$$pname].version | objects | .file) // empty' \
-    $(MANIFEST_LOCK) | \
-  while IFS= read -r file; do \
-    root="$$($(_git) rev-parse --show-toplevel 2>/dev/null || $(_pwd))"; \
-    root="$$($(_realpath) -- "$$root")"; \
-    resolved="$$($(_realpath) -m -- "$$file")"; \
-    [ "$${resolved#"$$root/"}" != "$$resolved" ] || \
-      printf '%s (resolves to %s)' "$$file" "$$resolved"; \
-  done)
-endef
-
-define checkVersionFile =
-$(if $(call versionFileOutsideRepo,$(1)), \
-  $(error version.file of build $(1) must be inside the git repository containing the environment: $(call versionFileOutsideRepo,$(1))))
-endef
-
 # Select the build mode based on the manifest's "sandbox" setting:
 #
 #   pure                 -> nix_sandbox : the build runs inside the real Nix
@@ -890,7 +866,6 @@ $(foreach build,$(MANIFEST_BUILDS), \
   $(eval _sandbox_allow = $(shell \
     $(_jq) -r '(.manifest.build."$(_pname)"."sandbox-allow" // []) | join(" ") | @sh' $(MANIFEST_LOCK))) \
   $(eval _version = $(if $(filter $(_pname),$(BUILT_PACKAGES)), \
-    $(call checkVersionFile,$(_pname)) \
     $(shell $(shell \
       $(_jq) -r --arg pname "$(_pname)" '$(strip $(JSON_VERSION_TO_COMMAND_jq))' $(MANIFEST_LOCK))))) \
   $(if $(filter pure,$(_sandbox)), \
