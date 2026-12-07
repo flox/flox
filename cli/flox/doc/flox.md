@@ -56,7 +56,7 @@ These completions are installed alongside Flox.
 ## Use environments
 
 `activate`
-:   Enter the environment. Run `flox deactivate` to leave.
+:   Enter the environment, run `flox deactivate` to leave.
 
 `develop`
 :   Enter a development shell for a Nix expression build.
@@ -87,7 +87,7 @@ These completions are installed alongside Flox.
 :   List packages installed in an environment.
 
 `edit`
-:   Edit the declarative environment configuration file.
+:   Edit declarative environment configuration file.
 
 `include`
 :   Compose environments together.
@@ -99,7 +99,7 @@ These completions are installed alongside Flox.
 :   Uninstall installed packages from an environment.
 
 `generations`
-:   Manage version history for environments pushed to FloxHub.
+:   Version control for environments pushed to FloxHub.
 
 ## Share with others
 
@@ -121,13 +121,13 @@ These completions are installed alongside Flox.
 ## Administration
 
 `auth`
-:   Manage FloxHub authentication.
+:   FloxHub authentication commands.
 
 `config`
 :   View and set configuration options.
 
 `gc`
-:   Run garbage collection for deleted environments.
+:   Garbage collects any data for deleted environments.
 
 # ENVIRONMENT VARIABLES
 
