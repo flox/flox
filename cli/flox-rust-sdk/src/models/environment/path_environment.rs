@@ -863,6 +863,45 @@ pub mod tests {
         assert!(actual.path.is_absolute());
     }
 
+    #[test]
+    fn install_and_uninstall_update_activation_links() {
+        let (flox, _temp_dir) = flox_instance();
+        let mut env = new_path_environment(&flox, &with_latest_schema(""));
+        let package = PackageToInstall::parse(&flox.system, env!("GIT_PKG")).unwrap();
+        let uninstall = UninstallSpec::parse(package.id()).unwrap();
+        let packages = [package];
+
+        // The rendered_env_links() accessor can rebuild the environment and repair stale links.
+        let links = env.rendered_env_links.clone();
+        let assert_targets = |outputs: &BuildEnvOutputs| {
+            assert_eq!(
+                (
+                    fs::read_link(links.dev.as_path()).unwrap(),
+                    fs::read_link(links.run.as_path()).unwrap(),
+                ),
+                (outputs.dev.to_path_buf(), outputs.run.to_path_buf()),
+            );
+        };
+
+        let installed = env
+            .install(&packages, &flox)
+            .unwrap()
+            .built_environments
+            .unwrap();
+        assert_targets(&installed);
+
+        let repeated = env.install(&packages, &flox).unwrap();
+        assert_eq!(repeated.built_environments, None);
+        assert_targets(&installed);
+
+        let uninstalled = env
+            .uninstall(vec![uninstall], &flox)
+            .unwrap()
+            .built_environment_store_paths
+            .unwrap();
+        assert_targets(&uninstalled);
+    }
+
     /// Write a manifest file with invalid toml to ensure we can catch
     #[test]
     fn cache_activation_path() {
