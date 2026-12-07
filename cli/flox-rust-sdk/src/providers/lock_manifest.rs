@@ -3250,7 +3250,7 @@ mod tests {
                 ps.pkg-path = "darwin.ps"
 
                 [options]
-                systems = [ "x86_64-darwin", "aarch64-linux" ]
+                systems = [ "aarch64-darwin", "aarch64-linux" ]
             "#},
             None,
         )
@@ -3295,7 +3295,7 @@ mod tests {
                 ps.pkg-path = "darwin.ps"
 
                 [options]
-                systems = [ "x86_64-darwin", "aarch64-linux" ]
+                systems = [ "aarch64-darwin", "aarch64-linux" ]
             "#},
             None,
         )
@@ -3328,9 +3328,8 @@ mod tests {
         }
     }
 
-    /// Test the server generated message is passed through for systems not on same page
     #[tokio::test]
-    async fn locking_message_is_passed_through_for_systems_not_on_same_page() {
+    async fn locking_reports_partial_system_availability() {
         let manifest = Manifest::parse_and_migrate(
             indoc! {r#"
                 version = 1
@@ -3339,7 +3338,7 @@ mod tests {
                 ps.pkg-path = "darwin.ps"
 
                 [options]
-                systems = [ "x86_64-darwin", "aarch64-linux" ]
+                systems = [ "aarch64-darwin", "aarch64-linux" ]
             "#},
             None,
         )
@@ -3360,7 +3359,7 @@ mod tests {
                 package 'darwin.ps' not available for
                     - aarch64-linux
                   but it is available for
-                    - x86_64-darwin
+                    - aarch64-darwin
 
                 For more on managing system-specific packages, visit the documentation:
                 https://flox.dev/docs/tutorials/multi-arch-environments/#handling-unsupported-packages"});

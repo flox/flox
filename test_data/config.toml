@@ -266,7 +266,7 @@ ignore_cmd_errors = true # build will fail on linux, that's fine
 [resolve.darwin_ps]
 pre_cmd = '''
     flox init
-    tomlq --in-place --toml-output '.options.systems = [ "x86_64-darwin" ]' .flox/env/manifest.toml
+    tomlq --in-place --toml-output '.options.systems = [ "aarch64-darwin" ]' .flox/env/manifest.toml
 '''
 cmd = "flox install darwin.ps"
 ignore_cmd_errors = true # build will fail on linux, that's fine
@@ -276,7 +276,7 @@ pre_cmd = '''
     flox init
 '''
 cmd = '''
-    tomlq --in-place --toml-output '.options.systems = [ "x86_64-darwin", "aarch64-linux" ]' .flox/env/manifest.toml
+    tomlq --in-place --toml-output '.options.systems = [ "aarch64-darwin", "aarch64-linux" ]' .flox/env/manifest.toml
     flox install darwin.ps
 '''
 ignore_cmd_errors = true # build will fail on linux, that's fine
@@ -291,7 +291,7 @@ pre_cmd = '''
     flox init
 '''
 cmd = '''
-    tomlq --in-place --toml-output '.options.systems = [ "x86_64-darwin", "aarch64-linux" ]' .flox/env/manifest.toml
+    tomlq --in-place --toml-output '.options.systems = [ "aarch64-darwin", "aarch64-linux" ]' .flox/env/manifest.toml
     flox install darwin.ps
 '''
 ignore_cmd_errors = true # build will fail on linux, that's fine
@@ -319,7 +319,7 @@ pre_cmd = '''
     flox init
 '''
 cmd = '''
-    tomlq --in-place --toml-output '.options.systems = [ "x86_64-darwin", "aarch64-linux" ]' .flox/env/manifest.toml
+    tomlq --in-place --toml-output '.options.systems = [ "aarch64-darwin", "aarch64-linux" ]' .flox/env/manifest.toml
     flox install darwin.ps
 '''
 ignore_cmd_errors = true # build will fail on linux, that's fine
@@ -503,8 +503,7 @@ post_cmd = '''
 '''
 
 
-# Install a specific version of Node that doesn't exist on x86_64-darwin
-# so we get "constraints too tight" as a resolution message
+# Request a Node version unavailable on aarch64-darwin.
 [resolve.old_node]
 pre_cmd = "flox init"
 cmd = "flox install nodejs@14.16.1"
@@ -1007,7 +1006,7 @@ skip_if_output_exists = "envs/hello"
 pre_cmd = '''
     flox init
     tomlq --in-place --toml-output \
-        '.options.systems = [ "aarch64-darwin", "aarch64-linux", "x86_64-darwin", "x86_64-linux" ]' \
+        '.options.systems = [ "aarch64-darwin", "aarch64-linux", "x86_64-linux" ]' \
         .flox/env/manifest.toml
 '''
 cmd = "flox install hello"

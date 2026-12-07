@@ -1125,7 +1125,6 @@ mod tests {
         assert!(backup.exists());
     }
 
-    #[ignore = "resolve/darwin_ps_all.yaml and resolve/bpftrace.yaml request x86_64-darwin; re-record them with 'just gen-data'"]
     #[tokio::test(flavor = "multi_thread")]
     async fn warns_about_incomplete_system_availability() {
         let (mut flox, tempdir) = flox_instance();

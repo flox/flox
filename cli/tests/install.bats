@@ -162,7 +162,6 @@ EOF
 
 @test "'flox install' overrides install ID with '-i'" {
   export _FLOX_USE_CATALOG_MOCK="$GENERATED_DATA/envs/hello_as_greeting/hello_as_greeting.yaml"
-  skip "envs/hello_as_greeting requests x86_64-darwin; re-record it with 'just gen-data'"
   run "$FLOX_BIN" init
   assert_success
   run "$FLOX_BIN" install -i greeting hello
@@ -173,7 +172,6 @@ EOF
 
 @test "'flox install' overrides install ID with '--id'" {
   export _FLOX_USE_CATALOG_MOCK="$GENERATED_DATA/envs/hello_as_greeting/hello_as_greeting.yaml"
-  skip "envs/hello_as_greeting requests x86_64-darwin; re-record it with 'just gen-data'"
   run "$FLOX_BIN" init
   assert_success
   run "$FLOX_BIN" install --id greeting hello
@@ -367,7 +365,6 @@ EOF
 
 # bats test_tags=install:single-not-on-all-systems
 @test "resolution fixup: package not available on all systems installs with looser constraints" {
-  skip "resolve/bpftrace.yaml requests x86_64-darwin; re-record it with 'just gen-data'"
   "$FLOX_BIN" init
 
   _FLOX_USE_CATALOG_MOCK="$GENERATED_DATA/resolve/bpftrace.yaml" \
