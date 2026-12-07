@@ -142,14 +142,10 @@ impl JsonSchema for RemoteEnvironmentRef {
 
 #[derive(Error, Debug)]
 pub enum RemoteEnvironmentRefError {
-    #[error(
-        "Name '{0}' is invalid.\nEnvironment names may only contain alphanumeric characters, '.', '_', and '-'."
-    )]
+    #[error("Name '{0}' is invalid.\nEnvironment names must not contain spaces or '/'.")]
     InvalidName(String),
 
-    #[error(
-        "Owner '{0}' is invalid.\nEnvironment owners may only contain alphanumeric characters, '.', '_', and '-'."
-    )]
+    #[error("Owner '{0}' is invalid.\nEnvironment owners must not contain spaces or '/'.")]
     InvalidOwner(String),
 }
 
