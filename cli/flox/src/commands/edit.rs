@@ -484,7 +484,7 @@ impl Edit {
 
         let status = command.status().context("editor command failed")?;
         if !status.success() {
-            bail!("Editor failed with {status}.");
+            bail!("Editor failed with {status}");
         }
 
         let contents = std::fs::read_to_string(path)?;
