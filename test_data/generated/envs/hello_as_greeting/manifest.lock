@@ -14,17 +14,17 @@
     {
       "attr_path": "hello",
       "broken": false,
-      "derivation": "/nix/store/gsnnaglyb9vpvqcgw3i4czy3n892smms-hello-2.12.3.drv",
+      "derivation": "/nix/store/xhs5rcg8mr36c38q1qykfv6qhnds3bvy-hello-2.12.3.drv",
       "description": "Program that produces a familiar, friendly greeting",
       "install_id": "greeting",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=d407951447dcd00442e97087bf374aad70c04cea",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "hello-2.12.3",
       "pname": "hello",
-      "rev": "d407951447dcd00442e97087bf374aad70c04cea",
-      "rev_count": 1027867,
-      "rev_date": "2026-07-05T04:06:12Z",
-      "scrape_date": "2026-07-06T03:13:10.948632Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T05:47:50.029372Z",
       "stabilities": [
         "staging",
         "unstable"
@@ -35,7 +35,7 @@
         "out"
       ],
       "outputs": {
-        "out": "/nix/store/srhnlxadg479lhf3r6ijjc0arsxaimzs-hello-2.12.3"
+        "out": "/nix/store/9wr3gaww7d6rg7dx43qaicpxagmv8x4l-hello-2.12.3"
       },
       "system": "aarch64-darwin",
       "group": "toplevel",
@@ -44,17 +44,17 @@
     {
       "attr_path": "hello",
       "broken": false,
-      "derivation": "/nix/store/izk77azi9bcldnpdw4c62hc637q8xm27-hello-2.12.3.drv",
+      "derivation": "/nix/store/i97ap45g5lnrwkm92zyw3783212znm29-hello-2.12.3.drv",
       "description": "Program that produces a familiar, friendly greeting",
       "install_id": "greeting",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=d407951447dcd00442e97087bf374aad70c04cea",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "hello-2.12.3",
       "pname": "hello",
-      "rev": "d407951447dcd00442e97087bf374aad70c04cea",
-      "rev_count": 1027867,
-      "rev_date": "2026-07-05T04:06:12Z",
-      "scrape_date": "2026-07-06T03:41:41.675900Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T06:15:07.283718Z",
       "stabilities": [
         "staging",
         "unstable"
@@ -65,7 +65,7 @@
         "out"
       ],
       "outputs": {
-        "out": "/nix/store/qpp9968dpkv1c755nk13mrkrzpsvah18-hello-2.12.3"
+        "out": "/nix/store/cwn3i5s0ad1p1rn9ydg1wd3ql0rm2lri-hello-2.12.3"
       },
       "system": "aarch64-linux",
       "group": "toplevel",
@@ -74,17 +74,17 @@
     {
       "attr_path": "hello",
       "broken": false,
-      "derivation": "/nix/store/0j6kpwz4dm9964pssxn1zf5vql05y3fl-hello-2.12.3.drv",
+      "derivation": "/nix/store/rn7g165i9hzzznzrlh53gli2nfzmf97n-hello-2.12.3.drv",
       "description": "Program that produces a familiar, friendly greeting",
       "install_id": "greeting",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=d407951447dcd00442e97087bf374aad70c04cea",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "hello-2.12.3",
       "pname": "hello",
-      "rev": "d407951447dcd00442e97087bf374aad70c04cea",
-      "rev_count": 1027867,
-      "rev_date": "2026-07-05T04:06:12Z",
-      "scrape_date": "2026-07-06T04:40:45.046860Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T06:43:40.217725Z",
       "stabilities": [
         "staging",
         "unstable"
@@ -95,7 +95,7 @@
         "out"
       ],
       "outputs": {
-        "out": "/nix/store/nm7p8wxflggcwxfzayhysq4z6a1wg373-hello-2.12.3"
+        "out": "/nix/store/dcg4mi1h810kl0q5skk995b8nb2idg1g-hello-2.12.3"
       },
       "system": "x86_64-linux",
       "group": "toplevel",

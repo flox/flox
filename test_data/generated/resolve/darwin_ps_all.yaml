@@ -1,37 +1,37 @@
 when:
   path: /api/v1/catalog/resolve
   method: POST
-  body: '{"items":[{"descriptors":[{"allow_broken":null,"allow_insecure":null,"allow_pre_releases":null,"allow_unfree":null,"attr_path":"darwin.ps","install_id":"ps","systems":["aarch64-darwin"]},{"allow_broken":null,"allow_insecure":null,"allow_pre_releases":null,"allow_unfree":null,"attr_path":"darwin.ps","install_id":"ps","systems":["aarch64-linux"]},{"allow_broken":null,"allow_insecure":null,"allow_pre_releases":null,"allow_unfree":null,"attr_path":"darwin.ps","install_id":"ps","systems":["x86_64-darwin"]},{"allow_broken":null,"allow_insecure":null,"allow_pre_releases":null,"allow_unfree":null,"attr_path":"darwin.ps","install_id":"ps","systems":["x86_64-linux"]}],"name":"toplevel"}]}'
+  body: '{"items":[{"descriptors":[{"allow_broken":null,"allow_insecure":null,"allow_pre_releases":null,"allow_unfree":null,"attr_path":"darwin.ps","install_id":"ps","systems":["aarch64-darwin"]},{"allow_broken":null,"allow_insecure":null,"allow_pre_releases":null,"allow_unfree":null,"attr_path":"darwin.ps","install_id":"ps","systems":["aarch64-linux"]},{"allow_broken":null,"allow_insecure":null,"allow_pre_releases":null,"allow_unfree":null,"attr_path":"darwin.ps","install_id":"ps","systems":["x86_64-linux"]}],"name":"toplevel"}]}'
 then:
   status: 200
   header:
   - name: date
-    value: Fri, 20 Nov 2026 12:35:56 GMT
+    value: Mon, 07 Dec 2026 22:10:46 GMT
   - name: content-type
     value: application/json
   - name: content-length
-    value: '1485'
+    value: '1457'
   - name: server
     value: uvicorn
   - name: apigw-requestid
-    value: HI67AirLIAMESZQ=
-  body: '{"items":[{"name":"toplevel","page":null,"candidate_pages":null,"messages":[{"level":"error","type":"attr_path_not_found.not_found_for_all_systems","message":"The package ''darwin.ps'' is not found for all the requested systems, suggest limiting systems to (aarch64-darwin,x86_64-darwin).","context":{"attr_path":"darwin.ps","install_id":"ps","valid_systems":"aarch64-darwin,x86_64-darwin"}},{"level":"trace","type":"resolution_logic","message":"TRACE (GROUP): Group ''toplevel'' could not be resolved with strategy: Stage 1: Only allow missing builds for packages without current locked derivations.","context":{"install_id":"GROUP","message":"Group ''toplevel'' could not be resolved with strategy: Stage 1: Only allow missing builds for packages without current locked derivations."}},{"level":"trace","type":"resolution_logic","message":"TRACE (GROUP): Group ''toplevel'' could not be resolved with strategy: Stage 2: Unlock existing derivations but require known builds.","context":{"install_id":"GROUP","message":"Group ''toplevel'' could not be resolved with strategy: Stage 2: Unlock existing derivations but require known builds."}},{"level":"trace","type":"resolution_logic","message":"TRACE (GROUP): Group ''toplevel'' could not be resolved with strategy: Stage 3: Unlock existing derivations and allow missing builds.","context":{"install_id":"GROUP","message":"Group ''toplevel'' could not be resolved with strategy: Stage 3: Unlock existing derivations and allow missing builds."}}]}]}'
+    value: ICRD_jZJoAMEVgw=
+  body: '{"items":[{"name":"toplevel","page":null,"candidate_pages":null,"messages":[{"level":"error","type":"attr_path_not_found.not_found_for_all_systems","message":"The package ''darwin.ps'' is not found for all the requested systems, suggest limiting systems to (aarch64-darwin).","context":{"attr_path":"darwin.ps","install_id":"ps","valid_systems":"aarch64-darwin"}},{"level":"trace","type":"resolution_logic","message":"TRACE (GROUP): Group ''toplevel'' could not be resolved with strategy: Stage 1: Only allow missing builds for packages without current locked derivations.","context":{"install_id":"GROUP","message":"Group ''toplevel'' could not be resolved with strategy: Stage 1: Only allow missing builds for packages without current locked derivations."}},{"level":"trace","type":"resolution_logic","message":"TRACE (GROUP): Group ''toplevel'' could not be resolved with strategy: Stage 2: Unlock existing derivations but require known builds.","context":{"install_id":"GROUP","message":"Group ''toplevel'' could not be resolved with strategy: Stage 2: Unlock existing derivations but require known builds."}},{"level":"trace","type":"resolution_logic","message":"TRACE (GROUP): Group ''toplevel'' could not be resolved with strategy: Stage 3: Unlock existing derivations and allow missing builds.","context":{"install_id":"GROUP","message":"Group ''toplevel'' could not be resolved with strategy: Stage 3: Unlock existing derivations and allow missing builds."}}]}]}'
 ---
 when:
   path: /api/v1/catalog/resolve
   method: POST
-  body: '{"items":[{"descriptors":[{"allow_broken":null,"allow_insecure":null,"allow_pre_releases":null,"allow_unfree":null,"attr_path":"darwin.ps","install_id":"ps","systems":["aarch64-darwin"]},{"allow_broken":null,"allow_insecure":null,"allow_pre_releases":null,"allow_unfree":null,"attr_path":"darwin.ps","install_id":"ps","systems":["x86_64-darwin"]}],"name":"toplevel"}]}'
+  body: '{"items":[{"descriptors":[{"allow_broken":null,"allow_insecure":null,"allow_pre_releases":null,"allow_unfree":null,"attr_path":"darwin.ps","install_id":"ps","systems":["aarch64-darwin"]}],"name":"toplevel"}]}'
 then:
   status: 200
   header:
   - name: date
-    value: Fri, 20 Nov 2026 12:35:57 GMT
+    value: Mon, 07 Dec 2026 22:10:46 GMT
   - name: content-type
     value: application/json
   - name: content-length
-    value: '2153'
+    value: '1252'
   - name: server
     value: uvicorn
   - name: apigw-requestid
-    value: HI67FhqioAMEaJg=
-  body: '{"items":[{"name":"toplevel","page":{"page":1027867,"url":"","packages":[{"catalog":"nixpkgs","attr_path":"darwin.ps","pkg_path":"darwin.ps","derivation":"/nix/store/gakjjwgi5i86cljxadlhb68a2sacylah-adv_cmds-237.drv","name":"adv_cmds-237","pname":"ps","version":"237","system":"aarch64-darwin","outputs":[{"name":"ps","store_path":"/nix/store/0yymbc54zbfk12miwsx3md3nhalwza4w-adv_cmds-237-ps"},{"name":"man","store_path":"/nix/store/jcg1xxpv9zdmnvkb80snh57q4hnrwi2f-adv_cmds-237-man"},{"name":"out","store_path":"/nix/store/7s80crg2bs2xn1r0w42d1zj9y3d86fgg-adv_cmds-237"}],"outputs_to_install":["man","out"],"description":"Advanced commands package for Darwin","license":"[ APSL-1.0, APSL-2.0 ]","locked_url":"https://github.com/flox/nixpkgs?rev=d407951447dcd00442e97087bf374aad70c04cea","rev":"d407951447dcd00442e97087bf374aad70c04cea","rev_count":1027867,"rev_date":"2026-07-05T04:06:12Z","broken":false,"insecure":false,"unfree":false,"missing_builds":false,"stabilities":["staging","unstable"],"scrape_date":"2026-07-06T03:12:55.383104Z","cache_uri":null,"install_id":"ps"},{"catalog":"nixpkgs","attr_path":"darwin.ps","pkg_path":"darwin.ps","derivation":"/nix/store/1lxwksmv3iqynp7h8r8ig35ggxr4shjk-adv_cmds-237.drv","name":"adv_cmds-237","pname":"ps","version":"237","system":"x86_64-darwin","outputs":[{"name":"ps","store_path":"/nix/store/4kcgncdydqmm6ndj8vw9mi21xrsnnxja-adv_cmds-237-ps"},{"name":"man","store_path":"/nix/store/mdz3vh5n3xfyvqqb16mw5n13qmm2lr7z-adv_cmds-237-man"},{"name":"out","store_path":"/nix/store/0xyh5lfvp82w3pnx1mxm9kjr6qyr7py6-adv_cmds-237"}],"outputs_to_install":["man","out"],"description":"Advanced commands package for Darwin","license":"[ APSL-1.0, APSL-2.0 ]","locked_url":"https://github.com/flox/nixpkgs?rev=d407951447dcd00442e97087bf374aad70c04cea","rev":"d407951447dcd00442e97087bf374aad70c04cea","rev_count":1027867,"rev_date":"2026-07-05T04:06:12Z","broken":false,"insecure":false,"unfree":false,"missing_builds":false,"stabilities":["staging","unstable"],"scrape_date":"2026-07-06T04:09:00.739332Z","cache_uri":null,"install_id":"ps"}],"messages":[],"complete":true},"candidate_pages":null,"messages":[]}]}'
+    value: ICREGhg0IAMEVrw=
+  body: '{"items":[{"name":"toplevel","page":{"page":1133805,"url":"","packages":[{"catalog":"nixpkgs","attr_path":"darwin.ps","pkg_path":"darwin.ps","derivation":"/nix/store/d292qqaxlx6xnz21p9piw5x70iqy3ma6-adv_cmds-237.drv","name":"adv_cmds-237","pname":"ps","version":"237","system":"aarch64-darwin","outputs":[{"name":"ps","store_path":"/nix/store/2167l2ffiyry38kcbg8avn6vwyrr3kv9-adv_cmds-237-ps"},{"name":"man","store_path":"/nix/store/m354jf90hrbqrnjfg6rqj9r3vvjm4zxg-adv_cmds-237-man"},{"name":"out","store_path":"/nix/store/gkn4ml0w55hjd1rh13jb824r499fgsjr-adv_cmds-237"}],"outputs_to_install":["man","out","out"],"description":"Advanced commands package for Darwin","license":"[ APSL-1.0, APSL-2.0, BSD-2-Clause, BSD-2-Clause-Views, BSD-3-Clause, BSD-4-Clause-UC, CDDL-1.0, Public Domain, SMLNJ ]","locked_url":"https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c","rev":"c555305170f8bdcc9d420912c04cdf3d6d61d08c","rev_count":1133805,"rev_date":"2026-12-01T01:18:00Z","broken":false,"insecure":false,"unfree":false,"missing_builds":false,"stabilities":["staging","unstable"],"scrape_date":"2026-12-03T05:47:49.937214Z","cache_uri":null,"install_id":"ps"}],"messages":[],"complete":true},"candidate_pages":null,"messages":[]}]}'
