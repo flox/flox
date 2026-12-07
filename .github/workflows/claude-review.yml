@@ -7,12 +7,6 @@ run-name: >-
 on:
   pull_request:
     types: [opened, reopened, ready_for_review, synchronize]
-  # These lifecycle changes also update approval eligibility. Keep them out of
-  # the assessment-producing pull_request runs so a PR edit cannot obscure
-  # the latest assessment on the same commit.
-  pull_request_target:
-    branches: [main]
-    types: [edited, converted_to_draft]
   # Completing this workflow wakes the approval check for human reviews,
   # including reviews on fork PRs where repository secrets are unavailable.
   pull_request_review:
