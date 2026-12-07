@@ -89,9 +89,8 @@ fn client_options(release_name: &str, sentry_env: String) -> ClientOptions {
         // Enable debug mode when needed
         debug: false,
 
-        // To set a uniform sample rate
-        // https://docs.sentry.io/platforms/rust/performance/
-        traces_sample_rate: 1.0,
+        // Keep error reports and their breadcrumbs without uploading local performance traces.
+        traces_sample_rate: 0.0,
 
         integrations: vec![Arc::new(NoServerName)],
 
@@ -125,6 +124,14 @@ mod tests {
 
     use super::*;
 
+    // These tests exercise transaction handling even when production tracing is off.
+    fn options_with_tracing() -> ClientOptions {
+        ClientOptions {
+            traces_sample_rate: 1.0,
+            ..client_options("flox-test", "test".to_string())
+        }
+    }
+
     /// Report one error event and one transaction with `options`, and return
     /// the `server_name` of every event and every transaction captured.
     fn reported_server_names(options: ClientOptions) -> (Vec<Option<String>>, Vec<Option<String>>) {
@@ -157,7 +164,7 @@ mod tests {
 
     #[test]
     fn stopped_reporting_sends_neither_events_nor_transactions() {
-        let options = sentry::apply_defaults(client_options("flox-test", "test".to_string()));
+        let options = sentry::apply_defaults(options_with_tracing());
         let sent_item_counts = [false, true].map(|stopped| {
             sentry::test::with_captured_envelopes_options(
                 || {
@@ -181,7 +188,7 @@ mod tests {
 
     #[test]
     fn events_and_transactions_omit_hostname() {
-        let options = client_options("flox-test", "test".to_string());
+        let options = options_with_tracing();
 
         // Without NoServerName both reports carry the hostname,
         // so the assertion below can't pass vacuously.
