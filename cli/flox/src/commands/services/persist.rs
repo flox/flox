@@ -162,6 +162,15 @@ fn persist_systemd(
 ) -> Result<()> {
     let systemd_dirs = BaseDirectories::with_prefix("systemd/user");
 
+    // The unit filename is derived from the service name (`<name>.service`),
+    // which is an otherwise-unconstrained manifest map key. Reject names that
+    // are not a single safe path component before writing anything, so manifest
+    // content cannot steer the unit file outside the systemd user unit
+    // directory.
+    for (service_name, _) in &services_to_persist {
+        ensure_safe_unit_name(service_name)?;
+    }
+
     for (service_name, service_descriptor) in services_to_persist {
         let unit_filename = format!("{}.service", service_name);
         let unit_path = systemd_dirs.place_config_file(&unit_filename)?;
@@ -206,4 +215,50 @@ fn persist_systemd(
     message::info("To apply the changes, run: 'systemctl --user daemon-reload'");
 
     Ok(())
+}
+
+/// Reject service names that are not usable as a single, safe unit filename
+/// component.
+///
+/// `persist_systemd` derives the unit filename from the service name
+/// (`<name>.service`). Service names are manifest map keys and are not
+/// otherwise constrained, so a name containing a path separator or a `.`/`..`
+/// component would resolve outside `~/.config/systemd/user/` when the file is
+/// created. Guard the filename here rather than trusting the manifest key.
+fn ensure_safe_unit_name(service_name: &str) -> Result<()> {
+    let is_unsafe = service_name.is_empty()
+        || service_name == "."
+        || service_name == ".."
+        || service_name.chars().any(std::path::is_separator);
+    if is_unsafe {
+        bail!(
+            "Cannot persist service '{service_name}': a service name used as a unit filename must not be empty, '.', '..', or contain a path separator."
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordinary_service_names_are_accepted() {
+        for name in ["web", "my-service", "db_1", ".hidden", "a.b"] {
+            assert!(
+                ensure_safe_unit_name(name).is_ok(),
+                "expected service name {name:?} to be accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn traversing_service_names_are_rejected() {
+        for name in ["", ".", "..", "/abs", "a/b", "../../tmp/evil", "a/../b"] {
+            assert!(
+                ensure_safe_unit_name(name).is_err(),
+                "expected service name {name:?} to be rejected"
+            );
+        }
+    }
 }
