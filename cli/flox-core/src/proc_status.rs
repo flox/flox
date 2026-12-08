@@ -83,24 +83,27 @@ fn read_pid_status_linux(pid: i32) -> ProcStatus {
             return ProcStatus::Dead;
         },
     };
-    // `/proc/{pid}/stat` has space separated values `pid comm state ...`
-    // and we need to extract state
-    if let Some(state) = stat
-        .split_whitespace()
-        .nth(2)
-        .and_then(|chars| chars.as_bytes().first())
-    {
-        match state {
-            b'X' | b'x' => ProcStatus::AboutToBeZombie,
-            b'Z' => ProcStatus::Zombie,
-            _ => ProcStatus::Running,
-        }
+    if let Some(status) = parse_pid_status_linux(&stat) {
+        status
     } else {
         warn!(
             pid,
             "failed to parse /proc/<pid>/stat, treating as not running"
         );
         ProcStatus::Dead
+    }
+}
+
+fn parse_pid_status_linux(stat: &str) -> Option<ProcStatus> {
+    // comm is parenthesized but may itself contain spaces and parentheses.
+    // The remaining fields cannot contain ')', so its last occurrence ends comm.
+    let (_, fields) = stat.rsplit_once(')')?;
+    let state = fields.split_whitespace().next()?;
+    match state.as_bytes() {
+        b"X" | b"x" => Some(ProcStatus::AboutToBeZombie),
+        b"Z" => Some(ProcStatus::Zombie),
+        [_] => Some(ProcStatus::Running),
+        _ => None,
     }
 }
 
@@ -152,4 +155,30 @@ pub fn is_descendant_of(ancestor_pid: i32) -> bool {
         check_pid = parent_pid;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn linux_status_ignores_process_name_contents() {
+        for (stat, expected) in [
+            ("199482 (npm exec ng tes) Z 2765 0", ProcStatus::Zombie),
+            ("123 (worker Z) R 1 0", ProcStatus::Running),
+            ("123 (worker ) task) Z 1 0", ProcStatus::Zombie),
+            ("123 (worker (job)) X 1 0", ProcStatus::AboutToBeZombie),
+            ("123 (worker (task) x 1 0", ProcStatus::AboutToBeZombie),
+            ("123 (worker\njob) S 1 0", ProcStatus::Running),
+        ] {
+            assert_eq!(parse_pid_status_linux(stat), Some(expected), "{stat:?}");
+        }
+    }
+
+    #[test]
+    fn linux_status_rejects_missing_or_malformed_state() {
+        for stat in ["123 (sleep", "123 (sleep)", "123 (sleep) ZZ 1"] {
+            assert_eq!(parse_pid_status_linux(stat), None, "{stat:?}");
+        }
+    }
 }
