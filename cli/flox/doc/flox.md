@@ -42,13 +42,18 @@ These completions are installed alongside Flox.
 
 # COMMANDS
 
-Flox commands are grouped into categories pertaining to local development,
-sharing environments, and administration.
-
-## Local Development Commands
+## Manage environments
 
 `init`
 :   Create an environment in the current directory.
+
+`envs`
+:   Show active and available environments.
+
+`delete`
+:   Delete an environment.
+
+## Use environments
 
 `activate`
 :   Enter the environment, run `flox deactivate` to leave.
@@ -60,7 +65,12 @@ sharing environments, and administration.
 :   Deactivate the current environment.
 
 `run`
-:   Run a command from a Flox Catalog package without installing it.
+:   Run a command from a Flox Catalog package.
+
+`services`
+:   Manage services in an environment.
+
+## Discover packages
 
 `search`
 :   Search for system or library packages to install.
@@ -68,22 +78,36 @@ sharing environments, and administration.
 `show`
 :   Show details about a single package.
 
+## Modify environments
+
 `install`, `i`
 :   Install packages into an environment.
-
-`uninstall`
-:   Uninstall installed packages from an environment.
-
-`edit`
-:   Edit the declarative environment configuration file.
 
 `list`, `l`
 :   List packages installed in an environment.
 
-`delete`
-:   Delete an environment.
+`edit`
+:   Edit declarative environment configuration file.
 
-## Sharing Commands
+`include`
+:   Compose environments together.
+
+`upgrade`
+:   Upgrade packages in an environment.
+
+`uninstall`
+:   Uninstall installed packages from an environment.
+
+`generations`
+:   Version control for environments pushed to FloxHub.
+
+## Share with others
+
+`build`
+:   Build packages for Flox.
+
+`publish`
+:   Publish packages for Flox.
 
 `push`
 :   Send an environment to FloxHub.
@@ -91,19 +115,19 @@ sharing environments, and administration.
 `pull`
 :   Pull an environment from FloxHub.
 
-## Additional Commands
+`containerize`
+:   Containerize an environment.
 
-`update`
-:   Update an environment's base catalog or update the global base catalog.
+## Administration
 
-`upgrade`
-:   Upgrade packages in an environment.
+`auth`
+:   FloxHub authentication commands.
 
 `config`
 :   View and set configuration options.
 
-`auth`
-:   FloxHub authentication commands.
+`gc`
+:   Garbage collects any data for deleted environments.
 
 # ENVIRONMENT VARIABLES
 
@@ -168,19 +192,25 @@ sharing environments, and administration.
 # SEE ALSO
 
 [`flox-init(1)`](./flox-init.md),
+[`flox-envs(1)`](./flox-envs.md),
+[`flox-delete(1)`](./flox-delete.md),
 [`flox-activate(1)`](./flox-activate.md),
 [`flox-develop(1)`](./flox-develop.md),
+[`flox-deactivate(1)`](./flox-deactivate.md),
 [`flox-run(1)`](./flox-run.md),
-[`flox-install(1)`](./flox-install.md),
-[`flox-uninstall(1)`](./flox-uninstall.md),
-[`flox-upgrade(1)`](./flox-upgrade.md),
 [`flox-search(1)`](./flox-search.md),
 [`flox-show(1)`](./flox-show.md),
-[`flox-edit(1)`](./flox-edit.md),
-[`manifest.toml(5)`](./manifest.toml.md),
+[`flox-install(1)`](./flox-install.md),
 [`flox-list(1)`](./flox-list.md),
-[`flox-auth(1)`](./flox-auth.md),
+[`flox-edit(1)`](./flox-edit.md),
+[`flox-upgrade(1)`](./flox-upgrade.md),
+[`flox-uninstall(1)`](./flox-uninstall.md),
+[`flox-build(1)`](./flox-build.md),
+[`flox-publish(1)`](./flox-publish.md),
 [`flox-push(1)`](./flox-push.md),
 [`flox-pull(1)`](./flox-pull.md),
-[`flox-delete(1)`](./flox-delete.md),
-[`flox-config(1)`](./flox-config.md)
+[`flox-containerize(1)`](./flox-containerize.md),
+[`flox-auth(1)`](./flox-auth.md),
+[`flox-config(1)`](./flox-config.md),
+[`flox-gc(1)`](./flox-gc.md),
+[`manifest.toml(5)`](./manifest.toml.md)
