@@ -369,6 +369,10 @@ pub enum ClientSideCatalogStoreConfig {
     },
 }
 
+/// 64 MiB parts: a 20 GB NAR is ~300 parts rather than ~4,000 at the
+/// 5 MiB minimum.
+const MULTIPART_CHUNK_SIZE: u64 = 64 * 1024 * 1024;
+
 impl ClientSideCatalogStoreConfig {
     /// Returns the URL to which a client would upload new artifacts.
     pub fn upload_url(&self) -> Option<Url> {
@@ -516,14 +520,8 @@ impl ClientSideCatalogStoreConfig {
         Ok(())
     }
 
-    /// Upload a single store path to a Catalog Store.
-    #[instrument(skip_all, fields(progress = format!("Uploading '{store_path}'")))]
-    fn upload_store_path(
-        destination_url: &Url,
-        signing_key_path: Option<&Path>,
-        nix_copy_auth: &Option<NixCopyAuth>,
-        store_path: &str,
-    ) -> Result<(), PublishError> {
+    /// The store URL `nix copy` uploads a store path to.
+    fn nix_copy_url(destination_url: &Url, signing_key_path: Option<&Path>) -> Url {
         let mut url_with_query = destination_url.clone();
         let mut query = url_with_query.query_pairs_mut();
         if let Some(key_path) = signing_key_path {
@@ -535,8 +533,26 @@ impl ClientSideCatalogStoreConfig {
         if destination_url.scheme() == "s3" {
             // https://nix.dev/manual/nix/2.24/command-ref/new-cli/nix3-help-stores#store-s3-binary-cache-store-ls-compression
             query.append_pair("ls-compression", "zstd");
+            // S3 refuses a single PUT over 5 GB, and each NAR is one object.
+            // Nix 2.33+ uploads S3 objects through curl and can combine
+            // multipart with the `.ls` compression above.
+            // https://nix.dev/manual/nix/2.35/store/types/s3-binary-cache-store
+            query.append_pair("multipart-upload", "true");
+            query.append_pair("multipart-chunk-size", &MULTIPART_CHUNK_SIZE.to_string());
         }
         drop(query);
+        url_with_query
+    }
+
+    /// Upload a single store path to a Catalog Store.
+    #[instrument(skip_all, fields(progress = format!("Uploading '{store_path}'")))]
+    fn upload_store_path(
+        destination_url: &Url,
+        signing_key_path: Option<&Path>,
+        nix_copy_auth: &Option<NixCopyAuth>,
+        store_path: &str,
+    ) -> Result<(), PublishError> {
+        let url_with_query = Self::nix_copy_url(destination_url, signing_key_path);
 
         let mut copy_command = nix_base_command();
         match nix_copy_auth {
@@ -1616,6 +1632,30 @@ pub mod tests {
     // Matches SourceLineageChanged.details from floxhub#2456.
     const LINEAGE_CHANGE_DETAIL: &str = "test/hello is registered to github.com/org/original (ref main); this publish is from github.com/org/moved (ref release). Retry with allow_lineage_change=true to replace the registered source.";
     const INPUT_LINEAGE_WARNING: &str = "dependency moved to a newer source lineage";
+
+    #[test]
+    fn nix_copy_url_uploads_in_parts_only_to_s3() {
+        let s3 = Url::parse("s3://bucket/prefix?region=us-east-1").unwrap();
+        let https = Url::parse("https://cache.example.com").unwrap();
+        let query = |url: &Url| {
+            ClientSideCatalogStoreConfig::nix_copy_url(url, None)
+                .query_pairs()
+                .map(|(name, value)| format!("{name}={value}"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(query(&s3), [
+            "region=us-east-1",
+            "compression=zstd",
+            "write-nar-listing=true",
+            "ls-compression=zstd",
+            "multipart-upload=true",
+            "multipart-chunk-size=67108864",
+        ]);
+        assert_eq!(query(&https), [
+            "compression=zstd",
+            "write-nar-listing=true"
+        ]);
+    }
 
     /// What the test observed during one publish through `publish_build_with_confirmation`.
     #[derive(Debug, PartialEq)]
