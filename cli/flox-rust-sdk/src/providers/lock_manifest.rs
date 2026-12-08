@@ -302,16 +302,28 @@ fn retired_system_message(setting: &RetiredSystemSetting, include: Option<&str>)
     }
 }
 
-/// An included environment's `manifest` with `options.systems` removed if they
-/// are the systems `flox init` used to write into every manifest.
+/// Drop `merged.options.systems` if it came from an included environment and
+/// is the systems `flox init` used to write into every manifest.
 ///
-/// The composer can't rewrite an included environment's manifest, so its
+/// This runs after the merge, on the merged value, so each include's
+/// `options.systems` keeps the priority it was written with. The composer's
+/// own systems are left alone: [CoreEnvironment::lock] removes those, and an
+/// edit that adds them is an error.
+///
+/// [CoreEnvironment::lock]: crate::models::environment::CoreEnvironment::lock
+///
+/// The composer can't rewrite an included environment's manifest, so the
 /// former default systems are dropped only for the merge, with no message.
-fn include_without_former_default_systems(mut manifest: ManifestLatest) -> ManifestLatest {
-    if is_former_default_systems(manifest.options.systems.as_deref()) {
-        manifest.options.systems = None;
+fn without_included_former_default_systems(
+    mut merged: ManifestLatest,
+    composer: &ManifestLatest,
+) -> ManifestLatest {
+    if composer.options.systems.is_none()
+        && is_former_default_systems(merged.options.systems.as_deref())
+    {
+        merged.options.systems = None;
     }
-    manifest
+    merged
 }
 
 /// Errors that occur during merging a manifest that flox edit can recover from
@@ -958,11 +970,10 @@ impl LockManifest {
         let deps = locked_includes
             .iter()
             .map(|include| {
-                include.manifest.migrate_typed_only(None).map(|manifest| {
-                    let manifest =
-                        include_without_former_default_systems(manifest.as_latest_schema().clone());
-                    (include.name.clone(), manifest)
-                })
+                include
+                    .manifest
+                    .migrate_typed_only(None)
+                    .map(|manifest| (include.name.clone(), manifest.as_latest_schema().clone()))
             })
             .collect::<Result<Vec<_>, _>>()
             .map_err(RecoverableMergeError::Migration)?;
@@ -976,6 +987,7 @@ impl LockManifest {
         let (merged, warnings) = composite
             .merge_all(merger)
             .map_err(RecoverableMergeError::Merge)?;
+        let merged = without_included_former_default_systems(merged, manifest);
 
         // Stitch everything together into a Compose object
         let compose = Compose {
@@ -1015,12 +1027,7 @@ impl LockManifest {
                 include
                     .manifest
                     .migrate_typed_only(None)
-                    .is_ok_and(|manifest| {
-                        let manifest = include_without_former_default_systems(
-                            manifest.as_latest_schema().clone(),
-                        );
-                        setting.is_set_by(&manifest, merged)
-                    })
+                    .is_ok_and(|manifest| setting.is_set_by(manifest.as_latest_schema(), merged))
             })
             .map(|include| include.name.clone());
         Err(ResolveError::RetiredSystem { setting, include })
@@ -2216,7 +2223,7 @@ mod tests {
         fake_store_path_lock,
     };
     use flox_manifest::parsed::common::{DEFAULT_GROUP_NAME, Include, KnownSchemaVersion, Vars};
-    use flox_manifest::parsed::latest::{PackageDescriptorFlake, PkgGroup};
+    use flox_manifest::parsed::latest::{Options, PackageDescriptorFlake, PkgGroup};
     use flox_manifest::raw::test_helpers::{
         empty_test_migrated_manifest,
         mk_test_manifest_from_contents,
@@ -5003,6 +5010,144 @@ mod tests {
             .as_typed_only(),
             "composer should include fields from both indirect child includes"
         )
+    }
+
+    /// The later include takes priority as written, so its former default
+    /// systems replace the earlier include's narrower list and then count as
+    /// unset.
+    #[test]
+    fn merge_manifest_later_include_with_former_default_systems_replaces_earlier_list() {
+        let (flox, tempdir) = flox_instance();
+        let manifest_contents = with_latest_schema(indoc! {r#"
+        [include]
+        environments = [
+          { dir = "lowest_precedence" },
+          { dir = "higher_precedence" }
+        ]
+        "#});
+        let manifest = toml_edit::de::from_str::<ManifestLatest>(&manifest_contents).unwrap();
+
+        // Lock each included environment as it was before x86_64-darwin was
+        // retired, since locking now removes the former default systems.
+        let lowest_precedence_manifest_contents = with_latest_schema(indoc! {r#"
+        [options]
+        systems = ["aarch64-linux", "x86_64-linux"]
+        "#});
+        let lowest_precedence_path = tempdir.path().join("lowest_precedence");
+        std::fs::create_dir(&lowest_precedence_path).unwrap();
+        let lowest_precedence = new_path_environment_in(
+            &flox,
+            &lowest_precedence_manifest_contents,
+            &lowest_precedence_path,
+        );
+        std::fs::write(
+            lowest_precedence.lockfile_path(&flox).unwrap(),
+            crate::utils::serialize_json_with_newline(&Lockfile {
+                manifest: Manifest::parse_toml_typed(&lowest_precedence_manifest_contents)
+                    .unwrap()
+                    .as_typed_only(),
+                ..Default::default()
+            })
+            .unwrap(),
+        )
+        .unwrap();
+
+        let higher_precedence_manifest_contents = with_latest_schema(indoc! {r#"
+        [options]
+        systems = ["aarch64-darwin", "aarch64-linux", "x86_64-darwin", "x86_64-linux"]
+        "#});
+        let higher_precedence_path = tempdir.path().join("higher_precedence");
+        std::fs::create_dir(&higher_precedence_path).unwrap();
+        let higher_precedence = new_path_environment_in(
+            &flox,
+            &higher_precedence_manifest_contents,
+            &higher_precedence_path,
+        );
+        std::fs::write(
+            higher_precedence.lockfile_path(&flox).unwrap(),
+            crate::utils::serialize_json_with_newline(&Lockfile {
+                manifest: Manifest::parse_toml_typed(&higher_precedence_manifest_contents)
+                    .unwrap()
+                    .as_typed_only(),
+                ..Default::default()
+            })
+            .unwrap(),
+        )
+        .unwrap();
+
+        // Merge
+        let (merged, _) = LockManifest::merge_manifest(
+            &flox,
+            &manifest,
+            None,
+            &IncludeFetcher {
+                base_directory: Some(tempdir.path().to_path_buf()),
+            },
+            ManifestMerger::Shallow(ShallowMerger),
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(merged, ManifestLatest::default());
+    }
+
+    /// The composer's own systems take priority over an include's former
+    /// default systems.
+    #[test]
+    fn merge_manifest_composer_systems_override_include_with_former_default_systems() {
+        let (flox, tempdir) = flox_instance();
+        let manifest_contents = with_latest_schema(indoc! {r#"
+        [include]
+        environments = [
+          { dir = "dep1" }
+        ]
+
+        [options]
+        systems = ["aarch64-linux"]
+        "#});
+        let manifest = toml_edit::de::from_str::<ManifestLatest>(&manifest_contents).unwrap();
+
+        // Lock the included environment as it was before x86_64-darwin was
+        // retired, since locking now removes the former default systems.
+        let dep1_manifest_contents = with_latest_schema(indoc! {r#"
+        [options]
+        systems = ["aarch64-darwin", "aarch64-linux", "x86_64-darwin", "x86_64-linux"]
+        "#});
+        let dep1_path = tempdir.path().join("dep1");
+        std::fs::create_dir(&dep1_path).unwrap();
+        let dep1 = new_path_environment_in(&flox, &dep1_manifest_contents, &dep1_path);
+        std::fs::write(
+            dep1.lockfile_path(&flox).unwrap(),
+            crate::utils::serialize_json_with_newline(&Lockfile {
+                manifest: Manifest::parse_toml_typed(&dep1_manifest_contents)
+                    .unwrap()
+                    .as_typed_only(),
+                ..Default::default()
+            })
+            .unwrap(),
+        )
+        .unwrap();
+
+        // Merge
+        let (merged, _) = LockManifest::merge_manifest(
+            &flox,
+            &manifest,
+            None,
+            &IncludeFetcher {
+                base_directory: Some(tempdir.path().to_path_buf()),
+            },
+            ManifestMerger::Shallow(ShallowMerger),
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(merged, ManifestLatest {
+            options: Options {
+                systems: Some(vec!["aarch64-linux".to_string()]),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
     }
 
     /// The message the catalog sends when stability 'lts' has no build of
