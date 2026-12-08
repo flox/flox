@@ -45,7 +45,7 @@ use nef_lock_catalog::{
     UPDATE_CATALOGS_COMMAND,
     scan_package,
 };
-use tracing::{debug, info_span, instrument, warn};
+use tracing::{Instrument, debug, info_span, instrument, warn};
 
 use super::{DirEnvironmentSelect, dir_environment_select};
 use crate::commands::build::{
@@ -676,11 +676,9 @@ impl Publish {
             async || {
                 let span = info_span!(
                     "publish",
-                    progress = "Waiting for confirmation of successful publish..."
+                    progress = "Waiting for confirmation of successful publish...",
+                    print_when_non_interactive = true
                 );
-                // Using a block here instead of `span.in_scope()` because
-                // that's not an async context.
-                let _ = span.enter();
                 let catalog = &flox.floxhub_client;
                 publish_provider
                     .wait_for_publish_completion(
@@ -689,6 +687,7 @@ impl Publish {
                         PUBLISH_COMPLETION_POLL_INTERVAL_MILLIS,
                         PUBLISH_COMPLETION_TIMEOUT_MILLIS,
                     )
+                    .instrument(span)
                     .await
                     .context("Failed while waiting for publish confirmation")
             },

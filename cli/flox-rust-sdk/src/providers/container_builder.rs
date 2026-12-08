@@ -151,7 +151,8 @@ impl ContainerBuilder for MkContainerNix {
     #[instrument(skip_all, fields(
         name = name.as_ref(),
         tag = tag.as_ref(),
-        progress = "Building container layers"))]
+        progress = "Building container layers",
+        print_when_non_interactive = true))]
     fn create_container_source(
         &self,
         _flox: &Flox,
@@ -254,7 +255,10 @@ impl ContainerSource {
     // `%...display()`, not `?self.source_command`: the redacting `DisplayCommand`
     // masks SENSITIVE_ENV_VARS (e.g. FLOX_FLOXHUB_TOKEN), whereas `Command`'s
     // Debug prints `.env()`-set values verbatim and would leak the token.
-    #[instrument(skip_all, fields(command = %self.source_command.display(), progress = "Writing container"))]
+    #[instrument(skip_all, fields(
+        command = %self.source_command.display(),
+        progress = "Writing container",
+        print_when_non_interactive = true))]
     pub fn stream_container(self, sink: &mut impl Write) -> Result<(), ContainerSourceError> {
         let mut container_source_command = self.source_command;
 
