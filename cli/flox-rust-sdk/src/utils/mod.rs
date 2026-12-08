@@ -30,10 +30,12 @@ use walkdir;
 
 use self::errors::IoError;
 use crate::models::floxmeta::FLOXHUB_TOKEN_ENV_VAR;
+use crate::providers::publish::upload_credentials;
 
 /// Environment variable names whose values should be redacted in logs.
 const SENSITIVE_ENV_VARS: &[&str] = &[
     FLOXHUB_TOKEN_ENV_VAR,
+    upload_credentials::TOKEN_ENV_VAR,
     "AWS_ACCESS_KEY_ID",
     "AWS_SECRET_ACCESS_KEY",
     "AWS_SESSION_TOKEN",

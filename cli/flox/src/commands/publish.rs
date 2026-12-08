@@ -718,10 +718,9 @@ fn upload_renewal(flox: &Flox) -> Result<UploadRenewal> {
     };
     Ok(UploadRenewal {
         flox_bin: std::env::current_exe().context("could not locate the flox binary")?,
-        floxhub_api_url: flox.floxhub.api_url_str(),
+        floxhub_api_url: flox.floxhub.api_url().clone(),
         credential,
-        token_expires_at: flox.auth_context.credential().cached_facts().expires_at,
-        temp_dir: flox.temp_dir.clone(),
+        runtime_dir: flox.runtime_dir.clone(),
     })
 }
 

@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use anyhow::Result;
 use bpaf::{Args, Parser};
+use commands::publish_credentials::PublishCredentials;
 use commands::{
     EnvironmentSelectError,
     FloxArgs,
@@ -113,6 +114,13 @@ fn main() -> ExitCode {
     init_logger(Some(verbosity));
     debug!("FLOX_VERSION={}", *FLOX_VERSION);
 
+    // The upload credential helper runs once per S3 request of a publish. It
+    // runs before the rest of startup, which it does not need and whose
+    // failures would exit non-zero; see `PublishCredentials::run`.
+    if let Some(helper) = PublishCredentials::from_args(Args::current_args()) {
+        return helper.run();
+    }
+
     if let Err(err) = set_user() {
         message::error(err.to_string());
         return ExitCode::from(1);
@@ -142,14 +150,6 @@ fn main() -> ExitCode {
     if let Err(bpaf::ParseFailure::Completion(c)) = &args {
         print!("{c}");
         return ExitCode::from(0);
-    }
-
-    // The upload credential helper runs once per S3 request of a publish, so
-    // it skips telemetry, Sentry and credential resolution entirely.
-    if let Ok(FloxCli(args)) = &args
-        && let Some(helper) = args.publish_credentials()
-    {
-        return helper.run();
     }
 
     let metrics_uuid = if !config.flox.disable_metrics {
