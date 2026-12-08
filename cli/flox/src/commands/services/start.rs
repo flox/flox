@@ -126,6 +126,15 @@ impl Start {
 
         let mut failure_count = 0;
         for process in named_processes {
+            if process.is_terminating() {
+                message::error(format!(
+                    "Service '{}' is terminating. Try starting it again after it exits.",
+                    process.name
+                ));
+                failure_count += 1;
+                continue;
+            }
+
             if process.is_running {
                 message::warning_to_buffer(
                     err_stream,
