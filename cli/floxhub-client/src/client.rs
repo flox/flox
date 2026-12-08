@@ -2294,8 +2294,6 @@ pub mod tests {
 
         UserBuildPublish {
             allow_lineage_change: false,
-            base_catalog_rev_count: None,
-            base_catalog_rev_date: None,
             build_type: None,
             cache_uri: None,
             deep_overrides: None,
@@ -2317,7 +2315,9 @@ pub mod tests {
             dot_flox_dir: ".flox".to_string(),
             expected_registered_source: None,
             factory_run_token: factory_run_token.map(str::to_string),
-            locked_base_catalog_url: None,
+            locked_base_catalog_url: "https://example.com/nixpkgs?rev=deadbeef"
+                .try_into()
+                .unwrap(),
             locked_inputs: None,
             narinfos: None,
             narinfos_source_url: None,

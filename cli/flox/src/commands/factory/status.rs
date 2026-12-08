@@ -123,6 +123,7 @@ mod tests {
             Some(EffectiveFactoryRunStatus::Running),
         );
         run.trigger = Some(FactoryRunTrigger {
+            cascades: vec![],
             kind: Some("source_push".to_string().into()),
             stabilities: vec!["staging".to_string()],
         });
