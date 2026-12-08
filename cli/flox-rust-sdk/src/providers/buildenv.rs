@@ -506,6 +506,44 @@ fn empty_store_locations_error(auth_state: DownloadAuthState, install_id: &str) 
     }
 }
 
+/// Schemes permitted for a catalog-supplied store-location URL before it is
+/// handed to `nix copy --from`. The catalog server chooses this URL, so it is
+/// outside the user's control; restrict it to the remote binary-cache
+/// transports flox actually serves and reject local/exotic transports (`file`,
+/// `ssh`, `ssh-ng`, …) that have no legitimate role in a download location but
+/// can be abused to read local files or open outbound connections to
+/// attacker-named hosts.
+///
+/// This restricts the *scheme* only, not the host, so an `http`/`https` URL
+/// aimed at an internal address is still reachable. Host-level pinning is a
+/// deliberate follow-up: it needs the realm's configured catalog host and must
+/// not break on-prem private-range caches. Scheme restriction is the
+/// non-breaking first line of defence.
+const ALLOWED_STORE_LOCATION_SCHEMES: &[&str] = &["https", "http", "s3"];
+
+/// The non-URL sentinel meaning "the local nix daemon store"; it is not a
+/// parseable URL and is passed through to `nix copy --from` as-is.
+const DAEMON_STORE_SENTINEL: &str = "daemon";
+
+/// Validate a catalog-supplied store-location URL before it reaches
+/// `nix copy --from`. Returns `Err` with a human-readable reason when the value
+/// is not the `daemon` sentinel, does not parse as a URL, or uses a scheme
+/// outside [`ALLOWED_STORE_LOCATION_SCHEMES`].
+fn validate_store_location_url(url: &str) -> Result<(), String> {
+    if url == DAEMON_STORE_SENTINEL {
+        return Ok(());
+    }
+    let parsed = Url::parse(url).map_err(|e| format!("not a valid URL ({e})"))?;
+    let scheme = parsed.scheme();
+    if ALLOWED_STORE_LOCATION_SCHEMES.contains(&scheme) {
+        return Ok(());
+    }
+    Err(format!(
+        "scheme '{scheme}' is not allowed (allowed: {}, or '{DAEMON_STORE_SENTINEL}')",
+        ALLOWED_STORE_LOCATION_SCHEMES.join(", ")
+    ))
+}
+
 /// Download store paths from custom catalog store locations.
 ///
 /// Tries each `StoreInfo` location for the given store paths in order.
@@ -564,7 +602,6 @@ pub fn copy_from_custom_catalog_locations(
     // before starting the copy loop, to avoid nix copy subprocess overhead on
     // repeated activations where packages are already downloaded.
     for location in locations {
-        let mut copy_command = nix_base_command();
         let location_url = match &location.url {
             Some(url) => url,
             None => {
@@ -573,6 +610,21 @@ pub fn copy_from_custom_catalog_locations(
                 )));
             },
         };
+        // The store-location URL is chosen by the catalog server, not the user,
+        // and is handed straight to `nix copy --from`. Reject transports that
+        // have no legitimate role in a remote download location (e.g. `file`,
+        // `ssh`) before they reach the subprocess. A rejected location is
+        // skipped rather than fatal, so a legitimate later location (or the
+        // public-cache fallback) can still satisfy the download.
+        if let Err(reason) = validate_store_location_url(location_url) {
+            download_attempts.0.push(DownloadAttempt {
+                location: location_url.clone(),
+                error: format!("rejected store location URL: {reason}"),
+            });
+            debug!(%attr_path, %location_url, %reason, "skipping disallowed store location URL");
+            continue;
+        }
+        let mut copy_command = nix_base_command();
         copy_command.arg("copy");
         // auth.is_some() corresponds to Publisher store type
         // auth.is_none() corresponds to NixCopy
@@ -4003,5 +4055,44 @@ mod materialise_retry_tests {
             !build_called.get(),
             "build_env must not be called if realise fails"
         );
+    }
+}
+
+#[cfg(test)]
+mod store_location_url_validation {
+    use super::validate_store_location_url;
+
+    #[test]
+    fn allows_remote_cache_schemes_and_daemon_sentinel() {
+        for url in [
+            "https://cache.example.org",
+            "https://cache.nixos.org",
+            "http://cache.internal.example",
+            "s3://my-bucket?region=us-east-1",
+            "daemon",
+        ] {
+            assert_eq!(
+                validate_store_location_url(url),
+                Ok(()),
+                "expected store location URL {url:?} to be allowed"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_local_and_exotic_transports_and_unparseable_values() {
+        for url in [
+            "file:///etc/passwd",
+            "ssh://attacker.example/evil",
+            "ssh-ng://attacker.example",
+            "ftp://attacker.example",
+            "blasphemy*",
+            "",
+        ] {
+            assert!(
+                validate_store_location_url(url).is_err(),
+                "expected store location URL {url:?} to be rejected"
+            );
+        }
     }
 }
