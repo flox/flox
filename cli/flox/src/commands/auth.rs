@@ -539,7 +539,8 @@ impl Auth {
                     },
                     Err(AuthFailure::NoKerberosTicket) => {
                         message::warning(indoc! {"
-                            No valid Kerberos ticket found.
+                            Kerberos ticket not found.
+
                             Run 'kinit' to authenticate."});
                         return Err(Exit(1).into());
                     },

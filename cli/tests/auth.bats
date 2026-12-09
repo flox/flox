@@ -147,8 +147,9 @@ EXPIRED_TOKEN="eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJodHRwczovL2Zsb3guZGV2L2hh
 
   run "$FLOX_BIN" auth status
   assert_failure 1
-  assert_output --partial "No valid Kerberos ticket found."
-  assert_output --partial "Run 'kinit' to authenticate."
+  assert_output --partial "Kerberos ticket not found.
+
+Run 'kinit' to authenticate."
 }
 
 # bats test_tags=auth,auth:login:token-file
