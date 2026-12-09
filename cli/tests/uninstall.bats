@@ -48,7 +48,7 @@ teardown() {
   skip_x86_64_darwin_replay
 
   "$FLOX_BIN" init
-  cp "$GENERATED_DATA"/envs/hello_before_three_system_relock/manifest.{toml,lock} \
+  cp "$MANUALLY_GENERATED"/hello_before_three_system_relock/manifest.{toml,lock} \
     "$PROJECT_DIR/.flox/env"
   tomlq --in-place --toml-output \
     '.install.curl."pkg-path" = "curl"' "$MANIFEST_PATH"

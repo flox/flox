@@ -207,10 +207,10 @@ EOF
   skip_x86_64_darwin_replay
 
   "$FLOX_BIN" init -d included
-  cp "$GENERATED_DATA"/envs/hello_before_three_system_relock/manifest.{toml,lock} \
+  cp "$MANUALLY_GENERATED"/hello_before_three_system_relock/manifest.{toml,lock} \
     included/.flox/env
   "$FLOX_BIN" init -d composer
-  cp "$GENERATED_DATA"/envs/composer_before_three_system_relock/manifest.{toml,lock} \
+  cp "$MANUALLY_GENERATED"/composer_before_three_system_relock/manifest.{toml,lock} \
     composer/.flox/env
 
   _FLOX_USE_CATALOG_MOCK="$GENERATED_DATA/resolve/curl_three_systems_after_hello.yaml" \
