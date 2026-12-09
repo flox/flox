@@ -1,7 +1,8 @@
 use std::convert::Infallible;
 use std::fmt::Display;
 use std::io::Write;
-use std::path::PathBuf;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::str::FromStr;
 use std::{fs, io};
@@ -17,7 +18,7 @@ use flox_rust_sdk::flox::Flox;
 use flox_rust_sdk::models::environment::Environment;
 use flox_rust_sdk::providers::container_builder::{ContainerBuilder, MkContainerNix};
 use flox_rust_sdk::utils::{ReaderExt, WireTap};
-use indoc::indoc;
+use indoc::{formatdoc, indoc};
 use macos_containerize_proxy::ContainerizeProxy;
 use tracing::{debug, info, instrument};
 
@@ -191,20 +192,25 @@ impl FromStr for FileOrStdout {
 
 #[derive(Debug, Clone, PartialEq, Eq, Bpaf)]
 enum OutputTarget {
+    /// The output the user named with '--file'.
     File(FileOrStdout),
+    /// The file written when the user named no output and no runtime was found.
+    DefaultFile(PathBuf),
     Runtime(Runtime),
 }
 
 impl OutputTarget {
     fn default_file(env_name: impl AsRef<str>) -> Self {
-        OutputTarget::File(FileOrStdout::File(PathBuf::from(format!(
+        OutputTarget::DefaultFile(PathBuf::from(format!(
             "{}-container.tar",
             env_name.as_ref()
-        ))))
+        )))
     }
 
     fn to_writer(&self) -> Result<Box<dyn ContainerSink + '_>> {
         let writer: Box<dyn ContainerSink> = match self {
+            // Follows a symlink at `path`, unlike the default file:
+            // the user named this path, and '/dev/stdout' is a symlink on Linux.
             OutputTarget::File(FileOrStdout::File(path)) => {
                 let file = fs::OpenOptions::new()
                     .write(true)
@@ -216,6 +222,7 @@ impl OutputTarget {
                 Box::new(file)
             },
             OutputTarget::File(FileOrStdout::Stdout) => Box::new(io::stdout()),
+            OutputTarget::DefaultFile(path) => Box::new(open_default_file(path)?),
             OutputTarget::Runtime(runtime) => Box::new(runtime.to_writer()?),
         };
 
@@ -223,10 +230,38 @@ impl OutputTarget {
     }
 }
 
+/// Open the default output file for writing, refusing to follow a symlink at `path`.
+///
+/// The user did not name this path,
+/// so a symlink at it would send the image over a file they did not choose.
+fn open_default_file(path: &Path) -> Result<fs::File> {
+    fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        // Not a `symlink_metadata()` check before the open,
+        // which would let a symlink be put at `path` between the check and the open.
+        .custom_flags(nix::libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|err| match err.raw_os_error() {
+            // `ELOOP` is read as "`path` is a symlink".
+            // The kernel also reports it for a symlink loop in a parent directory,
+            // which the default path, a bare file name, does not have.
+            Some(nix::libc::ELOOP) => anyhow!(formatdoc! {"
+                Default output file '{path}' is a symbolic link.
+                Remove the link, or use '--file <FILE>' to name the output file.",
+                path = path.display()
+            }),
+            _ => anyhow!(err).context("Could not open output file"),
+        })
+}
+
 impl Display for OutputTarget {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            OutputTarget::File(FileOrStdout::File(path)) => write!(f, "file '{}'", path.display()),
+            OutputTarget::File(FileOrStdout::File(path)) | OutputTarget::DefaultFile(path) => {
+                write!(f, "file '{}'", path.display())
+            },
             OutputTarget::File(FileOrStdout::Stdout) => write!(f, "stdout"),
             OutputTarget::Runtime(runtime) => write!(f, "{runtime}"),
         }
@@ -417,7 +452,50 @@ impl FromStr for Runtime {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::symlink;
+
     use super::*;
+
+    /// Create a symlink in `dir` that points at a file containing "original",
+    /// returning the paths of the link and of the file.
+    fn symlink_to_existing_file(dir: &Path) -> (PathBuf, PathBuf) {
+        let target = dir.join("target");
+        let link = dir.join("env-container.tar");
+        fs::write(&target, "original").unwrap();
+        symlink(&target, &link).unwrap();
+        (link, target)
+    }
+
+    #[test]
+    fn default_file_refuses_symlink() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let (link, target) = symlink_to_existing_file(tempdir.path());
+
+        let err = OutputTarget::DefaultFile(link.clone())
+            .to_writer()
+            .err()
+            .expect("opening a symlink at the default path should fail");
+
+        assert_eq!(err.to_string(), formatdoc! {"
+                Default output file '{link}' is a symbolic link.
+                Remove the link, or use '--file <FILE>' to name the output file.",
+            link = link.display()
+        });
+        assert_eq!(fs::read_to_string(&target).unwrap(), "original");
+    }
+
+    #[test]
+    fn specified_file_follows_symlink() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let (link, target) = symlink_to_existing_file(tempdir.path());
+
+        let output = OutputTarget::File(FileOrStdout::File(link));
+        let mut writer = output.to_writer().unwrap();
+        writer.write_all(b"image").unwrap();
+        writer.wait().unwrap();
+
+        assert_eq!(fs::read_to_string(&target).unwrap(), "image");
+    }
 
     #[test]
     fn runtime_parse() {
