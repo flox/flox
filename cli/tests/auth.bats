@@ -138,6 +138,19 @@ DUMMY_TOKEN="eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJodHRwczovL2Zsb3guZGV2L2hhbm
 #   { "https://flox.dev/handle": "test", "exp": 1704063600 }
 EXPIRED_TOKEN="eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJodHRwczovL2Zsb3guZGV2L2hhbmRsZSI6InRlc3QiLCJleHAiOjE3MDQwNjM2MDB9.-5VCofPtmYQuvh21EV1nEJhTFV_URkRP0WFu4QDPFxY"
 
+# bats test_tags=auth,auth:status
+@test "auth status requires a Kerberos ticket even when a FloxHub token is set" {
+  echo 'floxhub_authn_mode = "kerberos"' >> "$FLOX_CONFIG_DIR/flox.toml"
+  export FLOX_FLOXHUB_TOKEN="$DUMMY_TOKEN"
+  export KRB5CCNAME="FILE:$PROJECT_DIR/missing-cache"
+  export KRB5_CLIENT_KTNAME="FILE:$PROJECT_DIR/missing-keytab"
+
+  run "$FLOX_BIN" auth status
+  assert_failure 1
+  assert_output --partial "No valid Kerberos ticket found."
+  assert_output --partial "Run 'kinit' to authenticate."
+}
+
 # bats test_tags=auth,auth:login:token-file
 @test "auth login --token-file logs in with a token from a file" {
   echo "$DUMMY_TOKEN" > "$PROJECT_DIR/token"

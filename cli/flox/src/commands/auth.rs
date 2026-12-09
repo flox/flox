@@ -9,7 +9,13 @@ use chrono::{DateTime, Duration};
 use flox_config::{Config, FLOX_CONFIG_FILE, TokenStorageMode};
 use flox_events::{EventKind, EventsHub};
 use flox_rust_sdk::flox::{FLOX_VERSION, Flox};
-use floxhub_client::{AuthContext, AuthFailure, DiscoveredLoginConfig, discover_login_config};
+use floxhub_client::{
+    AuthContext,
+    AuthFailure,
+    CredentialKind,
+    DiscoveredLoginConfig,
+    discover_login_config,
+};
 use indoc::{formatdoc, indoc};
 use oauth2::basic::{
     BasicClient,
@@ -491,6 +497,14 @@ impl Auth {
                     .refresh_identity(&flox.floxhub_client)
                     .await;
                 match identity {
+                    Ok(Some(identity)) if flox.auth_context.kind() == CredentialKind::Kerberos => {
+                        message::plain(format!(
+                            "You are logged in as {} on {} using Kerberos.",
+                            identity.handle,
+                            flox.floxhub.base_url()
+                        ));
+                        return Ok(());
+                    },
                     Ok(Some(identity)) if identity.is_expired() => {
                         message::plain(format!(
                             "You are logged in as {} on {}",
@@ -523,7 +537,13 @@ impl Auth {
                         message::warning("Your FloxHub token is expired or has been revoked.");
                         return Err(Exit(1).into());
                     },
-                    Err(_) => {
+                    Err(AuthFailure::NoKerberosTicket) => {
+                        message::warning(indoc! {"
+                            No valid Kerberos ticket found.
+                            Run 'kinit' to authenticate."});
+                        return Err(Exit(1).into());
+                    },
+                    Err(AuthFailure::NotLoggedIn) => {
                         message::warning("You are not currently logged in to FloxHub.");
                         return Err(Exit(1).into());
                     },
@@ -846,6 +866,8 @@ mod tests {
     use flox_rust_sdk::flox::FloxhubToken;
     use flox_rust_sdk::flox::test_helpers::{create_test_token, flox_instance};
     use flox_rust_sdk::models::floxmeta::FLOXHUB_TOKEN_ENV_VAR;
+    use flox_rust_sdk::utils::logging::test_helpers::test_subscriber_message_only;
+    use floxhub_client::KerberosMaterial;
     use floxhub_client::auth::Credential as AuthCredential;
     use floxhub_client::auth::storage::{
         AuthContextStorageExt,
@@ -855,9 +877,33 @@ mod tests {
     use floxhub_client::test_helpers::{FAKE_EXPIRED_TOKEN, FAKE_TOKEN_WITH_SUB};
     use httpmock::MockServer;
     use serial_test::serial;
+    use tracing::instrument::WithSubscriber;
     use uuid::Uuid;
 
     use super::*;
+
+    #[tokio::test]
+    async fn status_reports_kerberos_principal_without_token_storage() {
+        let (mut flox, _tempdir) = flox_instance();
+        flox.auth_context = AuthContext::from_kerberos(Some(KerberosMaterial {
+            principal: "user@REALM".to_string(),
+            generate_token: std::sync::Arc::new(|_| panic!("status only needs the principal")),
+        }));
+        let mut config = Config::default();
+        config.flox.floxhub_token_storage = TokenStorageMode::Plaintext;
+        let (subscriber, writer) = test_subscriber_message_only();
+
+        Auth::Status
+            .handle(config, flox)
+            .with_subscriber(subscriber)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            writer.to_string(),
+            "You are logged in as user@REALM on https://hub.flox.dev/ using Kerberos.\n"
+        );
+    }
 
     #[test]
     fn credential_debug_redacts_token() {
