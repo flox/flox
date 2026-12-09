@@ -182,6 +182,7 @@ fn render_show_catalog(
         .iter()
         .filter(|pkg| pkg.version == first_pkg.version)
         .map(|pkg| pkg.system.to_string())
+        .sorted()
         .collect();
     writeln!(writer, "Systems: {}", latest_version_systems.join(", "))?;
 

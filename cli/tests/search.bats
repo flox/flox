@@ -124,7 +124,7 @@ EOF
   assert_equal "${lines[0]}" "aria         Lightweight, multi-protocol, multi-source, command-line download utility"
   assert_equal "${lines[1]}" "             ! 'aria' has been renamed to/replaced by 'aria2'"
   assert_equal "${lines[2]}" "aria2        Lightweight, multi-protocol, multi-source, command-line download utility"
-  assert_equal "$stderr" $'Showing 10 of 1075 results. Use \'flox search aria --all\' to see the full list.\n\n'"$SHOW_HINT"
+  assert_equal "$stderr" $'Showing 10 of 1062 results. Use \'flox search aria --all\' to see the full list.\n\n'"$SHOW_HINT"
 }
 
 # ---------------------------------------------------------------------------- #
@@ -152,7 +152,10 @@ EOF
   export _FLOX_USE_CATALOG_MOCK="$GENERATED_DATA/search/python.yaml"
   run --separate-stderr "$FLOX_BIN" search python
   assert_success
-  assert_equal "${#lines[@]}" 10 # default limit is 10 results
+  # default limit is 10 results; deprecation notices are indented continuation lines
+  assert_equal "$(grep -c "^[^ ]" <<< "$output")" 10
+  assert_output --partial "! python2 has been removed; Python 2 is end-of-life."
+  assert_output --partial "! python27 has been removed from the top-level package set; Python 2 is end-of-life."
 }
 
 # ---------------------------------------------------------------------------- #
