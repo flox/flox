@@ -6,7 +6,7 @@ then:
   status: 200
   header:
   - name: date
-    value: Mon, 07 Dec 2026 22:10:56 GMT
+    value: Wed, 09 Dec 2026 13:34:49 GMT
   - name: content-type
     value: application/json
   - name: content-length
@@ -14,5 +14,5 @@ then:
   - name: server
     value: uvicorn
   - name: apigw-requestid
-    value: ICRFriGhoAMEbXg=
+    value: IHrXEi9UoAMESng=
   body: '{"items":[{"name":"toplevel","page":{"page":1133805,"url":"","packages":[{"catalog":"nixpkgs","attr_path":"darwin.ps","pkg_path":"darwin.ps","derivation":"/nix/store/d292qqaxlx6xnz21p9piw5x70iqy3ma6-adv_cmds-237.drv","name":"adv_cmds-237","pname":"ps","version":"237","system":"aarch64-darwin","outputs":[{"name":"ps","store_path":"/nix/store/2167l2ffiyry38kcbg8avn6vwyrr3kv9-adv_cmds-237-ps"},{"name":"man","store_path":"/nix/store/m354jf90hrbqrnjfg6rqj9r3vvjm4zxg-adv_cmds-237-man"},{"name":"out","store_path":"/nix/store/gkn4ml0w55hjd1rh13jb824r499fgsjr-adv_cmds-237"}],"outputs_to_install":["man","out","out"],"description":"Advanced commands package for Darwin","license":"[ APSL-1.0, APSL-2.0, BSD-2-Clause, BSD-2-Clause-Views, BSD-3-Clause, BSD-4-Clause-UC, CDDL-1.0, Public Domain, SMLNJ ]","locked_url":"https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c","rev":"c555305170f8bdcc9d420912c04cdf3d6d61d08c","rev_count":1133805,"rev_date":"2026-12-01T01:18:00Z","broken":false,"insecure":false,"unfree":false,"missing_builds":false,"stabilities":["staging","unstable"],"scrape_date":"2026-12-03T05:47:49.937214Z","cache_uri":null,"install_id":"ps"}],"messages":[],"complete":true},"candidate_pages":null,"messages":[]}]}'

@@ -6,7 +6,7 @@ then:
   status: 200
   header:
     - name: date
-      value: Fri, 20 Nov 2026 12:35:12 GMT
+      value: Wed, 09 Dec 2026 13:34:21 GMT
     - name: content-type
       value: application/json
     - name: content-length
@@ -14,7 +14,7 @@ then:
     - name: server
       value: uvicorn
     - name: apigw-requestid
-      value: HI60IgUKoAMES6A=
+      value: IHrSeg-2oAMEStw=
   body: '{"items":[{"name":"toplevel","page":null,"candidate_pages":null,"messages":[{"level":"error","type":"attr_path_not_found.not_in_catalog","message":"The
     package ''node'' is not found in the catalog.","context":{"attr_path":"node","install_id":"node"}},{"level":"trace","type":"resolution_logic","message":"TRACE
     (GROUP): Group ''toplevel'' could not be resolved with strategy: Stage 1: Only
@@ -37,14 +37,14 @@ then:
   status: 200
   header:
     - name: date
-      value: Fri, 20 Nov 2026 12:35:12 GMT
+      value: Wed, 09 Dec 2026 13:34:21 GMT
     - name: content-type
       value: application/json
     - name: server
       value: uvicorn
     - name: apigw-requestid
-      value: HI60Lgo1oAMESCQ=
-  body: '{"items":[{"attr_path":"nodejs","catalog":null,"pkg_path":"nodejs","name":"nodejs-24.22.2","pname":"nodejs","version":"24.22.2","description":"Event-driven
-    I/O framework for the V8 JavaScript engine","stabilities":[],"system":"aarch64-darwin","deprecation":null},{"attr_path":"nodejs","catalog":"wandb","pkg_path":"wandb/nodejs","name":"nodejs-24.22.1","pname":"nodejs","version":"24.22.1","description":"Event-driven
+      value: IHrSrg5ToAMEa3w=
+  body: '{"items":[{"attr_path":"nodejs","catalog":"wandb","pkg_path":"wandb/nodejs","name":"nodejs-24.22.1","pname":"nodejs","version":"24.22.1","description":"Event-driven
+    I/O framework for the V8 JavaScript engine","stabilities":[],"system":"aarch64-darwin","deprecation":null},{"attr_path":"nodejs","catalog":null,"pkg_path":"nodejs","name":"nodejs-24.22.3","pname":"nodejs","version":"24.22.3","description":"Event-driven
     I/O framework for the V8 JavaScript engine","stabilities":[],"system":"aarch64-darwin","deprecation":null},{"attr_path":"nodejs_14","catalog":null,"pkg_path":"nodejs_14","name":"nodejs-14.21.3","pname":"nodejs_14","version":"14.21.3","description":"Event-driven
     I/O framework for the V8 JavaScript engine","stabilities":[],"system":"aarch64-darwin","deprecation":null}],"total_count":84}'

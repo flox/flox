@@ -23,30 +23,28 @@
     {
       "attr_path": "hello",
       "broken": false,
-      "derivation": "/nix/store/llqqxp05d5v6b8zc845qp9skpdza7yi4-hello-2.12.3.drv",
+      "derivation": "/nix/store/xhs5rcg8mr36c38q1qykfv6qhnds3bvy-hello-2.12.3.drv",
       "description": "Program that produces a familiar, friendly greeting",
       "install_id": "hello",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "hello-2.12.3",
       "pname": "hello",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T05:47:33.216534Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T05:47:50.029372Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
       "version": "2.12.3",
       "outputs_to_install": [
-        "out",
-        "out",
-        "out",
         "out"
       ],
       "outputs": {
-        "out": "/nix/store/vfnpxc2nmv1mwmx3bz63hkd8wyx5dvg0-hello-2.12.3"
+        "out": "/nix/store/9wr3gaww7d6rg7dx43qaicpxagmv8x4l-hello-2.12.3"
       },
       "system": "aarch64-darwin",
       "group": "toplevel",
@@ -55,18 +53,19 @@
     {
       "attr_path": "hello",
       "broken": false,
-      "derivation": "/nix/store/3gd1fgaqrdjjq2arni7bwzraab2x456l-hello-2.12.3.drv",
+      "derivation": "/nix/store/i97ap45g5lnrwkm92zyw3783212znm29-hello-2.12.3.drv",
       "description": "Program that produces a familiar, friendly greeting",
       "install_id": "hello",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "hello-2.12.3",
       "pname": "hello",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T06:14:10.545321Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T06:15:07.283718Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -75,7 +74,7 @@
         "out"
       ],
       "outputs": {
-        "out": "/nix/store/hwrycgha80xa6n743pfqa3s1wn4bakx7-hello-2.12.3"
+        "out": "/nix/store/cwn3i5s0ad1p1rn9ydg1wd3ql0rm2lri-hello-2.12.3"
       },
       "system": "aarch64-linux",
       "group": "toplevel",
@@ -84,18 +83,19 @@
     {
       "attr_path": "hello",
       "broken": false,
-      "derivation": "/nix/store/0mvzg2dqivqc8ndvy2dxsh1zx9385ysn-hello-2.12.3.drv",
+      "derivation": "/nix/store/rn7g165i9hzzznzrlh53gli2nfzmf97n-hello-2.12.3.drv",
       "description": "Program that produces a familiar, friendly greeting",
       "install_id": "hello",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "hello-2.12.3",
       "pname": "hello",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T06:43:20.682620Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T06:43:40.217725Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -104,7 +104,7 @@
         "out"
       ],
       "outputs": {
-        "out": "/nix/store/sd779x86bjaqxj2lzh2jsir4h0zjz6d1-hello-2.12.3"
+        "out": "/nix/store/dcg4mi1h810kl0q5skk995b8nb2idg1g-hello-2.12.3"
       },
       "system": "x86_64-linux",
       "group": "toplevel",

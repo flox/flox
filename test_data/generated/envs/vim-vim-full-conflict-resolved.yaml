@@ -19,18 +19,19 @@
     {
       "attr_path": "vim",
       "broken": false,
-      "derivation": "/nix/store/2gwgnipwlm7pdwxcs6w43n8861qipkc8-vim-9.2.1252.drv",
+      "derivation": "/nix/store/q21ljh3l7ii8hjqhkscv6v3i475ccsgd-vim-9.2.1252.drv",
       "description": "Most popular clone of the VI editor",
       "install_id": "vim",
       "license": "Vim",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "vim-9.2.1252",
       "pname": "vim",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T05:47:33.812698Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T05:47:50.373801Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -40,8 +41,8 @@
         "xxd"
       ],
       "outputs": {
-        "out": "/nix/store/5h4sp3630f6jfcz0fd19a00m86h603zw-vim-9.2.1252",
-        "xxd": "/nix/store/n3x1xv87kc65wpc908vxgsy76qpmv8r0-vim-9.2.1252-xxd"
+        "out": "/nix/store/4391xfw19y3l0d3ra6775188r3pqvk6p-vim-9.2.1252",
+        "xxd": "/nix/store/6ad2vkc05mzv00ys70z29dlwhmzaa3pm-vim-9.2.1252-xxd"
       },
       "system": "aarch64-darwin",
       "group": "toplevel",
@@ -50,18 +51,19 @@
     {
       "attr_path": "vim",
       "broken": false,
-      "derivation": "/nix/store/11d80ilnndhjmwcmbpdgp5kdy9hwrj9r-vim-9.2.1252.drv",
+      "derivation": "/nix/store/d0mzkwvhihky2zcq7d2w36p4a58i1i7b-vim-9.2.1252.drv",
       "description": "Most popular clone of the VI editor",
       "install_id": "vim",
       "license": "Vim",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "vim-9.2.1252",
       "pname": "vim",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T06:14:10.895754Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T06:15:07.756244Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -71,8 +73,8 @@
         "xxd"
       ],
       "outputs": {
-        "out": "/nix/store/ig2r2nrfbjwhjy4af1z4pscxhvf5y4hd-vim-9.2.1252",
-        "xxd": "/nix/store/sqjh51hr15120x91r9m6492hz77xsrp3-vim-9.2.1252-xxd"
+        "out": "/nix/store/pn5zl3z8jmny2c0icddidx4z0ifjq3k4-vim-9.2.1252",
+        "xxd": "/nix/store/adfax2yxav4wxarlrk651v2d3crz8sbi-vim-9.2.1252-xxd"
       },
       "system": "aarch64-linux",
       "group": "toplevel",
@@ -81,18 +83,19 @@
     {
       "attr_path": "vim",
       "broken": false,
-      "derivation": "/nix/store/rpdph3lkmadlwl9df829fx1g3ji6b3j8-vim-9.2.1252.drv",
+      "derivation": "/nix/store/6xyv6lnrxamq6mlbl14wj8i01ngppzsr-vim-9.2.1252.drv",
       "description": "Most popular clone of the VI editor",
       "install_id": "vim",
       "license": "Vim",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "vim-9.2.1252",
       "pname": "vim",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T06:43:20.991277Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T06:43:40.491135Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -102,8 +105,8 @@
         "xxd"
       ],
       "outputs": {
-        "out": "/nix/store/a7if9q1yf5jf2sp8id3filg00hhaj9s8-vim-9.2.1252",
-        "xxd": "/nix/store/s2znx79ga0ap7k0ii9pqazfmbczj2qn9-vim-9.2.1252-xxd"
+        "out": "/nix/store/ajrzl5bhzzlaiiwbpqv3wf0wmq7n5vmi-vim-9.2.1252",
+        "xxd": "/nix/store/7x9kww2n9j030vzhl8nv69n276qprc3n-vim-9.2.1252-xxd"
       },
       "system": "x86_64-linux",
       "group": "toplevel",
@@ -112,18 +115,19 @@
     {
       "attr_path": "vim-full",
       "broken": false,
-      "derivation": "/nix/store/5gwi76zgcmr3wrwdiikgxxr9lvgcwc5f-vim-full-9.2.1252.drv",
+      "derivation": "/nix/store/82q6zsc52jg3sr2nv4whj9675wfr78rf-vim-full-9.2.1252.drv",
       "description": "Most popular clone of the VI editor",
       "install_id": "vim-full",
       "license": "Vim",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "vim-full-9.2.1252",
       "pname": "vim-full",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T05:47:33.812708Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T05:47:50.373827Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -133,8 +137,8 @@
         "xxd"
       ],
       "outputs": {
-        "out": "/nix/store/wi0q8kq0yfp71lra8p28d24llz21wb1r-vim-full-9.2.1252",
-        "xxd": "/nix/store/vgnbz20arlxb1gh8s26ng1qary5f6ilr-vim-full-9.2.1252-xxd"
+        "out": "/nix/store/rqfzhkxqyhppky3qf4p3pkqfikralzh8-vim-full-9.2.1252",
+        "xxd": "/nix/store/100p1lqyy68xjq2g7grs3l12jj1h6md0-vim-full-9.2.1252-xxd"
       },
       "system": "aarch64-darwin",
       "group": "toplevel",
@@ -143,18 +147,19 @@
     {
       "attr_path": "vim-full",
       "broken": false,
-      "derivation": "/nix/store/4syssclr2ckshp2ba9zgghc70f5cbjlq-vim-full-9.2.1252.drv",
+      "derivation": "/nix/store/g88ivsbp1mmz8n2rfhmjnh1iilnlg1m5-vim-full-9.2.1252.drv",
       "description": "Most popular clone of the VI editor",
       "install_id": "vim-full",
       "license": "Vim",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "vim-full-9.2.1252",
       "pname": "vim-full",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T06:14:10.895762Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T06:15:07.756251Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -164,8 +169,8 @@
         "xxd"
       ],
       "outputs": {
-        "out": "/nix/store/vgzs5ql210i6y56x9m9l00p1vpkly1c0-vim-full-9.2.1252",
-        "xxd": "/nix/store/czxfiknvva0qc9j8izsi3zq516fh8b8n-vim-full-9.2.1252-xxd"
+        "out": "/nix/store/nm614sxfkl6qg74d9rdwmb9a60dngmrj-vim-full-9.2.1252",
+        "xxd": "/nix/store/5qyzzzvpwp516y1hgkh6ly5j1fglg7cq-vim-full-9.2.1252-xxd"
       },
       "system": "aarch64-linux",
       "group": "toplevel",
@@ -174,18 +179,19 @@
     {
       "attr_path": "vim-full",
       "broken": false,
-      "derivation": "/nix/store/9sbj386xb6379r0wkbaa2j5jcszdbn42-vim-full-9.2.1252.drv",
+      "derivation": "/nix/store/71jiwx8pa9ljl7fc1z961bqpprzxplja-vim-full-9.2.1252.drv",
       "description": "Most popular clone of the VI editor",
       "install_id": "vim-full",
       "license": "Vim",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "vim-full-9.2.1252",
       "pname": "vim-full",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T06:43:20.991286Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T06:43:40.491143Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -195,8 +201,8 @@
         "xxd"
       ],
       "outputs": {
-        "out": "/nix/store/hbhmsryyyq81k33fr05al40wwlahqda0-vim-full-9.2.1252",
-        "xxd": "/nix/store/v7zpzaw7cq2jnm4dabvwygh1sfwbhmj1-vim-full-9.2.1252-xxd"
+        "out": "/nix/store/3vq53wf56vcs32sx8v1ahp1z8xr7glyf-vim-full-9.2.1252",
+        "xxd": "/nix/store/rgk2xbb1kzax8d1dc6jplhn61qbydj2x-vim-full-9.2.1252-xxd"
       },
       "system": "x86_64-linux",
       "group": "toplevel",
