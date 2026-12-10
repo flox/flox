@@ -2094,6 +2094,39 @@ EOF
   "${TESTS_DIR}"/services/wait_for_service_status.sh one:Stopped two:Stopped
 }
 
+@test "services: concurrent activations do not restart services" {
+  setup_sleeping_services
+
+  mkfifo started_1 started_2
+  TEARDOWN_FIFO="$PROJECT_DIR/finished_1"
+  mkfifo "$TEARDOWN_FIFO"
+
+  # Start two concurrent activations with -s at the same time.
+  # Keep the first activation open via TEARDOWN_FIFO while assertions run;
+  # wait on started_1 before started_2 so the first activation is attached
+  # before the second exits and cannot trigger premature cleanup.
+  "$FLOX_BIN" activate -s -- bash -c "echo > started_1 && echo > \"$TEARDOWN_FIFO\"" 3>&- &
+  pid_act1=$!
+  "$FLOX_BIN" activate -s -- bash -c "echo > started_2" 3>&- &
+  pid_act2=$!
+
+  timeout 10 cat started_1
+  timeout 10 cat started_2
+  wait "$pid_act2"
+
+  "${TESTS_DIR}"/services/wait_for_service_status.sh one:Running two:Running
+
+  # Verify only a single service manager was started
+  shopt -s nullglob
+  local logs=("$PROJECT_DIR"/.flox/log/services.*.log)
+  shopt -u nullglob
+  assert_equal "${#logs[@]}" 1
+
+  timeout 10 cat "$TEARDOWN_FIFO"
+  unset TEARDOWN_FIFO
+  wait "$pid_act1"
+}
+
 # bats test_tags=services:auto-deactivate
 @test "services stop after auto-activated environment is deactivated" {
   # The only services test that drives the prompt hook: it needs `_flox_hook`
