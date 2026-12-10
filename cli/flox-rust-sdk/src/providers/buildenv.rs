@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
@@ -20,7 +20,7 @@ use flox_manifest::lockfile::{
     PackageToList,
 };
 use flox_manifest::parsed::Inner;
-use flox_manifest::parsed::latest::SelectedOutputs;
+use flox_manifest::parsed::latest::{ManifestPackageDescriptor, SelectedOutputs};
 use flox_manifest::raw::RETIRED_SYSTEM;
 use floxhub_client::{CatalogClientTrait, FloxhubClientError, ResolveAuthError, StoreInfo};
 use indoc::formatdoc;
@@ -1568,17 +1568,33 @@ pub fn materialise_with_retry<T>(
 }
 
 /// Verify that a lockfile's inferred implicit systems include `system`.
-///
-/// [Lockfile::implicit_resolved_systems] returns no signal for explicitly
-/// scoped environments or packages, which don't participate in this check.
 fn check_lockfile_has_current_system(
     lockfile: &Lockfile,
     system: &str,
 ) -> Result<(), BuildEnvError> {
-    let Some(locked_systems) = lockfile.implicit_resolved_systems()? else {
+    let manifest = lockfile.migrated_manifest()?;
+    let manifest = manifest.as_latest_schema();
+    if manifest.options.systems.is_some() {
         return Ok(());
-    };
-    if locked_systems.contains(system) {
+    }
+
+    let locked_systems: BTreeSet<_> = lockfile
+        .packages
+        .iter()
+        .filter(
+            |package| match manifest.install.inner().get(package.install_id()) {
+                Some(ManifestPackageDescriptor::Catalog(pkg)) => pkg.systems.is_none(),
+                Some(ManifestPackageDescriptor::FlakeRef(pkg)) => pkg.systems.is_none(),
+                // We currently lock an unscoped store path for every environment system,
+                // even if the path contains a platform-specific binary. If that changes,
+                // revisit using store-path locks to infer the environment's systems.
+                Some(ManifestPackageDescriptor::StorePath(pkg)) => pkg.systems.is_none(),
+                None => false,
+            },
+        )
+        .map(|package| package.system().clone())
+        .collect();
+    if locked_systems.is_empty() || locked_systems.contains(system) {
         return Ok(());
     }
     Err(BuildEnvError::LockfileMissingCurrentSystem {
@@ -3652,8 +3668,15 @@ mod join_realise_results_tests {
 mod current_system_check_tests {
     use flox_core::Version;
     use flox_manifest::interfaces::AsTypedOnlyManifest;
-    use flox_manifest::lockfile::test_helpers::fake_catalog_package_lock;
+    use flox_manifest::lockfile::test_helpers::{
+        fake_catalog_package_lock,
+        fake_flake_installable_lock,
+        fake_store_path_lock,
+    };
     use flox_manifest::parsed::latest::{ManifestLatest, ManifestPackageDescriptor};
+    use flox_manifest::raw::test_helpers::mk_test_manifest_from_contents;
+    use flox_manifest::test_helpers::with_latest_schema;
+    use indoc::indoc;
 
     use super::*;
 
@@ -3712,6 +3735,54 @@ mod current_system_check_tests {
             manifest_and_catalog_lock(None, Some(vec!["x86_64-linux".to_string()]));
         let lockfile = lockfile_with_packages(&manifest, vec![locked]);
         assert!(check_lockfile_has_current_system(&lockfile, "x86_64-linux").is_ok());
+    }
+
+    #[test]
+    fn missing_host_lock_for_store_path_is_allowed_only_with_explicit_package_systems() {
+        let (_, _, darwin_store_path) = fake_store_path_lock("probe");
+        let manifest = mk_test_manifest_from_contents(with_latest_schema(indoc! {r#"
+            [install.probe_install_id]
+            store-path = "/nix/store/probe"
+            systems = ["aarch64-darwin"]
+        "#}));
+        let lockfile = lockfile_with_packages(manifest.as_latest_schema(), vec![
+            darwin_store_path.clone().into(),
+        ]);
+        assert!(check_lockfile_has_current_system(&lockfile, "x86_64-linux").is_ok());
+
+        let manifest = mk_test_manifest_from_contents(with_latest_schema(
+            "install.probe_install_id.store-path = '/nix/store/probe'",
+        ));
+        let lockfile =
+            lockfile_with_packages(manifest.as_latest_schema(), vec![darwin_store_path.into()]);
+        assert!(matches!(
+            check_lockfile_has_current_system(&lockfile, "x86_64-linux"),
+            Err(BuildEnvError::LockfileMissingCurrentSystem { .. })
+        ));
+    }
+
+    #[test]
+    fn implicitly_scoped_flake_requires_a_host_lock() {
+        let (_, _, darwin_flake) = fake_flake_installable_lock("flake");
+        let manifest = mk_test_manifest_from_contents(with_latest_schema(
+            "install.flake_install_id.flake = 'github:nowhere/exciting#flake'",
+        ));
+        let lockfile =
+            lockfile_with_packages(manifest.as_latest_schema(), vec![darwin_flake.into()]);
+
+        assert!(check_lockfile_has_current_system(&lockfile, "aarch64-darwin").is_ok());
+        let err = check_lockfile_has_current_system(&lockfile, "x86_64-linux").unwrap_err();
+        let BuildEnvError::LockfileMissingCurrentSystem {
+            system,
+            locked_systems,
+        } = err
+        else {
+            panic!("expected a missing flake lock on Linux, got {err:?}");
+        };
+        assert_eq!(
+            (system, locked_systems),
+            ("x86_64-linux".into(), vec!["aarch64-darwin".into()])
+        );
     }
 
     /// A lockfile whose packages are all locked for other systems must not
