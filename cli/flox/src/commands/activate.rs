@@ -8,7 +8,12 @@ use anyhow::{Context, Result, anyhow, bail};
 use bpaf::Bpaf;
 use crossterm::tty::IsTty;
 use flox_activations::hook::{bash_hook, fish_hook, tcsh_hook, zsh_hook};
-use flox_config::{AutoActivationPreference, Config, EnvironmentPromptConfig};
+use flox_config::{
+    AutoActivationPreference,
+    Config,
+    EnvironmentPromptConfig,
+    auto_activation_preference_key,
+};
 use flox_core::activate::context::{
     ActivateCtx,
     ActivateMode,
@@ -1234,6 +1239,11 @@ fn set_auto_activation_preference(
 /// names like `my.app`), which dotted-key parsing would shatter into several
 /// nested tables.
 ///
+/// The key is [`auto_activation_preference_key`] of the directory, never the
+/// bare path: keys are also matched as glob patterns, so a bare path that
+/// contains a glob metacharacter would record this decision for every other
+/// directory the pattern matches.
+///
 /// `env_path` must be canonical so it matches the directories the prompt hook
 /// discovers. Subcommand callers get this from
 /// [`Environment::parent_path`] (a popped `CanonicalPath`); the prompt hook
@@ -1245,7 +1255,7 @@ pub fn write_auto_activation_preference(
 ) -> Result<()> {
     let query = [
         Key::new("auto_activate_environments"),
-        Key::new(env_path.to_string_lossy().into_owned()),
+        Key::new(auto_activation_preference_key(&env_path.to_string_lossy())),
     ];
     update_config_with_query(config_dir, &query, Some(preference))?;
     Ok(())

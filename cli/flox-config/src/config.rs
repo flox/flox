@@ -309,17 +309,26 @@ pub enum AutoActivationPreference {
     Deny,
 }
 
+/// The `auto_activate_environments` key that stands for the directory `path`
+/// and matches no other directory when
+/// [`resolve_auto_activation_preference`] tries it as a pattern.
+pub fn auto_activation_preference_key(path: &str) -> String {
+    Pattern::escape(path)
+}
+
 /// Resolve the auto-activation preference for `path` (a canonical project
 /// directory) from the `auto_activate_environments` config.
 ///
-/// An exact key always wins. Otherwise every key is tried as a shell-style
-/// glob against `path`: `*` matches exactly one path component and `**`
-/// matches any depth, so `/home/me/work/*` covers the repositories directly
-/// under `work` but not `work` itself or anything nested deeper. When several
-/// patterns match and disagree, the result is `Deny`: auto-activation runs
-/// hooks, so an ambiguous configuration must not activate. Exact keys (as
-/// written by `flox activate allow`/`deny` and the consent prompt) remain the
-/// way to carve out a single directory from a pattern.
+/// An exact key always wins. The exact key for `path` is
+/// [`auto_activation_preference_key`] of `path`, which is what
+/// `flox activate allow`/`deny` and the consent prompt write. Otherwise every
+/// key is tried as a shell-style glob against `path`: `*` matches exactly one
+/// path component and `**` matches any depth, so `/home/me/work/*` covers the
+/// repositories directly under `work` but not `work` itself or anything
+/// nested deeper. When several patterns match and disagree, the result is
+/// `Deny`: auto-activation runs hooks, so an ambiguous configuration must not
+/// activate. Exact keys remain the way to carve out a single directory from a
+/// pattern.
 ///
 /// Keys that aren't valid UTF-8 or don't compile as a pattern are skipped so
 /// that one bad hand-edited entry can't fail every shell prompt.
@@ -327,13 +336,19 @@ pub fn resolve_auto_activation_preference(
     preferences: &HashMap<PathBuf, AutoActivationPreference>,
     path: &Path,
 ) -> Option<AutoActivationPreference> {
-    if let Some(preference) = preferences.get(path) {
+    // Don't also try `path` itself as an exact key: the path of a directory
+    // named `test-[*]` equals the escaped key of a directory named `test-*`,
+    // so that lookup would apply one directory's decision to the other.
+    //
+    // Don't fall back to escaping a lossy conversion of a non-UTF-8 `path`:
+    // distinct directories would share that key.
+    let exact = path
+        .to_str()
+        .and_then(|path| preferences.get(Path::new(&auto_activation_preference_key(path))));
+    if let Some(preference) = exact {
         return Some(preference.clone());
     }
 
-    // A literal directory name containing a glob metacharacter is still
-    // served by the exact lookup above; it may additionally match siblings
-    // as a pattern, which is accepted rather than escaping keys on write.
     let options = MatchOptions {
         case_sensitive: true,
         require_literal_separator: true,
@@ -567,6 +582,52 @@ mod tests {
         assert_eq!(
             resolve(&entries, "/w/b"),
             Some(AutoActivationPreference::Allow)
+        );
+    }
+
+    #[test]
+    fn key_for_directory_with_metacharacters_matches_no_other_directory() {
+        let resolved = [
+            ("/w/test-*", "/w/test-a"),
+            ("/w/test-?", "/w/test-a"),
+            ("/w/test[1]", "/w/test1"),
+            ("/w/**", "/w/a/b"),
+            // The other directory's path is the key itself.
+            ("/w/test-*", "/w/test-[*]"),
+            ("/w/test[1]", "/w/test[[]1[]]"),
+        ]
+        .map(|(directory, other)| {
+            let key = auto_activation_preference_key(directory);
+            let entries = [(key.as_str(), AutoActivationPreference::Allow)];
+            (resolve(&entries, directory), resolve(&entries, other))
+        });
+        let expected = vec![(Some(AutoActivationPreference::Allow), None); 6];
+        assert_eq!(resolved.to_vec(), expected);
+    }
+
+    #[test]
+    fn key_for_directory_with_metacharacters_beats_pattern() {
+        let key = auto_activation_preference_key("/w/test-*");
+        let entries = [
+            ("/w/*", AutoActivationPreference::Deny),
+            (key.as_str(), AutoActivationPreference::Allow),
+        ];
+        assert_eq!(
+            resolve(&entries, "/w/test-*"),
+            Some(AutoActivationPreference::Allow)
+        );
+    }
+
+    #[test]
+    fn key_for_directory_beats_raw_key_for_same_directory() {
+        let key = auto_activation_preference_key("/w/test-*");
+        let entries = [
+            ("/w/test-*", AutoActivationPreference::Allow),
+            (key.as_str(), AutoActivationPreference::Deny),
+        ];
+        assert_eq!(
+            resolve(&entries, "/w/test-*"),
+            Some(AutoActivationPreference::Deny)
         );
     }
 

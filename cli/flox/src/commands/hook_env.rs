@@ -880,11 +880,11 @@ fn gather_auto_activate_context(
         .iter()
         .map(|env| env.path().and_then(Path::parent).map(Path::to_path_buf))
         .collect();
-    // `flox activate allow`/`deny` key the config by the environment's parent
-    // path, which they derive by popping `.flox` off a `CanonicalPath`. Exact
-    // keys are therefore already canonical and comparable to `discovered`
-    // without re-canonicalizing here; pattern keys are matched against the
-    // same canonical directories.
+    // `flox activate allow`/`deny` derive the config key from the environment's
+    // parent path, which they get by popping `.flox` off a `CanonicalPath`.
+    // Exact keys therefore already stand for canonical directories and match
+    // `discovered` without re-canonicalizing here; pattern keys are matched
+    // against the same canonical directories.
     let mut allowed = Vec::new();
     let mut denied = Vec::new();
     for path in &discovered {

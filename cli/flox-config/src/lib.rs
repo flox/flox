@@ -24,6 +24,7 @@ pub use config::{
     PublishConfig,
     SearchLimit,
     TokenStorageMode,
+    auto_activation_preference_key,
     resolve_auto_activation_preference,
 };
 pub use write::ReadWriteError;
