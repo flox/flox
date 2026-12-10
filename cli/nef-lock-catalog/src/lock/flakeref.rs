@@ -20,10 +20,19 @@ impl TryFrom<&str> for NixFlakeref {
     type Error = anyhow::Error;
 
     fn try_from(value: &str) -> std::result::Result<Self, Self::Error> {
-        let expr = format!("builtins.parseFlakeRef \"{value}\"");
-
         let mut command = nix::nix_base_command();
-        command.arg("eval").arg("--json").arg("--expr").arg(expr);
+        command.arg("eval").arg("--json");
+        // Don't format the reference into the expression: Nix would read a `"`
+        // or a `${…}` inside it as syntax. The attrset and the `parsed` selector
+        // are required, because `nix eval` calls a top-level function with its
+        // `--argstr` arguments only when it has an attribute to select from the
+        // result.
+        command.args(["--argstr", "flakeRef", value]);
+        command.args([
+            "--expr",
+            "{ flakeRef }: { parsed = builtins.parseFlakeRef flakeRef; }",
+            "parsed",
+        ]);
 
         let output = command
             .output()
@@ -50,12 +59,16 @@ impl TryFrom<Value> for NixFlakeref {
     fn try_from(value: Value) -> std::result::Result<Self, Self::Error> {
         let catalog_json = serde_json::to_string(&value)?;
 
-        let expr = format!(
-            "let flakeRef = builtins.fromJSON ''{catalog_json}''; in builtins.flakeRefToString flakeRef"
-        );
-
         let mut command = nix::nix_base_command();
-        command.arg("eval").arg("--raw").arg("--expr").arg(expr);
+        command.arg("eval").arg("--raw");
+        // Don't format the JSON into the expression, and keep the attrset and
+        // the `url` selector: the comment in `TryFrom<&str>` gives the reasons.
+        command.args(["--argstr", "json", &catalog_json]);
+        command.args([
+            "--expr",
+            "{ json }: { url = builtins.flakeRefToString (builtins.fromJSON json); }",
+            "url",
+        ]);
 
         let output = command
             .output()

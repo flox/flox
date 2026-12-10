@@ -156,9 +156,16 @@ impl InstallableLocker for Nix {
         command.arg("--no-write-lock-file");
         command.arg("--json");
         command.args(["--system", system.as_ref()]);
+        // Don't format the reference into the expression: Nix would read a `"`
+        // or a `${…}` inside it as syntax. The attrset and the `locked` selector
+        // are required, because `nix eval` calls a top-level function with its
+        // `--argstr` arguments only when it has an attribute to select from the
+        // result.
+        command.args(["--argstr", "flakeRef", &descriptor.flake]);
         command.args([
             "--expr",
-            &format!(r#"builtins.lockFlakeInstallable "{}""#, descriptor.flake),
+            "{ flakeRef }: { locked = builtins.lockFlakeInstallable flakeRef; }",
+            "locked",
         ]);
 
         debug!(cmd=%command.display(), "running nix evaluation");
