@@ -61,8 +61,8 @@ jobs:
   # of this repository. A job-level skip does not post the per-leg contexts the
   # branch protection requires: on fork PR #4488, skipping `nix-build` at the
   # job level produced exactly one check run named `Nix build`, with no matrix
-  # suffix and zero per-leg contexts; all four `Nix build (<system>)` contexts
-  # on that commit came from the separate community-ci run. 14 of the 16
+  # suffix and zero per-leg contexts; every `Nix build (<system>)` context
+  # on that commit came from the separate community-ci run. Most of the
   # contexts in the `Main ruleset` are matrix legs owned by the four jobs gated
   # here, so a job-level skip does not leave a required context pending — it
   # means the context is never *created*, and the merge queue ejects the pull
@@ -101,6 +101,24 @@ jobs:
           # because `actions/checkout` materialises a working tree, and `tree:0`
           # would force that back out as on-demand tree fetches.
           filter: "blob:none"
+
+      - name: Check for changes under .github/scripts
+        id: scripts
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if git diff --no-renames --quiet "$BASE_SHA...$HEAD_SHA" -- .github/scripts/; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          else
+            difference=$?
+            [[ "$difference" == 1 ]] || exit "$difference"
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Test review policy scripts
+        if: steps.scripts.outputs.changed == 'true'
+        run: python3 -m unittest discover -s .github/scripts
 
       - name: "Verify the classifier"
         # Canary, not a test suite: a pull request that widens the allowlist
@@ -449,9 +467,6 @@ jobs:
           - system: "x86_64-linux"
             runner: "blacksmith-16vcpu-ubuntu-2404"
             local: true
-          - system: "x86_64-darwin"
-            runner: "blacksmith-4vcpu-ubuntu-2404"
-            local: false
           - system: "aarch64-linux"
             runner: "blacksmith-16vcpu-ubuntu-2404-arm"
             local: true
@@ -596,9 +611,6 @@ jobs:
           - system: "x86_64-linux"
             runner: "blacksmith-16vcpu-ubuntu-2404"
             local: true
-          - system: "x86_64-darwin"
-            runner: "blacksmith-4vcpu-ubuntu-2404"
-            local: false
           - system: "aarch64-linux"
             runner: "blacksmith-16vcpu-ubuntu-2404-arm"
             local: true
@@ -819,24 +831,12 @@ jobs:
       matrix:
         system:
           - "x86_64-linux"
-          - "x86_64-darwin"
           - "aarch64-linux"
           - "aarch64-darwin"
         test-tags:
           - "containerize"
           - "!containerize"
-        exclude:
-          # Skip containerize tests on x86_64-darwin (except the ones enabled in the include section below)
-          - system: "x86_64-darwin"
         include:
-          # Disable containerize and activation tests on x86_64-darwin
-          # Containerize tests are run through rosetta, and thus are slow and dont necessarily represent real usage.
-          # Activation tests are taking the largest part of test runtime (up to ~10 minutes)
-          # we disable these in an effort to speed up CI.
-          # We assume that activation is sufficiently tested on macos through aarch64-darwin
-          # and on x86_64-darwin through the remaining integration tests
-          - system: "x86_64-darwin"
-            test-tags: "!containerize,!activate"
           # Run the Linux legs locally (`local`) on 16 vCPU runners.
           - system: "x86_64-linux"
             runner: "blacksmith-16vcpu-ubuntu-2404"
@@ -986,6 +986,15 @@ jobs:
           sudo fuser -vm /nix || true
           sudo fuser -km /nix || true
 
+  risk-eval:
+    name: "Flox risk eval"
+    if: ${{ github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/risk-eval.yml
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
   summary:
     name: "Summary"
     # The one check the main ruleset requires, so renaming a job or changing
@@ -1008,6 +1017,7 @@ jobs:
       - "cli-unit"
       - "nix-build"
       - "nix-build-bats-tests"
+      - "risk-eval"
 
     steps:
       - name: "Check required jobs"

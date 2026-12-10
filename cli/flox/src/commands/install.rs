@@ -195,6 +195,8 @@ impl Install {
 
         // Get a list of the packages that this environment is already overriding via composition.
         let old_lockfile = concrete_environment.existing_lockfile(&flox)?;
+        let former_default_systems_notice =
+            message::FormerDefaultSystemsNotice::new(&concrete_environment, &flox);
         let existing_composer_package_overrides = old_lockfile
             .as_ref()
             .and_then(|lockfile| lockfile.compose.as_ref())
@@ -280,6 +282,7 @@ impl Install {
         message::packages_outputs_updated(&partitioned.outputs_updated, &description);
         message::packages_newly_overridden_by_composer(&new_package_overrides);
         message::print_default_systems_changed(old_lockfile.as_ref(), &lockfile);
+        drop(former_default_systems_notice);
         // Packages in a group share one resolution point, so adding one can
         // move the others. The diff only covers packages that were locked
         // before, which leaves out the ones just installed.
@@ -805,7 +808,6 @@ mod tests {
     use flox_rust_sdk::providers::catalog::test_helpers::catalog_replay_client;
     use flox_rust_sdk::utils::logging::test_helpers::test_subscriber_message_only;
     use flox_test_utils::GENERATED_DATA;
-    use flox_test_utils::manifests::EMPTY_ALL_SYSTEMS;
     use indoc::formatdoc;
     use tracing::instrument::WithSubscriber;
 
@@ -1137,13 +1139,13 @@ mod tests {
         let pkg_path = if is_linux { "darwin.ps" } else { "bpftrace" };
         let install_id = if is_linux { "ps" } else { "bpftrace" };
         let installed_systems = if is_linux {
-            "aarch64-darwin, x86_64-darwin"
+            "aarch64-darwin"
         } else {
             "aarch64-linux, x86_64-linux"
         };
         flox.floxhub_client = catalog_replay_client(response_path).await;
 
-        let _env = new_path_environment_in(&flox, EMPTY_ALL_SYSTEMS, tempdir.path());
+        let _env = new_path_environment_in(&flox, "version = 1", tempdir.path());
         let install_cmd = Install {
             environment: EnvironmentSelect::Dir(tempdir.path().to_path_buf()),
             id: vec![],
@@ -1165,9 +1167,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn warns_when_default_systems_changed_on_relock() {
         let (mut flox, _tempdir) = flox_instance();
-        // On x86_64-darwin the implicit default set still contains all four
-        // systems, so there is no transition to warn about (and the replayed
-        // request below would not match).
+        // The relock leaves nothing locked for an x86_64-darwin host, so the
+        // build that completes the install fails there.
         if flox.system == "x86_64-darwin" {
             return;
         }
@@ -1199,7 +1200,7 @@ mod tests {
             ✔ 'curl' installed to environment 'name'
             ℹ 'curl' has additional outputs, use 'flox list -a' to see more
             ! packages have been removed from lockfile for 'x86_64-darwin'
-            To reinstall, add 'x86_64-darwin' to 'options.systems' with 'flox edit'
+            Flox no longer supports 'x86_64-darwin'
         "});
     }
 
@@ -1236,7 +1237,7 @@ mod tests {
         assert_eq!(writer.to_string(), formatdoc! {"
             ✔ 'fd' installed to environment 'name'
             ! packages have been removed from lockfile for 'x86_64-darwin'
-            To reinstall, add 'x86_64-darwin' to 'options.systems' with 'flox edit'
+            Flox no longer supports 'x86_64-darwin'
             ℹ Other packages in environment 'name' changed:
             - hello: 2.12.3 -> 2.10 (older rev, 2026-07-05 -> 2022-01-25)
         "});

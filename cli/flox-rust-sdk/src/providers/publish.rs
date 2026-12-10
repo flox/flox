@@ -517,7 +517,9 @@ impl ClientSideCatalogStoreConfig {
     }
 
     /// Upload a single store path to a Catalog Store.
-    #[instrument(skip_all, fields(progress = format!("Uploading '{store_path}'")))]
+    #[instrument(skip_all, fields(
+        progress = format!("Uploading '{store_path}'"),
+        print_when_non_interactive = true))]
     fn upload_store_path(
         destination_url: &Url,
         signing_key_path: Option<&Path>,

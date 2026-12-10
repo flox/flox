@@ -676,6 +676,46 @@ EOF
 
 # ---------------------------------------------------------------------------- #
 
+# bats test_tags=services:stop,services:start,services:terminating
+@test "start and stop report services that are already terminating" {
+  run "$FLOX_BIN" init
+  assert_success
+  run "$FLOX_BIN" edit -f "${TESTS_DIR}/services/terminating_services.toml"
+  assert_success
+
+  run "$FLOX_BIN" activate -- bash <(cat <<'EOF'
+    set -euo pipefail
+    cleanup() {
+      touch release-shutdown
+      if [ -n "${stop_pid:-}" ]; then
+        wait "$stop_pid"
+      fi
+    }
+    trap cleanup EXIT
+
+    "$FLOX_BIN" services start gated
+    "${TESTS_DIR}"/services/wait_for_service_status.sh gated:Running
+    # The first stop waits for shutdown, so run it concurrently with the checks.
+    "$FLOX_BIN" services stop gated > first-stop.log 2>&1 &
+    stop_pid=$!
+    "${TESTS_DIR}"/services/wait_for_service_status.sh gated:Terminating
+
+    timeout 10s "$FLOX_BIN" services stop
+    start_status=0
+    timeout 10s "$FLOX_BIN" services start || start_status=$?
+    [ "$start_status" -eq 1 ]
+    "${TESTS_DIR}"/services/wait_for_service_status.sh gated:Terminating other:Running
+EOF
+)
+  assert_success
+  assert_line "! Service 'gated' is already terminating."
+  assert_line "✘ ERROR: Service 'gated' is terminating. Try starting it again after it exits."
+  assert_line "✘ ERROR: Failed to start 1 services."
+  assert_line "✔ Service 'other' started."
+  refute_output --partial "Service 'gated' is not running"
+  refute_output --partial "already running"
+}
+
 # bats test_tags=services:stop
 @test "stop: errors if a service doesn't exist" {
   setup_sleeping_services

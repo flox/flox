@@ -285,6 +285,7 @@ impl Build {
 
         let base_dir = env.parent_path()?;
         let expression_ref = NixFlakeref::from_path(env.dot_flox_path())?; // TODO: decouple from env
+        let _former_default_systems_notice = message::FormerDefaultSystemsNotice::new(&env, &flox);
         let flox_env_build_outputs = env.build(&flox)?;
         let lockfile: Lockfile = env.lockfile(&flox)?.into();
 
@@ -335,12 +336,10 @@ impl Build {
         };
 
         let base_dir = env.parent_path()?;
+        let _former_default_systems_notice = message::FormerDefaultSystemsNotice::new(&env, &flox);
         let built_environments = env.build(&flox)?;
 
         let lockfile: Lockfile = env.lockfile(&flox)?.into();
-
-        // Used for non building expressions and manifest builds
-        prefetch_flake_ref(&COMMON_NIXPKGS_URL)?;
 
         let lockfile_manifest = lockfile.migrated_manifest()?;
         let (packages_to_build, expression_ref, expression_path_ref) = {
@@ -378,6 +377,9 @@ impl Build {
         let has_manifest_build = packages_to_build
             .iter()
             .any(|target| target.kind().is_manifest_build());
+        if has_manifest_build {
+            prefetch_flake_ref(&COMMON_NIXPKGS_URL)?;
+        }
         subcommand_metric!(
             "build",
             "has_expression_build" = has_expression_build,
@@ -684,6 +686,7 @@ impl Build {
         };
 
         let expression_ref = NixFlakeref::from_path(env.dot_flox_path())?;
+        let _former_default_systems_notice = message::FormerDefaultSystemsNotice::new(&env, flox);
         let lockfile: Lockfile = env.lockfile(flox)?.into();
         let manifest = lockfile.migrated_manifest()?;
 

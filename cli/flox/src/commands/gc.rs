@@ -247,7 +247,13 @@ fn gc_readers(
 
 /// Runs `nix store gc` and updates the spinner so that there's an indication
 /// that garbage collection hasn't stalled.
-#[instrument(skip_all, fields(progress = "Garbage collecting package data"))]
+#[instrument(
+    skip_all,
+    fields(
+        progress = "Garbage collecting package data",
+        print_when_non_interactive = true
+    )
+)]
 fn run_store_gc() -> Result<String> {
     let mut cmd = gc_command();
     let (mut stdout, reader, mut proc) = gc_readers(&mut cmd)?;

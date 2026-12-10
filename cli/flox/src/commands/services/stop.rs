@@ -46,6 +46,14 @@ impl Stop {
         )?;
 
         for process in named_processes {
+            if process.is_terminating() {
+                message::warning(format!(
+                    "Service '{}' is already terminating.",
+                    process.name
+                ));
+                continue;
+            }
+
             if !process.is_running {
                 message::warning(format!("Service '{}' is not running", process.name));
                 continue;

@@ -45,7 +45,7 @@ use nef_lock_catalog::{
     UPDATE_CATALOGS_COMMAND,
     scan_package,
 };
-use tracing::{debug, info_span, instrument, warn};
+use tracing::{Instrument, debug, info_span, instrument, warn};
 
 use super::{DirEnvironmentSelect, dir_environment_select};
 use crate::commands::build::{
@@ -418,9 +418,8 @@ impl Publish {
         let Some(lockfile) = path_env.existing_lockfile(&flox)? else {
             bail!(build_repo_err("Environment must be locked."));
         };
-
-        // Used for non building expressions and manifest builds
-        prefetch_flake_ref(&COMMON_NIXPKGS_URL)?;
+        let _former_default_systems_notice =
+            message::FormerDefaultSystemsNotice::new(&path_env, &flox);
 
         let lockfile_manifest = lockfile.migrated_manifest()?;
         let package = {
@@ -443,6 +442,9 @@ impl Publish {
             publish_config.base_catalog_url_select.as_ref(),
         )?;
         let has_manifest_build = package.kind().is_manifest_build();
+        if has_manifest_build {
+            prefetch_flake_ref(&COMMON_NIXPKGS_URL)?;
+        }
         let fetcher = match &publish_config.base_catalog_url_select {
             Some(BaseCatalogUrlSelect::NixpkgsUrl(_)) => CatalogFlakeFetcher::Git,
             _ if has_manifest_build => CatalogFlakeFetcher::Git,
@@ -674,11 +676,9 @@ impl Publish {
             async || {
                 let span = info_span!(
                     "publish",
-                    progress = "Waiting for confirmation of successful publish..."
+                    progress = "Waiting for confirmation of successful publish...",
+                    print_when_non_interactive = true
                 );
-                // Using a block here instead of `span.in_scope()` because
-                // that's not an async context.
-                let _ = span.enter();
                 let catalog = &flox.floxhub_client;
                 publish_provider
                     .wait_for_publish_completion(
@@ -687,6 +687,7 @@ impl Publish {
                         PUBLISH_COMPLETION_POLL_INTERVAL_MILLIS,
                         PUBLISH_COMPLETION_TIMEOUT_MILLIS,
                     )
+                    .instrument(span)
                     .await
                     .context("Failed while waiting for publish confirmation")
             },

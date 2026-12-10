@@ -45,16 +45,7 @@ ignore_cmd_errors = true
 
 # Install a package that only exists on Linux
 [resolve.bpftrace]
-# Requests all four systems, including x86_64-darwin, which is no longer an
-# implicit default. The test replaying this asks for them explicitly
-# (`EMPTY_ALL_SYSTEMS`) to cover resolution against non-default systems, so the
-# recording has to be made the same way.
-pre_cmd = '''
-    flox init
-    tomlq --in-place --toml-output \
-        '.options.systems = [ "aarch64-darwin", "aarch64-linux", "x86_64-darwin", "x86_64-linux" ]' \
-        .flox/env/manifest.toml
-'''
+pre_cmd = "flox init"
 cmd = "flox install bpftrace"
 
 # Install multiple packages that only exist on Linux
@@ -268,24 +259,14 @@ cmd = "flox install daemonize"
 
 # This is used to trigger the "only install for some systems" code path
 [resolve.darwin_ps_all]
-# Requests all four systems, including x86_64-darwin, which is no longer an
-# implicit default. The test replaying this asks for them explicitly
-# (`EMPTY_ALL_SYSTEMS`) to cover resolution against non-default systems, so the
-# recording has to be made the same way. x86_64-darwin in particular has to
-# stay enabled for `darwin.ps` to resolve for it.
-pre_cmd = '''
-    flox init
-    tomlq --in-place --toml-output \
-        '.options.systems = [ "aarch64-darwin", "aarch64-linux", "x86_64-darwin", "x86_64-linux" ]' \
-        .flox/env/manifest.toml
-'''
+pre_cmd = "flox init"
 cmd = "flox install darwin.ps"
 ignore_cmd_errors = true # build will fail on linux, that's fine
 
 [resolve.darwin_ps]
 pre_cmd = '''
     flox init
-    tomlq --in-place --toml-output '.options.systems = [ "x86_64-darwin" ]' .flox/env/manifest.toml
+    tomlq --in-place --toml-output '.options.systems = [ "aarch64-darwin" ]' .flox/env/manifest.toml
 '''
 cmd = "flox install darwin.ps"
 ignore_cmd_errors = true # build will fail on linux, that's fine
@@ -295,7 +276,7 @@ pre_cmd = '''
     flox init
 '''
 cmd = '''
-    tomlq --in-place --toml-output '.options.systems = [ "x86_64-darwin", "aarch64-linux" ]' .flox/env/manifest.toml
+    tomlq --in-place --toml-output '.options.systems = [ "aarch64-darwin", "aarch64-linux" ]' .flox/env/manifest.toml
     flox install darwin.ps
 '''
 ignore_cmd_errors = true # build will fail on linux, that's fine
@@ -310,7 +291,7 @@ pre_cmd = '''
     flox init
 '''
 cmd = '''
-    tomlq --in-place --toml-output '.options.systems = [ "x86_64-darwin", "aarch64-linux" ]' .flox/env/manifest.toml
+    tomlq --in-place --toml-output '.options.systems = [ "aarch64-darwin", "aarch64-linux" ]' .flox/env/manifest.toml
     flox install darwin.ps
 '''
 ignore_cmd_errors = true # build will fail on linux, that's fine
@@ -338,7 +319,7 @@ pre_cmd = '''
     flox init
 '''
 cmd = '''
-    tomlq --in-place --toml-output '.options.systems = [ "x86_64-darwin", "aarch64-linux" ]' .flox/env/manifest.toml
+    tomlq --in-place --toml-output '.options.systems = [ "aarch64-darwin", "aarch64-linux" ]' .flox/env/manifest.toml
     flox install darwin.ps
 '''
 ignore_cmd_errors = true # build will fail on linux, that's fine
@@ -522,8 +503,7 @@ post_cmd = '''
 '''
 
 
-# Install a specific version of Node that doesn't exist on x86_64-darwin
-# so we get "constraints too tight" as a resolution message
+# Request a Node version unavailable on aarch64-darwin.
 [resolve.old_node]
 pre_cmd = "flox init"
 cmd = "flox install nodejs@14.16.1"
@@ -668,20 +648,6 @@ cmd = "flox install tabula"
 pre_cmd = "flox init"
 cmd = "flox install python314Packages.toml"
 
-[resolve.torchvision-bin]
-# Requests all four systems, including x86_64-darwin, which is no longer an
-# implicit default. x86_64-darwin is the system that has no page in common with
-# the others, so the "systems not on same page" error this records only occurs
-# when it is asked for explicitly. The test replaying it pins the same set.
-pre_cmd = '''
-    flox init
-    tomlq --in-place --toml-output \
-        '.options.systems = [ "aarch64-darwin", "aarch64-linux", "x86_64-darwin", "x86_64-linux" ]' \
-        .flox/env/manifest.toml
-'''
-cmd = "flox install python311Packages.torchvision-bin"
-ignore_cmd_errors = true
-
 [resolve.webmention_ripgrep_rails]
 pre_cmd = "flox init"
 cmd = "flox install -i foo rubyPackages_3_2.webmention ripgrep -i bar rubyPackages_3_2.rails"
@@ -698,6 +664,31 @@ ignore_cmd_errors = true # packages conflict
 [resolve.hello-curl-not-in-toplevel]
 pre_cmd = "flox init"
 cmd = "printf 'version=1\n[install]\n%s\n%s\n%s\n' 'hello.pkg-path = \"hello\"' 'curl.pkg-path = \"curl\"' 'curl.pkg-group = \"not-toplevel\"' | flox edit -f -"
+
+# The recording holds both resolve requests, which are identical because the recorder doesn't keep the query string.
+# `flox upgrade --dry-run` of an environment where fd 8.3.1 keeps the package group on the 2022-01-25 revision.
+# Locks with `flox lock-manifest` so that nothing is downloaded, and saves the lockfile that precedes the upgrade.
+[resolve.upgrade_dry_run_fd_8_3_1_hello]
+pre_cmd = '''
+    flox init
+    tomlq --in-place --toml-output \
+        '.install = {
+            fd: { "pkg-path": "fd", version: "8.3.1" },
+            hello: { "pkg-path": "hello" }
+        } | .options.systems = [ "aarch64-darwin", "aarch64-linux", "x86_64-linux" ]' \
+        .flox/env/manifest.toml
+    flox lock-manifest .flox/env/manifest.toml > .flox/env/manifest.lock
+    cp .flox/env/manifest.toml before-manifest.toml
+    cp .flox/env/manifest.lock before-manifest.lock
+'''
+cmd = "flox upgrade --dry-run"
+post_cmd = '''
+    envs_output_dir="$(dirname "$RESPONSE_FILE")/../envs"
+    env_dir="$envs_output_dir/fd_8_3_1_hello_before_upgrade"
+    mkdir -p "$env_dir"
+    cp before-manifest.toml "$env_dir/manifest.toml"
+    cp before-manifest.lock "$env_dir/manifest.lock"
+'''
 
 [search.hello]
 cmd = "flox search hello"
@@ -1015,7 +1006,7 @@ skip_if_output_exists = "envs/hello"
 pre_cmd = '''
     flox init
     tomlq --in-place --toml-output \
-        '.options.systems = [ "aarch64-darwin", "aarch64-linux", "x86_64-darwin", "x86_64-linux" ]' \
+        '.options.systems = [ "aarch64-darwin", "aarch64-linux", "x86_64-linux" ]' \
         .flox/env/manifest.toml
 '''
 cmd = "flox install hello"

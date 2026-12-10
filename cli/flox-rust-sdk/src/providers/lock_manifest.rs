@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Display;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -37,9 +37,17 @@ use flox_manifest::parsed::latest::{
     PkgGroups,
 };
 use flox_manifest::parsed::{Inner, latest};
-use flox_manifest::raw::DEFAULT_SYSTEMS_STR;
+use flox_manifest::raw::{
+    DEFAULT_SYSTEMS_STR,
+    MANIFEST_INSTALL_KEY,
+    MANIFEST_OPTIONS_KEY,
+    MANIFEST_SYSTEMS_KEY,
+    RETIRED_SYSTEM,
+    is_former_default_systems,
+};
 use flox_manifest::{Manifest, ManifestError, MigratedTypedOnly};
 use floxhub_client::{
+    CatalogPage,
     FloxhubClientError,
     MessageLevel,
     MsgAttrPathNotFoundNotFoundForAllSystems,
@@ -49,6 +57,7 @@ use floxhub_client::{
     MsgUnknown,
     MsgVersionNotFound,
     PackageGroup,
+    PackageResolutionInfo,
     ResolutionMessage,
     ResolvedPackageGroup,
     StabilityAvailability,
@@ -93,6 +102,16 @@ pub enum ResolveError {
         in_include: bool,
     },
 
+    #[error("{}", retired_system_message(setting, include.as_deref()))]
+    RetiredSystem {
+        setting: RetiredSystemSetting,
+        /// The included environment the setting comes from, if the manifest
+        /// being locked doesn't set it.
+        include: Option<String>,
+    },
+
+    /// Never raised for [RETIRED_SYSTEM], which [ResolveError::RetiredSystem]
+    /// reports before resolution, so this never advises adding it.
     // todo: this should probably part of some validation logic of the manifest file
     //       rather than occurring during the locking process creation
     #[error(
@@ -212,6 +231,101 @@ fn unknown_stability_message(
     }
 }
 
+/// A setting that names [RETIRED_SYSTEM].
+#[derive(Debug, Clone, PartialEq)]
+pub enum RetiredSystemSetting {
+    /// `options.systems`
+    Options,
+    /// `install.<INSTALL_ID>.systems`
+    Package(String),
+}
+
+impl RetiredSystemSetting {
+    fn key_path(&self) -> String {
+        match self {
+            Self::Options => format!("{MANIFEST_OPTIONS_KEY}.{MANIFEST_SYSTEMS_KEY}"),
+            Self::Package(install_id) => format!(
+                "{MANIFEST_INSTALL_KEY}.{}.{MANIFEST_SYSTEMS_KEY}",
+                toml_edit::Key::new(install_id.as_str())
+            ),
+        }
+    }
+
+    /// The first setting of `manifest` that names [RETIRED_SYSTEM].
+    ///
+    /// Store paths are left out: a store path is built for exactly the system
+    /// its `systems` names, so there is nothing to remove from that list short
+    /// of the package itself.
+    fn find(manifest: &ManifestLatest) -> Option<Self> {
+        let names_retired = |systems: Option<&Vec<String>>| {
+            systems.is_some_and(|s| s.iter().any(|s| s == RETIRED_SYSTEM))
+        };
+        if names_retired(manifest.options.systems.as_ref()) {
+            return Some(Self::Options);
+        }
+        manifest
+            .install
+            .inner()
+            .iter()
+            .find(|(_, descriptor)| {
+                let systems = match descriptor {
+                    ManifestPackageDescriptor::Catalog(descriptor) => &descriptor.systems,
+                    ManifestPackageDescriptor::FlakeRef(descriptor) => &descriptor.systems,
+                    ManifestPackageDescriptor::StorePath(_) => return false,
+                };
+                names_retired(systems.as_ref())
+            })
+            .map(|(install_id, _)| Self::Package(install_id.clone()))
+    }
+
+    /// Whether `manifest` contributes this setting's value to `merged`.
+    fn is_set_by(&self, manifest: &ManifestLatest, merged: &ManifestLatest) -> bool {
+        match self {
+            Self::Options => manifest.options.systems == merged.options.systems,
+            Self::Package(install_id) => {
+                let descriptor = manifest.install.inner().get(install_id);
+                descriptor.is_some() && descriptor == merged.install.inner().get(install_id)
+            },
+        }
+    }
+}
+
+fn retired_system_message(setting: &RetiredSystemSetting, include: Option<&str>) -> String {
+    let location = format!("'{}'", setting.key_path());
+    match include {
+        None => formatdoc! {"
+            Flox no longer supports '{RETIRED_SYSTEM}', but {location} includes it.
+            Remove '{RETIRED_SYSTEM}' from {location} with 'flox edit'."},
+        Some(include) => formatdoc! {"
+            Flox no longer supports '{RETIRED_SYSTEM}', but {location} of included environment '{include}' includes it.
+            Change it in that environment, or override it with 'flox edit'."},
+    }
+}
+
+/// Drop `merged.options.systems` if it came from an included environment and
+/// is the systems `flox init` used to write into every manifest.
+///
+/// This runs after the merge, on the merged value, so each include's
+/// `options.systems` keeps the priority it was written with. The composer's
+/// own systems are left alone: [CoreEnvironment::lock] removes those, and an
+/// edit that adds them is an error.
+///
+/// [CoreEnvironment::lock]: crate::models::environment::CoreEnvironment::lock
+///
+/// The composer can't rewrite an included environment's manifest, so the
+/// former default systems are dropped only for the merge, with no message.
+fn without_included_former_default_systems(
+    mut merged: ManifestLatest,
+    composer: &ManifestLatest,
+) -> ManifestLatest {
+    if composer.options.systems.is_none()
+        && is_former_default_systems(merged.options.systems.as_deref())
+    {
+        merged.options.systems = None;
+    }
+    merged
+}
+
 /// Errors that occur during merging a manifest that flox edit can recover from
 #[derive(Debug, thiserror::Error)]
 pub enum RecoverableMergeError {
@@ -267,6 +381,154 @@ impl From<LockResult> for Lockfile {
             LockResult::Changed(lockfile) => lockfile,
             LockResult::Unchanged(lockfile) => lockfile,
         }
+    }
+}
+
+/// A package group that resolved to an older catalog revision than the
+/// newest one available to it, because of some of its packages.
+///
+/// The newest revision available to a group is the newest page of the group's
+/// stability that has a candidate for at least one of its packages
+/// (`get_candidate_derivations` in flox/floxhub at
+/// src/catalog-server/catalog_server/db/catalog_db.py).
+/// A group resolves to the newest page that lists every package of the group
+/// on every system it is resolved for (`GroupResolver` in the same
+/// repository's src/catalog-server/catalog_server/core/resolver.py), so the
+/// packages a newer page doesn't list keep all the others on the older page.
+/// The catalog lists a package on a page only if it passes every check there:
+/// missing builds, version, unfree, broken, insecure and license. A package
+/// that isn't listed is therefore not necessarily unknown to the catalog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldBackGroup {
+    pub group: String,
+    /// The packages that the newest revision available to the group doesn't
+    /// list on some or all of the systems the group resolved them on, by
+    /// install ID.
+    pub holding_back: BTreeMap<String, HolderSystems>,
+    /// The group's other packages that the newest revision lists with a
+    /// different build than the resolved one, by install ID and system.
+    ///
+    /// A different build can be an upgrade, a rebuild of the same version, or
+    /// an older version.
+    pub different_builds: BTreeMap<String, BTreeMap<System, BuildChange>>,
+}
+
+/// The systems a package resolved on, split by whether the newest revision
+/// lists it for them.
+///
+/// These are the systems the package was requested for, so a `systems` list
+/// on the package in the manifest has already limited them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HolderSystems {
+    /// Systems the newest revision doesn't list the package for.
+    pub without_build: BTreeSet<System>,
+    /// Systems the newest revision lists the package for.
+    pub with_build: BTreeSet<System>,
+}
+
+/// The versions of a package's resolved build and of its different build on
+/// the newest revision, on one system.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildChange {
+    pub version: String,
+    pub newest_version: String,
+}
+
+/// Whether the catalog flags `package` as lacking a confirmed pre-built copy
+/// where it expects one.
+///
+/// The catalog sets `missing_builds` on a package that is unfree, insecure or
+/// broken as well, but it expects a build only for one that is none of those
+/// (a flag it hasn't set counts as false)
+/// (`Checker.check_missing_builds` in flox/floxhub at
+/// src/catalog-server/catalog_server/core/resolver.py).
+fn expects_build_missing(package: &PackageResolutionInfo) -> bool {
+    package.missing_builds == Some(true)
+        && !package.unfree.unwrap_or(false)
+        && !package.insecure.unwrap_or(false)
+        && !package.broken.unwrap_or(false)
+}
+
+/// The packages a page lists, by install ID and system.
+fn packages_by_install_id_and_system(
+    page: &CatalogPage,
+) -> BTreeMap<(&str, System), &PackageResolutionInfo> {
+    page.packages
+        .iter()
+        .flatten()
+        .map(|package| {
+            (
+                (package.install_id.as_str(), package.system.to_string()),
+                package,
+            )
+        })
+        .collect()
+}
+
+impl HeldBackGroup {
+    /// Compare the page `group` resolved to with the newest page the catalog
+    /// sent for it, by install ID and system.
+    ///
+    /// Returns `None` unless the newest page doesn't list a package that the
+    /// resolved page has and lists a different build of another. That includes
+    /// when the catalog sent no page newer than the resolved one, which is
+    /// also the case when the resolved page is the newest.
+    ///
+    /// Also returns `None` when the newest page lists a package with an
+    /// expected build missing ([expects_build_missing]). The catalog passes
+    /// such a package only when no page passed the strict resolution of the
+    /// whole group (`GroupResolver.smart_resolver` in flox/floxhub at
+    /// src/catalog-server/catalog_server/core/resolver.py), so the group
+    /// without its holders needn't resolve to that page.
+    fn find(group: &ResolvedPackageGroup) -> Option<Self> {
+        let resolved = group.page.as_ref()?;
+        let newest = group
+            .candidate_pages
+            .iter()
+            .filter(|candidate| candidate.page > resolved.page)
+            .max_by_key(|candidate| candidate.page)?;
+        let resolved = packages_by_install_id_and_system(resolved);
+        let newest = packages_by_install_id_and_system(newest);
+        if newest
+            .values()
+            .any(|package| expects_build_missing(package))
+        {
+            return None;
+        }
+
+        let mut holding_back: BTreeMap<String, HolderSystems> = BTreeMap::new();
+        for (install_id, system) in resolved.keys() {
+            let systems = holding_back.entry(install_id.to_string()).or_default();
+            if newest.contains_key(&(*install_id, system.clone())) {
+                systems.with_build.insert(system.clone());
+            } else {
+                systems.without_build.insert(system.clone());
+            }
+        }
+        holding_back.retain(|_, systems| !systems.without_build.is_empty());
+
+        let mut different_builds: BTreeMap<String, BTreeMap<System, BuildChange>> = BTreeMap::new();
+        for ((install_id, system), package) in &resolved {
+            let Some(newer) = newest.get(&(*install_id, system.clone())) else {
+                continue;
+            };
+            if holding_back.contains_key(*install_id) || newer.derivation == package.derivation {
+                continue;
+            }
+            different_builds
+                .entry(install_id.to_string())
+                .or_default()
+                .insert(system.clone(), BuildChange {
+                    version: package.version.clone(),
+                    newest_version: newer.version.clone(),
+                });
+        }
+
+        (!holding_back.is_empty() && !different_builds.is_empty()).then(|| Self {
+            group: group.name.clone(),
+            holding_back,
+            different_builds,
+        })
     }
 }
 
@@ -468,6 +730,9 @@ impl LockManifest {
         )
         .map_err(EnvironmentError::Recoverable)?;
 
+        Self::check_retired_system(&merged, manifest.as_latest_schema(), compose.as_ref())
+            .map_err(|e| EnvironmentError::Core(CoreEnvironmentError::Resolve(e)))?;
+
         let catalog = &flox.floxhub_client;
         let packages =
             Self::resolve_manifest(&merged, seed_lockfile, catalog, &flox.installable_locker)
@@ -511,6 +776,43 @@ impl LockManifest {
         };
 
         Ok(lockfile)
+    }
+
+    /// Find the groups that some of their packages keep from upgrading.
+    ///
+    /// Resolves the groups of `manifest` that `seed_lockfile` leaves entirely
+    /// unlocked once more, asking for the newest page too, which makes the
+    /// catalog evaluate every page of those groups. Nothing is sent when there
+    /// are none.
+    ///
+    /// A group with a single package has nothing to hold it back.
+    /// A group with a locked package is resolved with that package's
+    /// derivation as a constraint before the catalog relaxes any
+    /// (`GroupResolver.smart_resolver` in flox/floxhub at
+    /// src/catalog-server/catalog_server/core/resolver.py), so the page it
+    /// resolves to need not be the page the group would choose unlocked, and
+    /// comparing pages wouldn't show what keeps the group from upgrading.
+    pub async fn find_held_back_groups(
+        manifest: &ManifestLatest,
+        seed_lockfile: Option<&Lockfile>,
+        client: &impl floxhub_client::CatalogClientTrait,
+    ) -> Result<Vec<HeldBackGroup>, ResolveError> {
+        let groups = Self::collect_resolution_package_groups(manifest, seed_lockfile)?
+            .filter(|group| group.descriptors.iter().all(|d| d.derivation.is_none()))
+            .filter(|group| {
+                group
+                    .descriptors
+                    .iter()
+                    .unique_by(|d| &d.install_id)
+                    .count()
+                    > 1
+            })
+            .collect::<Vec<_>>();
+        if groups.is_empty() {
+            return Ok(vec![]);
+        }
+        let resolved = client.resolve_with_candidate_pages(groups, 1).await?;
+        Ok(resolved.iter().filter_map(HeldBackGroup::find).collect())
     }
 
     /// Fetch included environments and merge them with the manifest, returning
@@ -685,6 +987,7 @@ impl LockManifest {
         let (merged, warnings) = composite
             .merge_all(merger)
             .map_err(RecoverableMergeError::Merge)?;
+        let merged = without_included_former_default_systems(merged, manifest);
 
         // Stitch everything together into a Compose object
         let compose = Compose {
@@ -694,6 +997,40 @@ impl LockManifest {
         };
 
         Ok((merged, Some(compose)))
+    }
+
+    /// Error if `merged` names [RETIRED_SYSTEM], saying whether `composer` or
+    /// which included environment in `compose` sets it.
+    ///
+    /// This runs before resolution, so that a request for the retired system
+    /// never reaches the catalog.
+    fn check_retired_system(
+        merged: &ManifestLatest,
+        composer: &ManifestLatest,
+        compose: Option<&Compose>,
+    ) -> Result<(), ResolveError> {
+        let Some(setting) = RetiredSystemSetting::find(merged) else {
+            return Ok(());
+        };
+        if setting.is_set_by(composer, merged) {
+            return Err(ResolveError::RetiredSystem {
+                setting,
+                include: None,
+            });
+        }
+        // Later includes take priority, so the last one that matches is the
+        // one whose value was merged.
+        let include = compose
+            .into_iter()
+            .flat_map(|compose| compose.include.iter().rev())
+            .find(|include| {
+                include
+                    .manifest
+                    .migrate_typed_only(None)
+                    .is_ok_and(|manifest| setting.is_set_by(manifest.as_latest_schema(), merged))
+            })
+            .map(|include| include.name.clone());
+        Err(ResolveError::RetiredSystem { setting, include })
     }
 
     /// Helper method that removes the first IncludeToUpgrade that matches a given
@@ -1172,9 +1509,7 @@ impl LockManifest {
                         tracing::debug!(kind = "version_not_found");
                         let Some(failure) = versions_at_other_stabilities.get(&inner.install_id)
                         else {
-                            failures.push(ResolutionFailure::FallbackMessage {
-                                msg: inner.msg.clone(),
-                            });
+                            Self::record_version_unavailable(&mut failures, inner, manifest);
                             continue;
                         };
                         // The catalog sends one message per system; report
@@ -1222,15 +1557,53 @@ impl LockManifest {
         Ok(failures)
     }
 
+    /// Adds the system a version is missing on to the failure for its install
+    /// ID, starting one if there is none.
+    ///
+    /// The catalog reports a missing version once per system, and its message
+    /// names the system, so those messages can't be shown as they are without
+    /// repeating the failure for each system. A message that doesn't name a
+    /// system has nothing to merge on, so it is kept as the catalog sent it.
+    fn record_version_unavailable(
+        failures: &mut Vec<ResolutionFailure>,
+        msg: &MsgVersionNotFound,
+        manifest: &ManifestLatest,
+    ) {
+        if msg.system.is_empty() {
+            failures.push(ResolutionFailure::FallbackMessage {
+                msg: msg.msg.clone(),
+            });
+            return;
+        }
+        let reported = failures.iter_mut().find_map(|f| match f {
+            ResolutionFailure::VersionUnavailable(reported)
+                if reported.install_id == msg.install_id =>
+            {
+                Some(reported)
+            },
+            _ => None,
+        });
+        if let Some(reported) = reported {
+            reported.add_system(&msg.system);
+            return;
+        }
+        let failure = match VersionUnavailable::new(msg, manifest) {
+            Some(failure) => ResolutionFailure::VersionUnavailable(failure),
+            None => ResolutionFailure::FallbackMessage {
+                msg: msg.msg.clone(),
+            },
+        };
+        failures.push(failure);
+    }
+
     /// Versions that a group's stability lacks but another stability has,
     /// keyed by install ID.
     ///
     /// The catalog reports a missing version once per system, so this keeps
     /// the stabilities with a build on every system. A version that no
-    /// stability has on every system is left out, and its per-system messages
-    /// are reported as the catalog sent them. So is a version with a message
-    /// that doesn't name stabilities: stability advice would hide that
-    /// system's failure.
+    /// stability has on every system is left out, and is reported without
+    /// stability advice. So is a version with a message that doesn't name
+    /// stabilities: stability advice would hide that system's failure.
     fn versions_at_other_stabilities(
         msgs: &[ResolutionMessage],
         manifest: &ManifestLatest,
@@ -1528,6 +1901,7 @@ pub enum ResolutionFailure {
         invalid_systems: Vec<String>,
     },
     SystemsNotOnSamePage(MsgAttrPathNotFoundSystemsNotOnSamePage),
+    VersionUnavailable(VersionUnavailable),
     ConstraintsTooTight {
         catalog_message: MsgConstraintsTooTight,
         group: String,
@@ -1536,6 +1910,84 @@ pub enum ResolutionFailure {
     FallbackMessage {
         msg: String,
     },
+}
+
+/// A package with no build that satisfies its version constraint, on one or
+/// more of the systems requested for it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct VersionUnavailable {
+    pub install_id: String,
+    pub pkg_path: String,
+    /// The version constraint from the manifest
+    pub version: Option<String>,
+    /// The systems the catalog reported the failure on, sorted
+    pub systems: Vec<String>,
+    /// The systems requested for the package, sorted
+    pub requested_systems: Vec<String>,
+}
+
+impl VersionUnavailable {
+    /// `None` when the manifest doesn't have the package.
+    fn new(msg: &MsgVersionNotFound, manifest: &ManifestLatest) -> Option<Self> {
+        let descriptor = manifest.catalog_descriptor_with_id(&msg.install_id)?;
+        let mut requested_systems = descriptor
+            .systems
+            .as_deref()
+            .or(manifest.options.systems.as_deref())
+            .unwrap_or(&DEFAULT_SYSTEMS_STR)
+            .to_vec();
+        requested_systems.sort();
+        Some(Self {
+            install_id: msg.install_id.clone(),
+            pkg_path: descriptor.pkg_path,
+            version: descriptor.version,
+            systems: vec![msg.system.clone()],
+            requested_systems,
+        })
+    }
+
+    fn add_system(&mut self, system: &str) {
+        if let Err(position) = self.systems.binary_search_by(|s| s.as_str().cmp(system)) {
+            self.systems.insert(position, system.to_string());
+        }
+    }
+
+    /// The systems to name, which is none when the failure is on every
+    /// system requested: the message would then only list what the user
+    /// asked for.
+    fn named_systems(&self) -> Option<&[String]> {
+        let on_every_requested_system = self
+            .requested_systems
+            .iter()
+            .all(|requested| self.systems.contains(requested));
+        (!on_every_requested_system).then_some(self.systems.as_slice())
+    }
+}
+
+impl Display for VersionUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let pkg_path = &self.pkg_path;
+        let on = self
+            .named_systems()
+            .map(|systems| {
+                format!(
+                    " on {}",
+                    systems.iter().map(|s| format!("'{s}'")).join(", ")
+                )
+            })
+            .unwrap_or_default();
+        match &self.version {
+            Some(version) => write!(
+                f,
+                "No version compatible with '{version}' found for '{pkg_path}'{on}."
+            )?,
+            None => write!(f, "No version of '{pkg_path}' found{on}.")?,
+        }
+        write!(
+            f,
+            "\nRun 'flox show {pkg_path}' to see the versions that exist."
+        )
+    }
 }
 
 /// A package, or a version of one, that has no build at the stability its
@@ -1726,6 +2178,13 @@ fn format_single_resolution_failure(failure: &ResolutionFailure, is_one_of_many:
                 format!("\n{failure}")
             }
         },
+        ResolutionFailure::VersionUnavailable(failure) => {
+            if is_one_of_many {
+                indent_by(2, failure.to_string())
+            } else {
+                format!("\n{failure}")
+            }
+        },
         ResolutionFailure::SystemsNotOnSamePage(MsgAttrPathNotFoundSystemsNotOnSamePage {
             msg,
             ..
@@ -1764,7 +2223,7 @@ mod tests {
         fake_store_path_lock,
     };
     use flox_manifest::parsed::common::{DEFAULT_GROUP_NAME, Include, KnownSchemaVersion, Vars};
-    use flox_manifest::parsed::latest::{PackageDescriptorFlake, PkgGroup};
+    use flox_manifest::parsed::latest::{Options, PackageDescriptorFlake, PkgGroup};
     use flox_manifest::raw::test_helpers::{
         empty_test_migrated_manifest,
         mk_test_manifest_from_contents,
@@ -2605,6 +3064,7 @@ mod tests {
     #[test]
     fn ungroup_response() {
         let groups = vec![ResolvedPackageGroup {
+            candidate_pages: vec![],
             page: Some(CatalogPage {
                 page: 1,
                 complete: true,
@@ -2797,7 +3257,7 @@ mod tests {
                 ps.pkg-path = "darwin.ps"
 
                 [options]
-                systems = [ "x86_64-darwin", "aarch64-linux" ]
+                systems = [ "aarch64-darwin", "aarch64-linux" ]
             "#},
             None,
         )
@@ -2842,7 +3302,7 @@ mod tests {
                 ps.pkg-path = "darwin.ps"
 
                 [options]
-                systems = [ "x86_64-darwin", "aarch64-linux" ]
+                systems = [ "aarch64-darwin", "aarch64-linux" ]
             "#},
             None,
         )
@@ -2875,9 +3335,8 @@ mod tests {
         }
     }
 
-    /// Test the server generated message is passed through for systems not on same page
     #[tokio::test]
-    async fn locking_message_is_passed_through_for_systems_not_on_same_page() {
+    async fn locking_reports_partial_system_availability() {
         let manifest = Manifest::parse_and_migrate(
             indoc! {r#"
                 version = 1
@@ -2886,7 +3345,7 @@ mod tests {
                 ps.pkg-path = "darwin.ps"
 
                 [options]
-                systems = [ "x86_64-darwin", "aarch64-linux" ]
+                systems = [ "aarch64-darwin", "aarch64-linux" ]
             "#},
             None,
         )
@@ -2907,7 +3366,7 @@ mod tests {
                 package 'darwin.ps' not available for
                     - aarch64-linux
                   but it is available for
-                    - x86_64-darwin
+                    - aarch64-darwin
 
                 For more on managing system-specific packages, visit the documentation:
                 https://flox.dev/docs/tutorials/multi-arch-environments/#handling-unsupported-packages"});
@@ -4553,6 +5012,144 @@ mod tests {
         )
     }
 
+    /// The later include takes priority as written, so its former default
+    /// systems replace the earlier include's narrower list and then count as
+    /// unset.
+    #[test]
+    fn merge_manifest_later_include_with_former_default_systems_replaces_earlier_list() {
+        let (flox, tempdir) = flox_instance();
+        let manifest_contents = with_latest_schema(indoc! {r#"
+        [include]
+        environments = [
+          { dir = "lowest_precedence" },
+          { dir = "higher_precedence" }
+        ]
+        "#});
+        let manifest = toml_edit::de::from_str::<ManifestLatest>(&manifest_contents).unwrap();
+
+        // Lock each included environment as it was before x86_64-darwin was
+        // retired, since locking now removes the former default systems.
+        let lowest_precedence_manifest_contents = with_latest_schema(indoc! {r#"
+        [options]
+        systems = ["aarch64-linux", "x86_64-linux"]
+        "#});
+        let lowest_precedence_path = tempdir.path().join("lowest_precedence");
+        std::fs::create_dir(&lowest_precedence_path).unwrap();
+        let lowest_precedence = new_path_environment_in(
+            &flox,
+            &lowest_precedence_manifest_contents,
+            &lowest_precedence_path,
+        );
+        std::fs::write(
+            lowest_precedence.lockfile_path(&flox).unwrap(),
+            crate::utils::serialize_json_with_newline(&Lockfile {
+                manifest: Manifest::parse_toml_typed(&lowest_precedence_manifest_contents)
+                    .unwrap()
+                    .as_typed_only(),
+                ..Default::default()
+            })
+            .unwrap(),
+        )
+        .unwrap();
+
+        let higher_precedence_manifest_contents = with_latest_schema(indoc! {r#"
+        [options]
+        systems = ["aarch64-darwin", "aarch64-linux", "x86_64-darwin", "x86_64-linux"]
+        "#});
+        let higher_precedence_path = tempdir.path().join("higher_precedence");
+        std::fs::create_dir(&higher_precedence_path).unwrap();
+        let higher_precedence = new_path_environment_in(
+            &flox,
+            &higher_precedence_manifest_contents,
+            &higher_precedence_path,
+        );
+        std::fs::write(
+            higher_precedence.lockfile_path(&flox).unwrap(),
+            crate::utils::serialize_json_with_newline(&Lockfile {
+                manifest: Manifest::parse_toml_typed(&higher_precedence_manifest_contents)
+                    .unwrap()
+                    .as_typed_only(),
+                ..Default::default()
+            })
+            .unwrap(),
+        )
+        .unwrap();
+
+        // Merge
+        let (merged, _) = LockManifest::merge_manifest(
+            &flox,
+            &manifest,
+            None,
+            &IncludeFetcher {
+                base_directory: Some(tempdir.path().to_path_buf()),
+            },
+            ManifestMerger::Shallow(ShallowMerger),
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(merged, ManifestLatest::default());
+    }
+
+    /// The composer's own systems take priority over an include's former
+    /// default systems.
+    #[test]
+    fn merge_manifest_composer_systems_override_include_with_former_default_systems() {
+        let (flox, tempdir) = flox_instance();
+        let manifest_contents = with_latest_schema(indoc! {r#"
+        [include]
+        environments = [
+          { dir = "dep1" }
+        ]
+
+        [options]
+        systems = ["aarch64-linux"]
+        "#});
+        let manifest = toml_edit::de::from_str::<ManifestLatest>(&manifest_contents).unwrap();
+
+        // Lock the included environment as it was before x86_64-darwin was
+        // retired, since locking now removes the former default systems.
+        let dep1_manifest_contents = with_latest_schema(indoc! {r#"
+        [options]
+        systems = ["aarch64-darwin", "aarch64-linux", "x86_64-darwin", "x86_64-linux"]
+        "#});
+        let dep1_path = tempdir.path().join("dep1");
+        std::fs::create_dir(&dep1_path).unwrap();
+        let dep1 = new_path_environment_in(&flox, &dep1_manifest_contents, &dep1_path);
+        std::fs::write(
+            dep1.lockfile_path(&flox).unwrap(),
+            crate::utils::serialize_json_with_newline(&Lockfile {
+                manifest: Manifest::parse_toml_typed(&dep1_manifest_contents)
+                    .unwrap()
+                    .as_typed_only(),
+                ..Default::default()
+            })
+            .unwrap(),
+        )
+        .unwrap();
+
+        // Merge
+        let (merged, _) = LockManifest::merge_manifest(
+            &flox,
+            &manifest,
+            None,
+            &IncludeFetcher {
+                base_directory: Some(tempdir.path().to_path_buf()),
+            },
+            ManifestMerger::Shallow(ShallowMerger),
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(merged, ManifestLatest {
+            options: Options {
+                systems: Some(vec!["aarch64-linux".to_string()]),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    }
+
     /// The message the catalog sends when stability 'lts' has no build of
     /// `install_id` on `system` that satisfies its version constraint.
     fn version_not_found_at_lts(
@@ -4614,6 +5211,7 @@ mod tests {
                 msgs,
                 name: DEFAULT_GROUP_NAME.to_string(),
                 page: None,
+                candidate_pages: vec![],
             },
         ])]);
         let err = LockManifest::resolve_manifest(
@@ -4669,9 +5267,9 @@ mod tests {
     }
 
     /// Changing stability wouldn't help a version that no stability has on
-    /// every system, so its errors don't mention stability.
+    /// every system, so its failure doesn't mention stability.
     #[tokio::test]
-    async fn version_unavailable_at_every_stability_keeps_catalog_messages() {
+    async fn version_unavailable_at_every_stability_is_one_failure_without_stability_advice() {
         let failures = resolution_failures(
             indoc! {r#"
                 [install]
@@ -4695,19 +5293,30 @@ mod tests {
         .await;
 
         assert_eq!(failures, vec![
-            ResolutionFailure::FallbackMessage {
-                msg: "No version of 'python3' found on 'aarch64-darwin'.".to_string(),
-            },
-            ResolutionFailure::FallbackMessage {
-                msg: "No version of 'python3' found on 'x86_64-linux'.".to_string(),
-            },
-            ResolutionFailure::FallbackMessage {
-                msg: "No version of 'git' found on 'aarch64-darwin'.".to_string(),
-            },
-            ResolutionFailure::FallbackMessage {
-                msg: "No version of 'git' found on 'x86_64-linux'.".to_string(),
-            },
+            version_unavailable("python3", "3.13", &["aarch64-darwin", "x86_64-linux"], &[
+                "aarch64-darwin",
+                "x86_64-linux",
+            ]),
+            version_unavailable("git", "2.46", &["aarch64-darwin", "x86_64-linux"], &[
+                "aarch64-darwin",
+                "x86_64-linux",
+            ]),
         ]);
+    }
+
+    fn version_unavailable(
+        install_id: &str,
+        version: &str,
+        systems: &[&str],
+        requested_systems: &[&str],
+    ) -> ResolutionFailure {
+        ResolutionFailure::VersionUnavailable(VersionUnavailable {
+            install_id: install_id.to_string(),
+            pkg_path: install_id.to_string(),
+            version: Some(version.to_string()),
+            systems: systems.iter().map(|s| s.to_string()).collect(),
+            requested_systems: requested_systems.iter().map(|s| s.to_string()).collect(),
+        })
     }
 
     /// The message the catalog sends when `install_id` has no version on
@@ -4726,7 +5335,7 @@ mod tests {
     /// Changing stability can't fix a system whose failure the catalog didn't
     /// attribute to stability, and advice that only fixes the other systems
     /// would hide that failure. So one unannotated message for a package
-    /// keeps every message for it as the catalog sent it.
+    /// drops the stability advice for every system.
     #[tokio::test]
     async fn version_unavailable_on_a_system_for_another_reason_is_not_hidden() {
         let failures = resolution_failures(
@@ -4748,14 +5357,247 @@ mod tests {
         )
         .await;
 
+        assert_eq!(failures, vec![version_unavailable(
+            "python3",
+            "3.12",
+            &["aarch64-darwin", "x86_64-linux"],
+            &["aarch64-darwin", "x86_64-linux"],
+        )]);
+    }
+
+    /// The catalog reports a missing version once per system; the manifest
+    /// asks for every default system, so one failure for all of them names none.
+    #[tokio::test]
+    async fn version_unavailable_on_every_requested_system_is_one_failure() {
+        let failures = resolution_failures(
+            indoc! {r#"
+                [install]
+                go.pkg-path = "go"
+                go.version = ">= 1.23"
+            "#},
+            DEFAULT_SYSTEMS_STR
+                .iter()
+                .map(|system| version_not_found_unannotated("go", system))
+                .collect(),
+        )
+        .await;
+        let requested = DEFAULT_SYSTEMS_STR
+            .iter()
+            .sorted()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+
+        assert_eq!(failures, vec![version_unavailable(
+            "go", ">= 1.23", &requested, &requested,
+        )]);
+        assert_eq!(ResolutionFailures(failures).to_string(), indoc! {"
+
+                No version compatible with '>= 1.23' found for 'go'.
+                Run 'flox show go' to see the versions that exist."});
+    }
+
+    /// A system the package wasn't requested on can't fail, so a failure on
+    /// all the systems requested for it is on every system, whatever the
+    /// manifest requests for other packages.
+    #[tokio::test]
+    async fn version_unavailable_compares_with_the_systems_requested_for_the_package() {
+        let failures = resolution_failures(
+            indoc! {r#"
+                [install]
+                go.pkg-path = "go"
+                go.version = ">= 1.23"
+                go.systems = ["aarch64-linux", "x86_64-linux"]
+            "#},
+            vec![
+                version_not_found_unannotated("go", "x86_64-linux"),
+                version_not_found_unannotated("go", "aarch64-linux"),
+                // The same system again, as when the catalog repeats itself
+                version_not_found_unannotated("go", "aarch64-linux"),
+            ],
+        )
+        .await;
+
+        let systems = ["aarch64-linux", "x86_64-linux"];
+        assert_eq!(failures, vec![version_unavailable(
+            "go", ">= 1.23", &systems, &systems,
+        )]);
+        assert_eq!(ResolutionFailures(failures).to_string(), indoc! {"
+
+                No version compatible with '>= 1.23' found for 'go'.
+                Run 'flox show go' to see the versions that exist."});
+    }
+
+    /// Without a version constraint the failure still points at `flox show`.
+    #[tokio::test]
+    async fn version_unavailable_without_a_constraint_points_at_flox_show() {
+        let failures = resolution_failures(
+            indoc! {r#"
+                [install]
+                go.pkg-path = "go"
+
+                [options]
+                systems = ["aarch64-darwin", "x86_64-linux"]
+            "#},
+            vec![version_not_found_unannotated("go", "x86_64-linux")],
+        )
+        .await;
+
+        assert_eq!(ResolutionFailures(failures).to_string(), indoc! {"
+
+                No version of 'go' found on 'x86_64-linux'.
+                Run 'flox show go' to see the versions that exist."});
+    }
+
+    /// Naming the systems is how the user tells a package that is missing
+    /// everywhere from one missing on a platform they may not need.
+    #[tokio::test]
+    async fn version_unavailable_on_some_requested_systems_names_them() {
+        let failures = resolution_failures(
+            indoc! {r#"
+                [install]
+                go.pkg-path = "go"
+                go.version = ">= 1.23"
+
+                [options]
+                systems = ["aarch64-darwin", "aarch64-linux", "x86_64-linux"]
+            "#},
+            vec![
+                version_not_found_unannotated("go", "x86_64-linux"),
+                version_not_found_unannotated("go", "aarch64-darwin"),
+            ],
+        )
+        .await;
+
+        assert_eq!(failures, vec![version_unavailable(
+            "go",
+            ">= 1.23",
+            &["aarch64-darwin", "x86_64-linux"],
+            &["aarch64-darwin", "aarch64-linux", "x86_64-linux"],
+        )]);
+        assert_eq!(ResolutionFailures(failures).to_string(), indoc! {"
+
+                No version compatible with '>= 1.23' found for 'go' on 'aarch64-darwin', 'x86_64-linux'.
+                Run 'flox show go' to see the versions that exist."});
+    }
+
+    /// A message that doesn't name a system is reported as the catalog sent
+    /// it, not merged into the failure for a system that was named.
+    #[tokio::test]
+    async fn version_not_found_without_a_system_after_one_with_a_system_is_reported_as_sent() {
+        let failures = resolution_failures(
+            indoc! {r#"
+                [install]
+                go.pkg-path = "go"
+                go.version = ">= 1.23"
+
+                [options]
+                systems = ["aarch64-darwin", "x86_64-linux"]
+            "#},
+            vec![
+                version_not_found_unannotated("go", "x86_64-linux"),
+                ResolutionMessage::VersionNotFound(MsgVersionNotFound {
+                    level: MessageLevel::Error,
+                    msg: "No version of 'go' found.".to_string(),
+                    attr_path: "go".to_string(),
+                    install_id: "go".to_string(),
+                    system: String::new(),
+                    stability_availability: None,
+                }),
+            ],
+        )
+        .await;
+
         assert_eq!(failures, vec![
+            version_unavailable("go", ">= 1.23", &["x86_64-linux"], &[
+                "aarch64-darwin",
+                "x86_64-linux"
+            ],),
             ResolutionFailure::FallbackMessage {
-                msg: "No version of 'python3' found on 'aarch64-darwin'.".to_string(),
-            },
-            ResolutionFailure::FallbackMessage {
-                msg: "No version of 'python3' found on 'x86_64-linux'.".to_string(),
+                msg: "No version of 'go' found.".to_string(),
             },
         ]);
+        assert_eq!(ResolutionFailures(failures).to_string(), indoc! {"
+                multiple resolution failures:
+                - No version compatible with '>= 1.23' found for 'go' on 'x86_64-linux'.
+                  Run 'flox show go' to see the versions that exist.
+                - No version of 'go' found."});
+    }
+
+    /// The same two messages as above in the other order, which must give
+    /// the same failures.
+    #[tokio::test]
+    async fn version_not_found_without_a_system_before_one_with_a_system_is_reported_as_sent() {
+        let failures = resolution_failures(
+            indoc! {r#"
+                [install]
+                go.pkg-path = "go"
+                go.version = ">= 1.23"
+
+                [options]
+                systems = ["aarch64-darwin", "x86_64-linux"]
+            "#},
+            vec![
+                ResolutionMessage::VersionNotFound(MsgVersionNotFound {
+                    level: MessageLevel::Error,
+                    msg: "No version of 'go' found.".to_string(),
+                    attr_path: "go".to_string(),
+                    install_id: "go".to_string(),
+                    system: String::new(),
+                    stability_availability: None,
+                }),
+                version_not_found_unannotated("go", "x86_64-linux"),
+            ],
+        )
+        .await;
+
+        assert_eq!(failures, vec![
+            ResolutionFailure::FallbackMessage {
+                msg: "No version of 'go' found.".to_string(),
+            },
+            version_unavailable("go", ">= 1.23", &["x86_64-linux"], &[
+                "aarch64-darwin",
+                "x86_64-linux"
+            ],),
+        ]);
+        assert_eq!(ResolutionFailures(failures).to_string(), indoc! {"
+                multiple resolution failures:
+                - No version of 'go' found.
+                - No version compatible with '>= 1.23' found for 'go' on 'x86_64-linux'.
+                  Run 'flox show go' to see the versions that exist."});
+    }
+
+    /// Each package gets its own line, and a failure that isn't about a
+    /// version keeps its own.
+    #[tokio::test]
+    async fn version_unavailable_is_one_line_per_package_among_other_failures() {
+        let failures = resolution_failures(
+            indoc! {r#"
+                [install]
+                go.pkg-path = "go"
+                go.version = ">= 1.23"
+                node.pkg-path = "nodejs"
+                node.version = "99"
+
+                [options]
+                systems = ["aarch64-darwin", "x86_64-linux"]
+            "#},
+            vec![
+                version_not_found_unannotated("go", "aarch64-darwin"),
+                version_not_found_unannotated("node", "aarch64-darwin"),
+                version_not_found_unannotated("go", "x86_64-linux"),
+                version_not_found_unannotated("node", "x86_64-linux"),
+                not_in_catalog("nope"),
+            ],
+        )
+        .await;
+
+        assert_eq!(ResolutionFailures(failures).to_string(), indoc! {"
+                multiple resolution failures:
+                - No version compatible with '>= 1.23' found for 'go'.
+                  Run 'flox show go' to see the versions that exist.
+                - No version compatible with '99' found for 'nodejs'.
+                  Run 'flox show nodejs' to see the versions that exist.
+                - could not find package 'nope'."});
     }
 
     /// A package with builds only at other stabilities is reported as such,
@@ -5096,5 +5938,917 @@ mod tests {
             unavailable("pnpm", "pnpm", DEFAULT_GROUP_NAME),
             unavailable("node", "nodejs", "js"),
         ]);
+    }
+
+    /// The newest page lists neither curl on any system nor a build of hello
+    /// that the resolved page has, so curl is what keeps hello where it is.
+    #[test]
+    fn held_back_group_has_package_without_build_on_every_system() {
+        let hello = PackageResolutionInfo {
+            catalog: None,
+            attr_path: "hello".to_string(),
+            pkg_path: "hello".to_string(),
+            broken: Some(false),
+            derivation: "/nix/store/0mvzg2dqivqc8ndvy2dxsh1zx9385ysn-hello-2.12.1.drv".to_string(),
+            description: None,
+            insecure: Some(false),
+            install_id: "hello".to_string(),
+            license: None,
+            locked_url:
+                "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55"
+                    .to_string(),
+            name: "hello-2.12.1".to_string(),
+            outputs: PackageOutputs(vec![PackageOutput {
+                name: "out".to_string(),
+                store_path: "/nix/store/sd779x86bjaqxj2lzh2jsir4h0zjz6d1-hello-2.12.1".to_string(),
+            }]),
+            outputs_to_install: None,
+            pname: "hello".to_string(),
+            rev: "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55".to_string(),
+            rev_count: 1122823,
+            rev_date: chrono::DateTime::parse_from_rfc3339("2026-11-17T04:43:17Z")
+                .unwrap()
+                .with_timezone(&chrono::offset::Utc),
+            scrape_date: None,
+            stabilities: None,
+            unfree: Some(false),
+            version: "2.12.1".to_string(),
+            system: PackageSystem::X8664Linux,
+            cache_uri: None,
+            missing_builds: Some(false),
+        };
+        let curl = PackageResolutionInfo {
+            attr_path: "curl".to_string(),
+            pkg_path: "curl".to_string(),
+            derivation: "/nix/store/g74fva8jrj7hc8q0m2x17g7gx8ljc6zy-curl-8.1.0.drv".to_string(),
+            install_id: "curl".to_string(),
+            name: "curl-8.1.0".to_string(),
+            outputs: PackageOutputs(vec![PackageOutput {
+                name: "out".to_string(),
+                store_path: "/nix/store/645jbhmkv28xpcm2x17g7gx8ljc6zyfp-curl-8.1.0".to_string(),
+            }]),
+            pname: "curl".to_string(),
+            version: "8.1.0".to_string(),
+            ..hello.clone()
+        };
+        let group = ResolvedPackageGroup {
+            name: DEFAULT_GROUP_NAME.to_string(),
+            msgs: vec![],
+            page: Some(CatalogPage {
+                page: 1122823,
+                complete: true,
+                url: "".to_string(),
+                msgs: vec![],
+                packages: Some(vec![
+                    hello.clone(),
+                    PackageResolutionInfo {
+                        system: PackageSystem::Aarch64Darwin,
+                        ..hello.clone()
+                    },
+                    curl.clone(),
+                    PackageResolutionInfo {
+                        system: PackageSystem::Aarch64Darwin,
+                        ..curl.clone()
+                    },
+                ]),
+            }),
+            candidate_pages: vec![CatalogPage {
+                page: 1122900,
+                complete: false,
+                url: "".to_string(),
+                msgs: vec![],
+                packages: Some(vec![
+                    PackageResolutionInfo {
+                        derivation: "/nix/store/qp9skpdza7yi4ncbwzraab2x456l0mvz-hello-2.12.3.drv"
+                            .to_string(),
+                        version: "2.12.3".to_string(),
+                        ..hello.clone()
+                    },
+                    PackageResolutionInfo {
+                        derivation: "/nix/store/bwzraab2x456lqp9skpdza7yi4ncxsh1-hello-2.12.3.drv"
+                            .to_string(),
+                        version: "2.12.3".to_string(),
+                        system: PackageSystem::Aarch64Darwin,
+                        ..hello.clone()
+                    },
+                ]),
+            }],
+        };
+
+        assert_eq!(
+            HeldBackGroup::find(&group),
+            Some(HeldBackGroup {
+                group: "toplevel".to_string(),
+                holding_back: BTreeMap::from([("curl".to_string(), HolderSystems {
+                    without_build: BTreeSet::from([
+                        "aarch64-darwin".to_string(),
+                        "x86_64-linux".to_string()
+                    ]),
+                    with_build: BTreeSet::new(),
+                })]),
+                different_builds: BTreeMap::from([(
+                    "hello".to_string(),
+                    BTreeMap::from([
+                        ("aarch64-darwin".to_string(), BuildChange {
+                            version: "2.12.1".to_string(),
+                            newest_version: "2.12.3".to_string(),
+                        }),
+                        ("x86_64-linux".to_string(), BuildChange {
+                            version: "2.12.1".to_string(),
+                            newest_version: "2.12.3".to_string(),
+                        }),
+                    ])
+                )]),
+            })
+        );
+    }
+
+    /// A package the newest page lists on only some of its systems holds the
+    /// group back on all of them, so its build there isn't reported as a
+    /// different build.
+    #[test]
+    fn held_back_group_has_package_without_build_on_some_systems() {
+        let hello = PackageResolutionInfo {
+            catalog: None,
+            attr_path: "hello".to_string(),
+            pkg_path: "hello".to_string(),
+            broken: Some(false),
+            derivation: "/nix/store/0mvzg2dqivqc8ndvy2dxsh1zx9385ysn-hello-2.12.1.drv".to_string(),
+            description: None,
+            insecure: Some(false),
+            install_id: "hello".to_string(),
+            license: None,
+            locked_url:
+                "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55"
+                    .to_string(),
+            name: "hello-2.12.1".to_string(),
+            outputs: PackageOutputs(vec![PackageOutput {
+                name: "out".to_string(),
+                store_path: "/nix/store/sd779x86bjaqxj2lzh2jsir4h0zjz6d1-hello-2.12.1".to_string(),
+            }]),
+            outputs_to_install: None,
+            pname: "hello".to_string(),
+            rev: "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55".to_string(),
+            rev_count: 1122823,
+            rev_date: chrono::DateTime::parse_from_rfc3339("2026-11-17T04:43:17Z")
+                .unwrap()
+                .with_timezone(&chrono::offset::Utc),
+            scrape_date: None,
+            stabilities: None,
+            unfree: Some(false),
+            version: "2.12.1".to_string(),
+            system: PackageSystem::X8664Linux,
+            cache_uri: None,
+            missing_builds: Some(false),
+        };
+        let curl = PackageResolutionInfo {
+            attr_path: "curl".to_string(),
+            pkg_path: "curl".to_string(),
+            derivation: "/nix/store/g74fva8jrj7hc8q0m2x17g7gx8ljc6zy-curl-8.1.0.drv".to_string(),
+            install_id: "curl".to_string(),
+            name: "curl-8.1.0".to_string(),
+            outputs: PackageOutputs(vec![PackageOutput {
+                name: "out".to_string(),
+                store_path: "/nix/store/645jbhmkv28xpcm2x17g7gx8ljc6zyfp-curl-8.1.0".to_string(),
+            }]),
+            pname: "curl".to_string(),
+            version: "8.1.0".to_string(),
+            ..hello.clone()
+        };
+        let group = ResolvedPackageGroup {
+            name: "tools".to_string(),
+            msgs: vec![],
+            page: Some(CatalogPage {
+                page: 1122823,
+                complete: true,
+                url: "".to_string(),
+                msgs: vec![],
+                packages: Some(vec![hello.clone(), curl.clone(), PackageResolutionInfo {
+                    system: PackageSystem::Aarch64Darwin,
+                    ..curl.clone()
+                }]),
+            }),
+            candidate_pages: vec![CatalogPage {
+                page: 1122900,
+                complete: false,
+                url: "".to_string(),
+                msgs: vec![],
+                packages: Some(vec![
+                    PackageResolutionInfo {
+                        derivation: "/nix/store/qp9skpdza7yi4ncbwzraab2x456l0mvz-hello-2.12.3.drv"
+                            .to_string(),
+                        version: "2.12.3".to_string(),
+                        ..hello.clone()
+                    },
+                    PackageResolutionInfo {
+                        derivation: "/nix/store/bwzraab2x456lqp9skpdza7yi4ncxsh1-curl-8.2.0.drv"
+                            .to_string(),
+                        version: "8.2.0".to_string(),
+                        ..curl.clone()
+                    },
+                ]),
+            }],
+        };
+
+        assert_eq!(
+            HeldBackGroup::find(&group),
+            Some(HeldBackGroup {
+                group: "tools".to_string(),
+                holding_back: BTreeMap::from([("curl".to_string(), HolderSystems {
+                    without_build: BTreeSet::from(["aarch64-darwin".to_string()]),
+                    with_build: BTreeSet::from(["x86_64-linux".to_string()]),
+                })]),
+                different_builds: BTreeMap::from([(
+                    "hello".to_string(),
+                    BTreeMap::from([("x86_64-linux".to_string(), BuildChange {
+                        version: "2.12.1".to_string(),
+                        newest_version: "2.12.3".to_string(),
+                    })])
+                )]),
+            })
+        );
+    }
+
+    /// The catalog sends the first page other than the resolved one, which is
+    /// an older page when the group already resolved to the newest.
+    #[test]
+    fn held_back_group_is_none_when_candidate_page_is_older() {
+        let hello = PackageResolutionInfo {
+            catalog: None,
+            attr_path: "hello".to_string(),
+            pkg_path: "hello".to_string(),
+            broken: Some(false),
+            derivation: "/nix/store/0mvzg2dqivqc8ndvy2dxsh1zx9385ysn-hello-2.12.1.drv".to_string(),
+            description: None,
+            insecure: Some(false),
+            install_id: "hello".to_string(),
+            license: None,
+            locked_url:
+                "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55"
+                    .to_string(),
+            name: "hello-2.12.1".to_string(),
+            outputs: PackageOutputs(vec![PackageOutput {
+                name: "out".to_string(),
+                store_path: "/nix/store/sd779x86bjaqxj2lzh2jsir4h0zjz6d1-hello-2.12.1".to_string(),
+            }]),
+            outputs_to_install: None,
+            pname: "hello".to_string(),
+            rev: "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55".to_string(),
+            rev_count: 1122823,
+            rev_date: chrono::DateTime::parse_from_rfc3339("2026-11-17T04:43:17Z")
+                .unwrap()
+                .with_timezone(&chrono::offset::Utc),
+            scrape_date: None,
+            stabilities: None,
+            unfree: Some(false),
+            version: "2.12.1".to_string(),
+            system: PackageSystem::X8664Linux,
+            cache_uri: None,
+            missing_builds: Some(false),
+        };
+        let curl = PackageResolutionInfo {
+            attr_path: "curl".to_string(),
+            pkg_path: "curl".to_string(),
+            derivation: "/nix/store/g74fva8jrj7hc8q0m2x17g7gx8ljc6zy-curl-8.1.0.drv".to_string(),
+            install_id: "curl".to_string(),
+            name: "curl-8.1.0".to_string(),
+            outputs: PackageOutputs(vec![PackageOutput {
+                name: "out".to_string(),
+                store_path: "/nix/store/645jbhmkv28xpcm2x17g7gx8ljc6zyfp-curl-8.1.0".to_string(),
+            }]),
+            pname: "curl".to_string(),
+            version: "8.1.0".to_string(),
+            ..hello.clone()
+        };
+        let group = ResolvedPackageGroup {
+            name: DEFAULT_GROUP_NAME.to_string(),
+            msgs: vec![],
+            page: Some(CatalogPage {
+                page: 1122823,
+                complete: true,
+                url: "".to_string(),
+                msgs: vec![],
+                packages: Some(vec![hello.clone(), curl.clone()]),
+            }),
+            candidate_pages: vec![CatalogPage {
+                page: 1122700,
+                complete: false,
+                url: "".to_string(),
+                msgs: vec![],
+                packages: Some(vec![PackageResolutionInfo {
+                    derivation: "/nix/store/qp9skpdza7yi4ncbwzraab2x456l0mvz-hello-2.12.0.drv"
+                        .to_string(),
+                    version: "2.12.0".to_string(),
+                    ..hello.clone()
+                }]),
+            }],
+        };
+
+        assert_eq!(HeldBackGroup::find(&group), None);
+    }
+
+    /// Without a different build of another package on the newest page, a
+    /// package it doesn't list isn't holding anything back.
+    #[test]
+    fn held_back_group_is_none_when_no_other_package_has_a_different_build() {
+        let hello = PackageResolutionInfo {
+            catalog: None,
+            attr_path: "hello".to_string(),
+            pkg_path: "hello".to_string(),
+            broken: Some(false),
+            derivation: "/nix/store/0mvzg2dqivqc8ndvy2dxsh1zx9385ysn-hello-2.12.1.drv".to_string(),
+            description: None,
+            insecure: Some(false),
+            install_id: "hello".to_string(),
+            license: None,
+            locked_url:
+                "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55"
+                    .to_string(),
+            name: "hello-2.12.1".to_string(),
+            outputs: PackageOutputs(vec![PackageOutput {
+                name: "out".to_string(),
+                store_path: "/nix/store/sd779x86bjaqxj2lzh2jsir4h0zjz6d1-hello-2.12.1".to_string(),
+            }]),
+            outputs_to_install: None,
+            pname: "hello".to_string(),
+            rev: "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55".to_string(),
+            rev_count: 1122823,
+            rev_date: chrono::DateTime::parse_from_rfc3339("2026-11-17T04:43:17Z")
+                .unwrap()
+                .with_timezone(&chrono::offset::Utc),
+            scrape_date: None,
+            stabilities: None,
+            unfree: Some(false),
+            version: "2.12.1".to_string(),
+            system: PackageSystem::X8664Linux,
+            cache_uri: None,
+            missing_builds: Some(false),
+        };
+        let curl = PackageResolutionInfo {
+            attr_path: "curl".to_string(),
+            pkg_path: "curl".to_string(),
+            derivation: "/nix/store/g74fva8jrj7hc8q0m2x17g7gx8ljc6zy-curl-8.1.0.drv".to_string(),
+            install_id: "curl".to_string(),
+            name: "curl-8.1.0".to_string(),
+            outputs: PackageOutputs(vec![PackageOutput {
+                name: "out".to_string(),
+                store_path: "/nix/store/645jbhmkv28xpcm2x17g7gx8ljc6zyfp-curl-8.1.0".to_string(),
+            }]),
+            pname: "curl".to_string(),
+            version: "8.1.0".to_string(),
+            ..hello.clone()
+        };
+        let group = ResolvedPackageGroup {
+            name: DEFAULT_GROUP_NAME.to_string(),
+            msgs: vec![],
+            page: Some(CatalogPage {
+                page: 1122823,
+                complete: true,
+                url: "".to_string(),
+                msgs: vec![],
+                packages: Some(vec![hello.clone(), curl.clone()]),
+            }),
+            candidate_pages: vec![CatalogPage {
+                page: 1122900,
+                complete: false,
+                url: "".to_string(),
+                msgs: vec![],
+                packages: Some(vec![hello.clone()]),
+            }],
+        };
+
+        assert_eq!(HeldBackGroup::find(&group), None);
+    }
+
+    /// When the newest page lists every package, none of them holds the group
+    /// back, however many have a different build there.
+    #[test]
+    fn held_back_group_is_none_when_newest_page_lists_every_package() {
+        let hello = PackageResolutionInfo {
+            catalog: None,
+            attr_path: "hello".to_string(),
+            pkg_path: "hello".to_string(),
+            broken: Some(false),
+            derivation: "/nix/store/0mvzg2dqivqc8ndvy2dxsh1zx9385ysn-hello-2.12.1.drv".to_string(),
+            description: None,
+            insecure: Some(false),
+            install_id: "hello".to_string(),
+            license: None,
+            locked_url:
+                "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55"
+                    .to_string(),
+            name: "hello-2.12.1".to_string(),
+            outputs: PackageOutputs(vec![PackageOutput {
+                name: "out".to_string(),
+                store_path: "/nix/store/sd779x86bjaqxj2lzh2jsir4h0zjz6d1-hello-2.12.1".to_string(),
+            }]),
+            outputs_to_install: None,
+            pname: "hello".to_string(),
+            rev: "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55".to_string(),
+            rev_count: 1122823,
+            rev_date: chrono::DateTime::parse_from_rfc3339("2026-11-17T04:43:17Z")
+                .unwrap()
+                .with_timezone(&chrono::offset::Utc),
+            scrape_date: None,
+            stabilities: None,
+            unfree: Some(false),
+            version: "2.12.1".to_string(),
+            system: PackageSystem::X8664Linux,
+            cache_uri: None,
+            missing_builds: Some(false),
+        };
+        let curl = PackageResolutionInfo {
+            attr_path: "curl".to_string(),
+            pkg_path: "curl".to_string(),
+            derivation: "/nix/store/g74fva8jrj7hc8q0m2x17g7gx8ljc6zy-curl-8.1.0.drv".to_string(),
+            install_id: "curl".to_string(),
+            name: "curl-8.1.0".to_string(),
+            outputs: PackageOutputs(vec![PackageOutput {
+                name: "out".to_string(),
+                store_path: "/nix/store/645jbhmkv28xpcm2x17g7gx8ljc6zyfp-curl-8.1.0".to_string(),
+            }]),
+            pname: "curl".to_string(),
+            version: "8.1.0".to_string(),
+            ..hello.clone()
+        };
+        let group = ResolvedPackageGroup {
+            name: DEFAULT_GROUP_NAME.to_string(),
+            msgs: vec![],
+            page: Some(CatalogPage {
+                page: 1122823,
+                complete: true,
+                url: "".to_string(),
+                msgs: vec![],
+                packages: Some(vec![hello.clone(), curl.clone()]),
+            }),
+            candidate_pages: vec![CatalogPage {
+                page: 1122900,
+                complete: false,
+                url: "".to_string(),
+                msgs: vec![],
+                packages: Some(vec![
+                    PackageResolutionInfo {
+                        derivation: "/nix/store/qp9skpdza7yi4ncbwzraab2x456l0mvz-hello-2.12.3.drv"
+                            .to_string(),
+                        version: "2.12.3".to_string(),
+                        ..hello.clone()
+                    },
+                    PackageResolutionInfo {
+                        derivation: "/nix/store/bwzraab2x456lqp9skpdza7yi4ncxsh1-curl-8.2.0.drv"
+                            .to_string(),
+                        version: "8.2.0".to_string(),
+                        ..curl.clone()
+                    },
+                ]),
+            }],
+        };
+
+        assert_eq!(HeldBackGroup::find(&group), None);
+    }
+
+    /// The catalog relaxes the missing-builds check when no page passes it, so
+    /// a newest page can list hello without a build. Moving curl out of the
+    /// group would then not make hello resolve to that page, because hello
+    /// alone passes the check on an older page only.
+    #[test]
+    fn held_back_group_is_none_when_newest_page_lists_package_with_expected_build_missing() {
+        let hello = PackageResolutionInfo {
+            catalog: None,
+            attr_path: "hello".to_string(),
+            pkg_path: "hello".to_string(),
+            broken: Some(false),
+            derivation: "/nix/store/0mvzg2dqivqc8ndvy2dxsh1zx9385ysn-hello-2.12.1.drv".to_string(),
+            description: None,
+            insecure: Some(false),
+            install_id: "hello".to_string(),
+            license: None,
+            locked_url:
+                "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55"
+                    .to_string(),
+            name: "hello-2.12.1".to_string(),
+            outputs: PackageOutputs(vec![PackageOutput {
+                name: "out".to_string(),
+                store_path: "/nix/store/sd779x86bjaqxj2lzh2jsir4h0zjz6d1-hello-2.12.1".to_string(),
+            }]),
+            outputs_to_install: None,
+            pname: "hello".to_string(),
+            rev: "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55".to_string(),
+            rev_count: 1122823,
+            rev_date: chrono::DateTime::parse_from_rfc3339("2026-11-17T04:43:17Z")
+                .unwrap()
+                .with_timezone(&chrono::offset::Utc),
+            scrape_date: None,
+            stabilities: None,
+            unfree: Some(false),
+            version: "2.12.1".to_string(),
+            system: PackageSystem::X8664Linux,
+            cache_uri: None,
+            missing_builds: Some(false),
+        };
+        let curl = PackageResolutionInfo {
+            attr_path: "curl".to_string(),
+            pkg_path: "curl".to_string(),
+            derivation: "/nix/store/g74fva8jrj7hc8q0m2x17g7gx8ljc6zy-curl-8.1.0.drv".to_string(),
+            install_id: "curl".to_string(),
+            name: "curl-8.1.0".to_string(),
+            outputs: PackageOutputs(vec![PackageOutput {
+                name: "out".to_string(),
+                store_path: "/nix/store/645jbhmkv28xpcm2x17g7gx8ljc6zyfp-curl-8.1.0".to_string(),
+            }]),
+            pname: "curl".to_string(),
+            version: "8.1.0".to_string(),
+            ..hello.clone()
+        };
+        let group = ResolvedPackageGroup {
+            name: DEFAULT_GROUP_NAME.to_string(),
+            msgs: vec![],
+            page: Some(CatalogPage {
+                page: 1122823,
+                complete: true,
+                url: "".to_string(),
+                msgs: vec![],
+                packages: Some(vec![hello.clone(), curl.clone()]),
+            }),
+            candidate_pages: vec![CatalogPage {
+                page: 1122900,
+                complete: false,
+                url: "".to_string(),
+                msgs: vec![],
+                packages: Some(vec![PackageResolutionInfo {
+                    derivation: "/nix/store/qp9skpdza7yi4ncbwzraab2x456l0mvz-hello-2.12.3.drv"
+                        .to_string(),
+                    version: "2.12.3".to_string(),
+                    missing_builds: Some(true),
+                    ..hello.clone()
+                }]),
+            }],
+        };
+
+        assert_eq!(HeldBackGroup::find(&group), None);
+    }
+
+    /// The catalog doesn't expect a build of a package that is unfree, so its
+    /// missing-builds flag doesn't keep the newest page from being the one the
+    /// group would resolve to.
+    #[test]
+    fn held_back_group_ignores_missing_builds_flag_of_unfree_package() {
+        let hello = PackageResolutionInfo {
+            catalog: None,
+            attr_path: "hello".to_string(),
+            pkg_path: "hello".to_string(),
+            broken: Some(false),
+            derivation: "/nix/store/0mvzg2dqivqc8ndvy2dxsh1zx9385ysn-hello-2.12.1.drv".to_string(),
+            description: None,
+            insecure: Some(false),
+            install_id: "hello".to_string(),
+            license: None,
+            locked_url:
+                "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55"
+                    .to_string(),
+            name: "hello-2.12.1".to_string(),
+            outputs: PackageOutputs(vec![PackageOutput {
+                name: "out".to_string(),
+                store_path: "/nix/store/sd779x86bjaqxj2lzh2jsir4h0zjz6d1-hello-2.12.1".to_string(),
+            }]),
+            outputs_to_install: None,
+            pname: "hello".to_string(),
+            rev: "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55".to_string(),
+            rev_count: 1122823,
+            rev_date: chrono::DateTime::parse_from_rfc3339("2026-11-17T04:43:17Z")
+                .unwrap()
+                .with_timezone(&chrono::offset::Utc),
+            scrape_date: None,
+            stabilities: None,
+            unfree: Some(false),
+            version: "2.12.1".to_string(),
+            system: PackageSystem::X8664Linux,
+            cache_uri: None,
+            missing_builds: Some(false),
+        };
+        let curl = PackageResolutionInfo {
+            attr_path: "curl".to_string(),
+            pkg_path: "curl".to_string(),
+            derivation: "/nix/store/g74fva8jrj7hc8q0m2x17g7gx8ljc6zy-curl-8.1.0.drv".to_string(),
+            install_id: "curl".to_string(),
+            name: "curl-8.1.0".to_string(),
+            outputs: PackageOutputs(vec![PackageOutput {
+                name: "out".to_string(),
+                store_path: "/nix/store/645jbhmkv28xpcm2x17g7gx8ljc6zyfp-curl-8.1.0".to_string(),
+            }]),
+            pname: "curl".to_string(),
+            version: "8.1.0".to_string(),
+            ..hello.clone()
+        };
+        let group = ResolvedPackageGroup {
+            name: DEFAULT_GROUP_NAME.to_string(),
+            msgs: vec![],
+            page: Some(CatalogPage {
+                page: 1122823,
+                complete: true,
+                url: "".to_string(),
+                msgs: vec![],
+                packages: Some(vec![hello.clone(), curl.clone()]),
+            }),
+            candidate_pages: vec![CatalogPage {
+                page: 1122900,
+                complete: false,
+                url: "".to_string(),
+                msgs: vec![],
+                packages: Some(vec![PackageResolutionInfo {
+                    derivation: "/nix/store/qp9skpdza7yi4ncbwzraab2x456l0mvz-hello-2.12.3.drv"
+                        .to_string(),
+                    version: "2.12.3".to_string(),
+                    missing_builds: Some(true),
+                    unfree: Some(true),
+                    ..hello.clone()
+                }]),
+            }],
+        };
+
+        assert_eq!(
+            HeldBackGroup::find(&group),
+            Some(HeldBackGroup {
+                group: "toplevel".to_string(),
+                holding_back: BTreeMap::from([("curl".to_string(), HolderSystems {
+                    without_build: BTreeSet::from(["x86_64-linux".to_string()]),
+                    with_build: BTreeSet::new(),
+                })]),
+                different_builds: BTreeMap::from([(
+                    "hello".to_string(),
+                    BTreeMap::from([("x86_64-linux".to_string(), BuildChange {
+                        version: "2.12.1".to_string(),
+                        newest_version: "2.12.3".to_string(),
+                    })])
+                )]),
+            })
+        );
+    }
+
+    /// The catalog doesn't expect a build of a package that is insecure, so its
+    /// missing-builds flag doesn't keep the newest page from being the one the
+    /// group would resolve to.
+    #[test]
+    fn held_back_group_ignores_missing_builds_flag_of_insecure_package() {
+        let hello = PackageResolutionInfo {
+            catalog: None,
+            attr_path: "hello".to_string(),
+            pkg_path: "hello".to_string(),
+            broken: Some(false),
+            derivation: "/nix/store/0mvzg2dqivqc8ndvy2dxsh1zx9385ysn-hello-2.12.1.drv".to_string(),
+            description: None,
+            insecure: Some(false),
+            install_id: "hello".to_string(),
+            license: None,
+            locked_url:
+                "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55"
+                    .to_string(),
+            name: "hello-2.12.1".to_string(),
+            outputs: PackageOutputs(vec![PackageOutput {
+                name: "out".to_string(),
+                store_path: "/nix/store/sd779x86bjaqxj2lzh2jsir4h0zjz6d1-hello-2.12.1".to_string(),
+            }]),
+            outputs_to_install: None,
+            pname: "hello".to_string(),
+            rev: "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55".to_string(),
+            rev_count: 1122823,
+            rev_date: chrono::DateTime::parse_from_rfc3339("2026-11-17T04:43:17Z")
+                .unwrap()
+                .with_timezone(&chrono::offset::Utc),
+            scrape_date: None,
+            stabilities: None,
+            unfree: Some(false),
+            version: "2.12.1".to_string(),
+            system: PackageSystem::X8664Linux,
+            cache_uri: None,
+            missing_builds: Some(false),
+        };
+        let curl = PackageResolutionInfo {
+            attr_path: "curl".to_string(),
+            pkg_path: "curl".to_string(),
+            derivation: "/nix/store/g74fva8jrj7hc8q0m2x17g7gx8ljc6zy-curl-8.1.0.drv".to_string(),
+            install_id: "curl".to_string(),
+            name: "curl-8.1.0".to_string(),
+            outputs: PackageOutputs(vec![PackageOutput {
+                name: "out".to_string(),
+                store_path: "/nix/store/645jbhmkv28xpcm2x17g7gx8ljc6zyfp-curl-8.1.0".to_string(),
+            }]),
+            pname: "curl".to_string(),
+            version: "8.1.0".to_string(),
+            ..hello.clone()
+        };
+        let group = ResolvedPackageGroup {
+            name: DEFAULT_GROUP_NAME.to_string(),
+            msgs: vec![],
+            page: Some(CatalogPage {
+                page: 1122823,
+                complete: true,
+                url: "".to_string(),
+                msgs: vec![],
+                packages: Some(vec![hello.clone(), curl.clone()]),
+            }),
+            candidate_pages: vec![CatalogPage {
+                page: 1122900,
+                complete: false,
+                url: "".to_string(),
+                msgs: vec![],
+                packages: Some(vec![PackageResolutionInfo {
+                    derivation: "/nix/store/qp9skpdza7yi4ncbwzraab2x456l0mvz-hello-2.12.3.drv"
+                        .to_string(),
+                    version: "2.12.3".to_string(),
+                    missing_builds: Some(true),
+                    insecure: Some(true),
+                    ..hello.clone()
+                }]),
+            }],
+        };
+
+        assert_eq!(
+            HeldBackGroup::find(&group),
+            Some(HeldBackGroup {
+                group: "toplevel".to_string(),
+                holding_back: BTreeMap::from([("curl".to_string(), HolderSystems {
+                    without_build: BTreeSet::from(["x86_64-linux".to_string()]),
+                    with_build: BTreeSet::new(),
+                })]),
+                different_builds: BTreeMap::from([(
+                    "hello".to_string(),
+                    BTreeMap::from([("x86_64-linux".to_string(), BuildChange {
+                        version: "2.12.1".to_string(),
+                        newest_version: "2.12.3".to_string(),
+                    })])
+                )]),
+            })
+        );
+    }
+
+    /// The catalog doesn't expect a build of a package that is broken, so its
+    /// missing-builds flag doesn't keep the newest page from being the one the
+    /// group would resolve to.
+    #[test]
+    fn held_back_group_ignores_missing_builds_flag_of_broken_package() {
+        let hello = PackageResolutionInfo {
+            catalog: None,
+            attr_path: "hello".to_string(),
+            pkg_path: "hello".to_string(),
+            broken: Some(false),
+            derivation: "/nix/store/0mvzg2dqivqc8ndvy2dxsh1zx9385ysn-hello-2.12.1.drv".to_string(),
+            description: None,
+            insecure: Some(false),
+            install_id: "hello".to_string(),
+            license: None,
+            locked_url:
+                "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55"
+                    .to_string(),
+            name: "hello-2.12.1".to_string(),
+            outputs: PackageOutputs(vec![PackageOutput {
+                name: "out".to_string(),
+                store_path: "/nix/store/sd779x86bjaqxj2lzh2jsir4h0zjz6d1-hello-2.12.1".to_string(),
+            }]),
+            outputs_to_install: None,
+            pname: "hello".to_string(),
+            rev: "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55".to_string(),
+            rev_count: 1122823,
+            rev_date: chrono::DateTime::parse_from_rfc3339("2026-11-17T04:43:17Z")
+                .unwrap()
+                .with_timezone(&chrono::offset::Utc),
+            scrape_date: None,
+            stabilities: None,
+            unfree: Some(false),
+            version: "2.12.1".to_string(),
+            system: PackageSystem::X8664Linux,
+            cache_uri: None,
+            missing_builds: Some(false),
+        };
+        let curl = PackageResolutionInfo {
+            attr_path: "curl".to_string(),
+            pkg_path: "curl".to_string(),
+            derivation: "/nix/store/g74fva8jrj7hc8q0m2x17g7gx8ljc6zy-curl-8.1.0.drv".to_string(),
+            install_id: "curl".to_string(),
+            name: "curl-8.1.0".to_string(),
+            outputs: PackageOutputs(vec![PackageOutput {
+                name: "out".to_string(),
+                store_path: "/nix/store/645jbhmkv28xpcm2x17g7gx8ljc6zyfp-curl-8.1.0".to_string(),
+            }]),
+            pname: "curl".to_string(),
+            version: "8.1.0".to_string(),
+            ..hello.clone()
+        };
+        let group = ResolvedPackageGroup {
+            name: DEFAULT_GROUP_NAME.to_string(),
+            msgs: vec![],
+            page: Some(CatalogPage {
+                page: 1122823,
+                complete: true,
+                url: "".to_string(),
+                msgs: vec![],
+                packages: Some(vec![hello.clone(), curl.clone()]),
+            }),
+            candidate_pages: vec![CatalogPage {
+                page: 1122900,
+                complete: false,
+                url: "".to_string(),
+                msgs: vec![],
+                packages: Some(vec![PackageResolutionInfo {
+                    derivation: "/nix/store/qp9skpdza7yi4ncbwzraab2x456l0mvz-hello-2.12.3.drv"
+                        .to_string(),
+                    version: "2.12.3".to_string(),
+                    missing_builds: Some(true),
+                    broken: Some(true),
+                    ..hello.clone()
+                }]),
+            }],
+        };
+
+        assert_eq!(
+            HeldBackGroup::find(&group),
+            Some(HeldBackGroup {
+                group: "toplevel".to_string(),
+                holding_back: BTreeMap::from([("curl".to_string(), HolderSystems {
+                    without_build: BTreeSet::from(["x86_64-linux".to_string()]),
+                    with_build: BTreeSet::new(),
+                })]),
+                different_builds: BTreeMap::from([(
+                    "hello".to_string(),
+                    BTreeMap::from([("x86_64-linux".to_string(), BuildChange {
+                        version: "2.12.1".to_string(),
+                        newest_version: "2.12.3".to_string(),
+                    })])
+                )]),
+            })
+        );
+    }
+
+    /// A group whose packages are all unlocked is resolved again, asking for
+    /// one candidate page.
+    #[tokio::test]
+    async fn find_held_back_groups_asks_for_one_candidate_page() {
+        let manifest = mk_test_manifest_from_contents(with_latest_schema(indoc! {r#"
+            [install]
+            hello.pkg-path = "hello"
+            hello.pkg-group = "group"
+            curl.pkg-path = "curl"
+            curl.pkg-group = "group"
+
+            [options]
+            systems = ["aarch64-darwin", "aarch64-linux", "x86_64-linux"]
+        "#}));
+        let mut client = MockClient::new();
+        reset_mocks(&mut client, vec![Response::Resolve(vec![])]);
+
+        let found = LockManifest::find_held_back_groups(manifest.as_latest_schema(), None, &client)
+            .await
+            .unwrap();
+
+        assert_eq!(found, vec![]);
+        assert_eq!(*client.last_candidate_pages.lock().unwrap(), Some(1));
+    }
+
+    /// A group with a locked package is resolved around that package's
+    /// derivation, so the catalog is not asked about it.
+    #[tokio::test]
+    async fn find_held_back_groups_sends_nothing_for_group_with_locked_package() {
+        let manifest = mk_test_manifest_from_contents(with_latest_schema(indoc! {r#"
+            [install]
+            hello_install_id.pkg-path = "hello"
+            hello_install_id.pkg-group = "group"
+            curl.pkg-path = "curl"
+            curl.pkg-group = "group"
+
+            [options]
+            systems = ["aarch64-darwin", "aarch64-linux", "x86_64-linux"]
+        "#}));
+        let client = MockClient::new();
+
+        let found = LockManifest::find_held_back_groups(
+            manifest.as_latest_schema(),
+            Some(&*TEST_LOCKED_MANIFEST),
+            &client,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(found, vec![]);
+        assert_eq!(*client.last_candidate_pages.lock().unwrap(), None);
+    }
+
+    /// A package alone in its group has nothing to hold it back, however many
+    /// systems the manifest has, which gives the group a request per system.
+    #[tokio::test]
+    async fn find_held_back_groups_sends_nothing_for_single_package_on_several_systems() {
+        let manifest = mk_test_manifest_from_contents(with_latest_schema(indoc! {r#"
+            [install]
+            curl.pkg-path = "curl"
+
+            [options]
+            systems = ["aarch64-darwin", "aarch64-linux", "x86_64-linux"]
+        "#}));
+        let client = MockClient::new();
+
+        let found = LockManifest::find_held_back_groups(manifest.as_latest_schema(), None, &client)
+            .await
+            .unwrap();
+
+        assert_eq!(found, vec![]);
+        assert_eq!(*client.last_candidate_pages.lock().unwrap(), None);
     }
 }

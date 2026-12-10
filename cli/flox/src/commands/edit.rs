@@ -176,6 +176,8 @@ impl Edit {
                 let mut generations_environment =
                     GenerationsEnvironment::try_from(detected_environment)?;
 
+                let _former_default_systems_notice =
+                    message::FormerDefaultSystemsNotice::new(&generations_environment, &flox);
                 let sync_result =
                     generations_environment.create_generation_from_local_env(&flox)?;
                 match sync_result {
@@ -249,6 +251,7 @@ impl Edit {
                 ref old_lockfile,
                 ref new_lockfile,
                 ref schema_bumped,
+                former_default_systems_removed,
                 ..
             } => {
                 if let Some((from, to)) = schema_bumped {
@@ -281,6 +284,9 @@ impl Edit {
                     old_lockfile.as_ref().as_ref(),
                     new_lockfile,
                 );
+                if former_default_systems_removed {
+                    message::print_former_default_systems_removed();
+                }
                 message::print_unused_pkg_groups(new_lockfile);
 
                 if new_lockfile.compose.is_some() {
@@ -482,8 +488,10 @@ impl Edit {
         }
         command.arg(path.as_ref());
 
-        let child = command.spawn().context("editor command failed")?;
-        let _ = child.wait_with_output().context("editor command failed")?;
+        let status = command.status().context("editor command failed")?;
+        if !status.success() {
+            bail!("Editor failed with {status}");
+        }
 
         let contents = std::fs::read_to_string(path)?;
         Ok(contents)
@@ -510,6 +518,21 @@ mod tests {
     use tracing::instrument::WithSubscriber;
 
     use super::*;
+
+    #[test]
+    fn failed_editor_does_not_return_its_edits() {
+        let dir = tempdir().unwrap();
+        let manifest = dir.path().join("manifest.toml");
+        let args = vec![
+            "-c".to_string(),
+            r#"echo 'version = 1' > "$1"; exit 23"#.to_string(),
+            "editor".to_string(),
+        ];
+
+        let err = Edit::edited_manifest_contents(&manifest, "sh", args).unwrap_err();
+        assert_eq!(fs::read_to_string(manifest).unwrap(), "version = 1\n");
+        assert!(err.to_string().contains("exit status: 23"), "{err}");
+    }
 
     /// successful edit returns value that will end the loop
     #[test]

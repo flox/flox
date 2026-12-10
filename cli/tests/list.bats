@@ -66,6 +66,7 @@ init_env() {
 }
 
 @test "'flox list' lists packages of environment in the current dir; shows different paths" {
+  skip_x86_64_darwin_default_systems
   init_env
   cp "$GENERATED_DATA"/envs/pip/* "$PROJECT_DIR/.flox/env"
 
@@ -77,6 +78,7 @@ EOF
 }
 
 @test "'flox list' lists packages of environment in the current dir; shows different id" {
+  skip_x86_64_darwin_default_systems
   init_env
 
   # install hello with `greeting` as the iid.
@@ -93,6 +95,7 @@ EOF
 
 # bats test_tags=list,list:not-applicable
 @test "'flox list' hides packages not installed for the current system" {
+  skip_x86_64_darwin_default_systems
   init_env
 
   # Mock env with `hello` installed for all systems
@@ -110,6 +113,7 @@ EOF
 # https://github.com/flox/flox/issues/1039
 # bats test_tags=list,list:tolerates-missing-version
 @test "'flox list' tolerates missing version" {
+  skip_x86_64_darwin_default_systems
   init_env
 
   # `influxdb2 does not have a version attribute set in nixpkgs (2024-02-19)

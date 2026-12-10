@@ -150,15 +150,15 @@ pub mod test {
         child.wait().expect("failed to wait");
     }
 
-    /// Wait some attempts for the process to reach the desired state
+    /// Wait up to two seconds for the process to reach the desired state.
     fn poll_until_state(state: ProcStatus, pid: i32) {
-        for _ in 0..10 {
+        for _ in 0..200 {
             if read_pid_status(pid) == state {
                 return;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        panic!("never entered zombie state");
+        panic!("process {pid} never entered {state:?} state");
     }
 
     #[test]
@@ -194,6 +194,12 @@ pub mod test {
 
         let proc1 = start_process();
         let pid1 = proc1.id() as i32;
+        #[cfg(target_os = "linux")]
+        let mut proc2 = Command::new("sh")
+            .args(["-c", "printf '%s' 'npm exec (job)' > /proc/self/comm"])
+            .spawn()
+            .unwrap();
+        #[cfg(not(target_os = "linux"))]
         let proc2 = start_process();
         let pid2 = proc2.id() as i32;
 
@@ -222,9 +228,18 @@ pub mod test {
         };
         assert_eq!(orphaned, Vec::new());
 
-        // Clean up second PID - should trigger full cleanup
+        // On Linux, cleanup must detach the named zombie before it is reaped.
+        #[cfg(target_os = "linux")]
+        {
+            poll_until_state(ProcStatus::Zombie, pid2);
+            let stat = procfs::process::Process::new(pid2).unwrap().stat().unwrap();
+            assert_eq!(stat.comm, "npm exec (job)");
+        }
+        #[cfg(not(target_os = "linux"))]
         stop_process(proc2);
         let result = cleanup_pid(locked_state(&state_json_path), &state_json_path, pid2).unwrap();
+        #[cfg(target_os = "linux")]
+        assert!(proc2.wait().unwrap().success());
         let CleanupPidResult::AllDetached((state, _lock)) = result else {
             panic!("should return cleanup result");
         };
