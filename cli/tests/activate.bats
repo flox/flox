@@ -5467,10 +5467,16 @@ Setting PATH from .bashrc"
     # process records the failure; the wait is what fails otherwise.
     timeout 5s bash -c "while [ ! -f .flox/cache/upgrade-checks.json ]; do sleep 0.1; done"
 
-    # The record is a failure that reports no upgrades.
-    run jq '.check_failed and .upgrade_result.new_lockfile == .upgrade_result.old_lockfile' .flox/cache/upgrade-checks.json
+    # The record holds the lockfile that the check failed to upgrade and why.
+    run jq --slurpfile lockfile .flox/env/manifest.lock \
+      '.failed_check.lockfile == $lockfile[0] and (.failed_check.error | length > 0)' \
+      .flox/cache/upgrade-checks.json
     assert_success
     assert_output true
+
+    run "$FLOX_BIN" list --all
+    assert_success
+    assert_line "Upgrades:             check failed"
 }
 
 # =============================================================================
