@@ -245,6 +245,9 @@ pub fn spawn_detached_check_for_upgrades_process(
 mod tests {
 
     use flox_core::data::environment_ref::EnvironmentOwner;
+    use flox_manifest::Manifest;
+    use flox_manifest::interfaces::AsTypedOnlyManifest;
+    use flox_manifest::test_helpers::with_latest_schema;
     use flox_rust_sdk::flox::test_helpers::{
         flox_instance,
         flox_instance_with_optional_floxhub,
@@ -266,6 +269,7 @@ mod tests {
     use floxhub_client::FloxhubClient;
     use floxhub_client::client::test_helpers::client_config;
     use httpmock::{Mock, MockServer};
+    use indoc::indoc;
 
     use super::*;
 
@@ -448,6 +452,109 @@ mod tests {
             "{exit_branch:?}"
         );
         resolve.assert_calls(1);
+    }
+
+    /// The catalog also refuses a resolve with HTTP 200 and a message in place
+    /// of the resolved group. That failure starts the cooldown too.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn refusal_with_http_200_is_recorded() {
+        let (mut flox, _tempdir) = flox_instance();
+        let environment =
+            new_path_environment_from_env_files(&flox, GENERATED_DATA.join("envs/hello"));
+        let cache_path = environment.cache_path().unwrap();
+        let mut environment = ConcreteEnvironment::Path(environment);
+        let lockfile: Lockfile = environment.lockfile(&flox).unwrap().into();
+
+        set_test_auth(&mut flox, "test");
+        let server = MockServer::start_async().await;
+        let resolve = server.mock(|when, then| {
+            when.method("POST").path("/api/v1/catalog/resolve");
+            then.status(200).json_body(serde_json::json!({
+                "items": [{
+                    "name": "toplevel",
+                    "page": null,
+                    "candidate_pages": null,
+                    "messages": [{
+                        "level": "error",
+                        "type": "general",
+                        "message": "Log in to FloxHub",
+                        "context": {},
+                    }],
+                }],
+            }));
+        });
+        flox.floxhub_client = FloxhubClient::new(client_config(&server.base_url())).unwrap();
+
+        let exit_branch =
+            check_for_package_upgrades(&flox, &mut environment, Duration::MAX).unwrap();
+
+        assert!(
+            matches!(exit_branch, ExitBranch::CheckFailed(_)),
+            "{exit_branch:?}"
+        );
+        resolve.assert_calls(1);
+        let guard = UpgradeInformationGuard::read_in(&cache_path).unwrap();
+        let info = guard.info().clone().unwrap();
+        assert_eq!(info, UpgradeInformation {
+            last_checked: info.last_checked,
+            ..UpgradeInformation::failed_check(lockfile)
+        });
+    }
+
+    /// An environment that was locked for x86_64-darwin still activates, and
+    /// its dry upgrade fails before it resolves. That failure must start the
+    /// cooldown, or each activation repeats the check.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn retired_system_failure_is_recorded_and_throttles() {
+        let (mut flox, _tempdir) = flox_instance();
+        let manifest_contents = with_latest_schema(indoc! {r#"
+            [options]
+            systems = ["aarch64-darwin", "x86_64-darwin"]
+        "#});
+        let environment = new_path_environment(&flox, &manifest_contents);
+        // A lockfile that is up to date with the manifest, as a Flox that
+        // supported x86_64-darwin wrote it.
+        let lockfile = Lockfile {
+            manifest: Manifest::parse_toml_typed(&manifest_contents)
+                .unwrap()
+                .as_typed_only(),
+            ..Default::default()
+        };
+        std::fs::write(
+            environment.lockfile_path(&flox).unwrap(),
+            serde_json::to_string_pretty(&lockfile).unwrap(),
+        )
+        .unwrap();
+        let cache_path = environment.cache_path().unwrap();
+        let mut environment = ConcreteEnvironment::Path(environment);
+
+        set_test_auth(&mut flox, "test");
+        let server = MockServer::start_async().await;
+        let resolve = refuse_resolves(&server);
+        flox.floxhub_client = FloxhubClient::new(client_config(&server.base_url())).unwrap();
+
+        let exit_branch =
+            check_for_package_upgrades(&flox, &mut environment, Duration::MAX).unwrap();
+
+        assert!(
+            matches!(exit_branch, ExitBranch::CheckFailed(_)),
+            "{exit_branch:?}"
+        );
+        let guard = UpgradeInformationGuard::read_in(&cache_path).unwrap();
+        let info = guard.info().clone().unwrap();
+        assert_eq!(info, UpgradeInformation {
+            last_checked: info.last_checked,
+            ..UpgradeInformation::failed_check(lockfile)
+        });
+
+        let exit_branch =
+            check_for_package_upgrades(&flox, &mut environment, Duration::MAX).unwrap();
+
+        assert!(
+            matches!(exit_branch, ExitBranch::AlreadyChecked),
+            "{exit_branch:?}"
+        );
+        resolve.assert_calls(0);
     }
 
     /// The remote fetch shares the upgrade check's cooldown, so a failed check
