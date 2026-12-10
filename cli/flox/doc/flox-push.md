@@ -1,5 +1,6 @@
 ---
 title: FLOX-PUSH
+description: "flox push sends a Flox environment to FloxHub to share and manage it centrally, or syncs local changes to an environment already on FloxHub."
 section: 1
 header: "Flox User Manuals"
 ...

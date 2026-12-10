@@ -1,5 +1,6 @@
 ---
 title: FLOX-GENERATIONS-LIST
+description: "flox generations list shows every generation of a FloxHub environment that you can switch to, and marks the generation that is live right now."
 section: 1
 header: "Flox User Manuals"
 ...

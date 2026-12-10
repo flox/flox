@@ -1,5 +1,6 @@
 ---
 title: FLOX
+description: "Flox is a virtual environment and package manager in one. Build environments that layer dependencies and stay portable across the software lifecycle."
 section: 1
 header: "Flox User Manuals"
 ...

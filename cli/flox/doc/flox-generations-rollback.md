@@ -1,5 +1,6 @@
 ---
 title: FLOX-GENERATIONS-ROLLBACK
+description: "flox generations rollback switches a FloxHub environment back to its previous live generation, restoring that generation's manifest and lockfile."
 section: 1
 header: "Flox User Manuals"
 ...

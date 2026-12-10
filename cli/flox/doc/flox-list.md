@@ -1,5 +1,6 @@
 ---
 title: FLOX-LIST
+description: "flox list shows the packages installed in a Flox environment, with options to show only names, the raw manifest, or details about the environment."
 section: 1
 header: "Flox User Manuals"
 ...

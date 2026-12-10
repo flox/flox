@@ -1,5 +1,6 @@
 ---
 title: FLOX-CONFIG
+description: "flox config shows and sets Flox configuration options, read from environment variables, your user config file, and system-wide settings in order."
 section: 1
 header: "Flox User Manuals"
 ...

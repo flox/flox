@@ -1,5 +1,6 @@
 ---
 title: FLOX-ACTIVATE-DENY
+description: "flox activate deny stops a Flox environment from auto-activating when you enter its directory, and stops Flox from prompting you about it again."
 section: 1
 header: "Flox User Manuals"
 ...

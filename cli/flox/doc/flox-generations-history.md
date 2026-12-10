@@ -1,5 +1,6 @@
 ---
 title: FLOX-GENERATIONS-HISTORY
+description: "flox generations history shows the change log of a FloxHub environment: every change made to it and which generation was live at each point in time."
 section: 1
 header: "Flox User Manuals"
 ...

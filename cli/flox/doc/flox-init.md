@@ -1,5 +1,6 @@
 ---
 title: FLOX-INIT
+description: "flox init creates a new Flox environment, in a .flox directory in the current directory or on FloxHub, and suggests packages for languages it detects."
 section: 1
 header: "Flox User Manuals"
 ...

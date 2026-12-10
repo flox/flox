@@ -1,5 +1,6 @@
 ---
 title: FLOX-UNINSTALL
+description: "flox uninstall removes packages from a Flox environment. Removal is transactional, so if any requested package is not installed, nothing is removed."
 section: 1
 header: "Flox User Manuals"
 ...

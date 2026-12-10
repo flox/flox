@@ -1,5 +1,6 @@
 ---
 title: FLOX-AUTH
+description: "flox auth logs you in to FloxHub, logs you out, and shows your login status, so you can push, pull, and share Flox environments with your team."
 section: 1
 header: "Flox User Manuals"
 ...

@@ -1,5 +1,6 @@
 ---
 title: FLOX-DEVELOP
+description: "flox develop opens a shell with the dependencies and build tooling of a Nix expression build, so you can debug or iterate on it without a full build."
 section: 1
 header: "Flox User Manuals"
 ...

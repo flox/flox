@@ -1,5 +1,6 @@
 ---
 title: FLOX-SHOW
+description: "flox show displays the details of one Flox Catalog package: its description, its outputs and which are installed by default, and every version available."
 section: 1
 header: "Flox User Manuals"
 ...

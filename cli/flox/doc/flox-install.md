@@ -1,5 +1,6 @@
 ---
 title: FLOX-INSTALL
+description: "flox install adds packages from the Flox Catalog to a Flox environment. Installs are transactional: a failed build leaves the environment unchanged."
 section: 1
 header: "Flox User Manuals"
 ...

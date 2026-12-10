@@ -1,5 +1,6 @@
 ---
 title: FLOX-ACTIVATE-ALLOW
+description: "flox activate allow lets a Flox environment auto-activate whenever you enter its directory, without a prompt, and deactivate again when you leave."
 section: 1
 header: "Flox User Manuals"
 ...

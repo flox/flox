@@ -1,5 +1,6 @@
 ---
 title: FLOX-ACTIVATE-PRINT-HOOK
+description: "flox activate print-hook prints the shell code for the Flox prompt hook. Add it to your shell startup file to turn on auto-activation of environments."
 section: 1
 header: "Flox User Manuals"
 ...

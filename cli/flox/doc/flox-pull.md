@@ -1,5 +1,6 @@
 ---
 title: FLOX-PULL
+description: "flox pull gets an environment from FloxHub into a local directory, or fetches the latest changes to a FloxHub environment you have already pulled."
 section: 1
 header: "Flox User Manuals"
 ...

@@ -1,5 +1,6 @@
 ---
 title: FLOX-INCLUDE-UPGRADE
+description: "flox include upgrade fetches the latest changes from the environments that your Flox environment includes, and merges them into your environment."
 section: 1
 header: "Flox User Manuals"
 ...

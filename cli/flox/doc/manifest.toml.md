@@ -1,5 +1,6 @@
 ---
 title: MANIFEST.TOML
+description: "manifest.toml is the file that defines a Flox environment: its packages, pkg-groups, variables, hooks, profile scripts, services, builds, and options."
 section: 5
 header: "Flox User Manuals"
 ...
