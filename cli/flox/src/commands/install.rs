@@ -807,7 +807,7 @@ mod tests {
     use flox_rust_sdk::providers::catalog::SystemEnum;
     use flox_rust_sdk::providers::catalog::test_helpers::catalog_replay_client;
     use flox_rust_sdk::utils::logging::test_helpers::test_subscriber_message_only;
-    use flox_test_utils::GENERATED_DATA;
+    use flox_test_utils::{GENERATED_DATA, MANUALLY_GENERATED};
     use indoc::formatdoc;
     use tracing::instrument::WithSubscriber;
 
@@ -1178,7 +1178,7 @@ mod tests {
         // and has no `options.systems`.
         let environment = new_named_path_environment_from_env_files(
             &flox,
-            GENERATED_DATA.join("envs/hello_before_three_system_relock"),
+            MANUALLY_GENERATED.join("hello_before_three_system_relock"),
             "name",
         );
         flox.floxhub_client = catalog_replay_client(
@@ -1218,7 +1218,7 @@ mod tests {
 
         let environment = new_named_path_environment_from_env_files(
             &flox,
-            GENERATED_DATA.join("envs/hello_before_three_system_relock"),
+            MANUALLY_GENERATED.join("hello_before_three_system_relock"),
             "name",
         );
         flox.floxhub_client =

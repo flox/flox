@@ -294,6 +294,7 @@ mod tests {
         let runs = vec![
             FactoryRunResponse {
                 trigger: Some(FactoryRunTrigger {
+                    cascades: vec![],
                     kind: Some("source_push".to_string().into()),
                     stabilities: vec!["stable".to_string(), "staging".to_string()],
                 }),

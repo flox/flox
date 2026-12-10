@@ -75,7 +75,7 @@ function old_hello_response_version() {
   skip_x86_64_darwin_replay
 
   "$FLOX_BIN" init
-  cp "$GENERATED_DATA"/envs/hello_before_three_system_relock/manifest.{toml,lock} \
+  cp "$MANUALLY_GENERATED"/hello_before_three_system_relock/manifest.{toml,lock} \
     "$PROJECT_DIR/.flox/env"
   _FLOX_USE_CATALOG_MOCK="$GENERATED_DATA/resolve/hello_three_systems.yaml" \
     run "$FLOX_BIN" upgrade

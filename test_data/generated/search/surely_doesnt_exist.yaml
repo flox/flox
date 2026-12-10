@@ -5,7 +5,7 @@ then:
   status: 200
   header:
   - name: date
-    value: Fri, 20 Nov 2026 12:37:08 GMT
+    value: Wed, 09 Dec 2026 13:34:58 GMT
   - name: content-type
     value: application/json
   - name: content-length
@@ -13,5 +13,5 @@ then:
   - name: server
     value: uvicorn
   - name: apigw-requestid
-    value: HI7GQiTIIAMEMiA=
+    value: IHrYbi26IAMESDQ=
   body: '{"items":[],"total_count":0}'

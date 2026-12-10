@@ -210,6 +210,7 @@ pub(crate) mod test_helpers {
             created_at: chrono::Utc.with_ymd_and_hms(2025, 1, 1, 0, 0, 0).unwrap(),
             exit_code: None,
             published_package: None,
+            rerun_of: None,
             task,
             // A run from a Factory that predates trigger reporting; tests
             // covering the trigger set it on the result.
@@ -232,6 +233,7 @@ pub(crate) mod test_helpers {
             exit_code,
             nixpkgs_revision,
             published_package,
+            rerun_of,
             source_commit_sha,
             source_repo_url,
             status,
@@ -250,6 +252,8 @@ pub(crate) mod test_helpers {
             nixpkgs_revision,
             outputs: vec![],
             published_package,
+            rerun_of,
+            reruns: vec![],
             source_commit_sha,
             source_repo_url,
             status,
@@ -430,6 +434,7 @@ mod trigger_label_tests {
     #[test]
     fn trigger_label_combines_kind_and_stabilities() {
         let trigger = |kind: Option<&str>, stabilities: &[&str]| FactoryRunTrigger {
+            cascades: vec![],
             kind: kind.map(|kind| kind.to_string().into()),
             stabilities: stabilities.iter().map(|s| s.to_string()).collect(),
         };

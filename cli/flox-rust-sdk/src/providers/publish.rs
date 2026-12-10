@@ -16,6 +16,7 @@ use floxhub_client::{
     CatalogStoreConfigNixCopy,
     DeepOverridesItemItem,
     FloxhubClientError,
+    LockedBaseCatalogUrl,
     NarInfos,
     PackageOutput,
     PackageOutputs,
@@ -81,6 +82,10 @@ pub enum PublishError {
 
     #[error(transparent)]
     CatalogError(FloxhubClientError),
+
+    /// The catalog requires a non-empty base catalog url on publish.
+    #[error("nixpkgs base url is empty")]
+    EmptyBaseCatalogUrl,
 
     #[error("invalid nixpkgs base url")]
     InvalidNixpkgsBaseUrl(
@@ -748,6 +753,10 @@ where
         // but in the future this will also provide access tokens and other info
         // needed.
         tracing::debug!("Beginning publish of package...");
+        let locked_base_catalog_url =
+            LockedBaseCatalogUrl::try_from(self.package_metadata.base_catalog_ref.to_string())
+                .map_err(|_| PublishError::EmptyBaseCatalogUrl)?;
+
         let publish_response = client
             .publish_info(catalog_name, self.package_metadata.package.name().as_ref())
             .await
@@ -787,12 +796,10 @@ where
                 unfree: build_metadata.unfree,
                 version: build_metadata.version.clone(),
             },
-            locked_base_catalog_url: Some(self.package_metadata.base_catalog_ref.to_string()),
+            locked_base_catalog_url,
             // Send empty roots too: the server uses their presence to select v2.
             locked_inputs: Some(closure.locked_inputs.clone().into_iter().collect()),
             direct_inputs: Some(closure.direct_inputs.clone()),
-            base_catalog_rev_count: None,
-            base_catalog_rev_date: None,
             url: self.env_metadata.build_repo_meta.url.to_string(),
             rev: self.env_metadata.build_repo_meta.rev.clone(),
             rev_count: self.env_metadata.build_repo_meta.rev_count as i64,

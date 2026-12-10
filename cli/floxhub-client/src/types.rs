@@ -117,6 +117,7 @@ pub use api_types::{
     CatalogStoreConfigPublisher,
     CheckBuildRequest,
     CheckBuildResponse,
+    LockedBaseCatalogUrl,
     MessageLevel,
     NarInfo,
     NarInfos,

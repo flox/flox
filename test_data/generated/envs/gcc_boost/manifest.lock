@@ -23,29 +23,29 @@
     {
       "attr_path": "boost",
       "broken": false,
-      "derivation": "/nix/store/wfvh2zbskrw2c47gwxqixlfvqv8cwqlk-boost-1.91.0.drv",
+      "derivation": "/nix/store/hnayqd5j1qk0z967z9x5rpyjvjdf5lmc-boost-1.91.0.drv",
       "description": "Collection of C++ libraries",
       "install_id": "boost",
       "license": "BSL-1.0",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "boost-1.91.0",
       "pname": "boost",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T05:47:32.996404Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T05:47:49.912049Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
       "version": "1.91.0",
       "outputs_to_install": [
-        "out",
         "out"
       ],
       "outputs": {
-        "dev": "/nix/store/jcvllb2caspq251yda9zwr018wxnsvr9-boost-1.91.0-dev",
-        "out": "/nix/store/yg2rqmbjh24x5yawhjn5135pijyjr4fn-boost-1.91.0"
+        "dev": "/nix/store/1573ls3x7ma4mkawldpqp73v921n8yxm-boost-1.91.0-dev",
+        "out": "/nix/store/wdyxd7rivqdqi2z9bbpg01x2zms7pjcv-boost-1.91.0"
       },
       "system": "aarch64-darwin",
       "group": "toplevel",
@@ -54,18 +54,19 @@
     {
       "attr_path": "boost",
       "broken": false,
-      "derivation": "/nix/store/iy17llsfiyrx6z61c6lbq624g9f6wf49-boost-1.91.0.drv",
+      "derivation": "/nix/store/a2xv03vnl0a4g9vp7vz0g9qwv22w7bl5-boost-1.91.0.drv",
       "description": "Collection of C++ libraries",
       "install_id": "boost",
       "license": "BSL-1.0",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "boost-1.91.0",
       "pname": "boost",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T06:14:10.375340Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T06:15:07.112664Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -73,12 +74,11 @@
       "outputs_to_install": [
         "out",
         "out",
-        "out",
         "out"
       ],
       "outputs": {
-        "dev": "/nix/store/r4wpx81zksq6qffbmpfs9aklvzbml5iy-boost-1.91.0-dev",
-        "out": "/nix/store/b72yaqgzr19mmyxr94ifc40qbvcwaq5z-boost-1.91.0"
+        "dev": "/nix/store/rpwlgqxakplm1vbchk27szjgh1f0nk46-boost-1.91.0-dev",
+        "out": "/nix/store/s59v9285r6r4w2c3pir4x3vwabzv1mpz-boost-1.91.0"
       },
       "system": "aarch64-linux",
       "group": "toplevel",
@@ -87,30 +87,30 @@
     {
       "attr_path": "boost",
       "broken": false,
-      "derivation": "/nix/store/1wiy8fqjmzrh60rpq5xki41cx8q3cg14-boost-1.91.0.drv",
+      "derivation": "/nix/store/yqkjl5xkys7rswkzhkxy724ypb5qd7ii-boost-1.91.0.drv",
       "description": "Collection of C++ libraries",
       "install_id": "boost",
       "license": "BSL-1.0",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "boost-1.91.0",
       "pname": "boost",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T06:43:20.558001Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T06:43:40.094347Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
       "version": "1.91.0",
       "outputs_to_install": [
         "out",
-        "out",
         "out"
       ],
       "outputs": {
-        "dev": "/nix/store/2vpkggqiw6ai71v7d1ipkczdza55c6dj-boost-1.91.0-dev",
-        "out": "/nix/store/0bj5m5rmxlirh4hgd97312y6m1xqmhgx-boost-1.91.0"
+        "dev": "/nix/store/5i7vgkz1x2xb4r5nqvjqxzhzmbzv5jhn-boost-1.91.0-dev",
+        "out": "/nix/store/bd7xv1v53nh6zcx63zx1213691rfarjy-boost-1.91.0"
       },
       "system": "x86_64-linux",
       "group": "toplevel",
@@ -119,18 +119,19 @@
     {
       "attr_path": "gcc",
       "broken": false,
-      "derivation": "/nix/store/2njbs220dhizpczgj9i9r90prf1nw8mk-gcc-wrapper-16.2.0.drv",
+      "derivation": "/nix/store/lgr4ivvi2zd0sl2255vfchf76mzp5ygi-gcc-wrapper-16.2.0.drv",
       "description": "GNU Compiler Collection, version 16.2.0 (wrapper script)",
       "install_id": "gcc",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "gcc-wrapper-16.2.0",
       "pname": "gcc",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T05:47:33.133359Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T05:47:49.950717Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -140,9 +141,9 @@
         "out"
       ],
       "outputs": {
-        "info": "/nix/store/jp11cx4j42h2xzlzsmlvdbcrs4w7x41j-gcc-wrapper-16.2.0-info",
-        "man": "/nix/store/hkr0q5zv2ridr9vaqkb3yppa5kinpp98-gcc-wrapper-16.2.0-man",
-        "out": "/nix/store/1z9zn1kcx8cinjvvck7ga9w7smv075ib-gcc-wrapper-16.2.0"
+        "info": "/nix/store/szvchgmq29m7x6ykyw3kg4mxabcbakai-gcc-wrapper-16.2.0-info",
+        "man": "/nix/store/pmcamn3sk63yjfxvp7vynsvwsrzzp510-gcc-wrapper-16.2.0-man",
+        "out": "/nix/store/an8f5gr7hcyvmb5zq8l2xjcdf66rjl9c-gcc-wrapper-16.2.0"
       },
       "system": "aarch64-darwin",
       "group": "toplevel",
@@ -151,18 +152,19 @@
     {
       "attr_path": "gcc",
       "broken": false,
-      "derivation": "/nix/store/fhwgr7lr7f5c5vk598zgkh5gqqblkjy8-gcc-wrapper-16.2.0.drv",
+      "derivation": "/nix/store/9qimvp62lrrwhcqmi5lwwqaqrqk4a4wa-gcc-wrapper-16.2.0.drv",
       "description": "GNU Compiler Collection, version 16.2.0 (wrapper script)",
       "install_id": "gcc",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "gcc-wrapper-16.2.0",
       "pname": "gcc",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T06:14:10.446808Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T06:15:07.196285Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -174,9 +176,9 @@
         "out"
       ],
       "outputs": {
-        "info": "/nix/store/hj3agghz1n3mywjhy7821d4l3h7k2qnz-gcc-wrapper-16.2.0-info",
-        "man": "/nix/store/zbz8pf21y0pvkgn3c6i3n6rn383paz52-gcc-wrapper-16.2.0-man",
-        "out": "/nix/store/mqg95s149wr7az0xbn6d6s45m76pzz8n-gcc-wrapper-16.2.0"
+        "info": "/nix/store/a90hkk0w50kvbmjm2m6c6287j739q917-gcc-wrapper-16.2.0-info",
+        "man": "/nix/store/m0simpc0fis8v8clz4xlv76q1gh71mzd-gcc-wrapper-16.2.0-man",
+        "out": "/nix/store/2ga8y6mc459zx4n7khd21r2yazlrxzzx-gcc-wrapper-16.2.0"
       },
       "system": "aarch64-linux",
       "group": "toplevel",
@@ -185,32 +187,35 @@
     {
       "attr_path": "gcc",
       "broken": false,
-      "derivation": "/nix/store/5vla1bqz412yx13nj4r2565b7cf9xsw4-gcc-wrapper-16.2.0.drv",
+      "derivation": "/nix/store/8psyrzl22i7faxz8bpi112wmxg3658ny-gcc-wrapper-16.2.0.drv",
       "description": "GNU Compiler Collection, version 16.2.0 (wrapper script)",
       "install_id": "gcc",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "gcc-wrapper-16.2.0",
       "pname": "gcc",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T06:43:20.582359Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T06:43:40.134930Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
       "version": "16.2.0",
       "outputs_to_install": [
         "man",
+        "man",
+        "out",
         "out",
         "out",
         "out"
       ],
       "outputs": {
-        "info": "/nix/store/mrxy6g9p9p08lnv74dh269ynsfgyrawg-gcc-wrapper-16.2.0-info",
-        "man": "/nix/store/2m6rwm4jbybjcxzmrhjy7i1wz1lli268-gcc-wrapper-16.2.0-man",
-        "out": "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0"
+        "info": "/nix/store/09w1fss40pfwzfpdjir0nci7nrfn3wd0-gcc-wrapper-16.2.0-info",
+        "man": "/nix/store/1lp3a9dq527nmn1qn6msbjxhf5fpflsv-gcc-wrapper-16.2.0-man",
+        "out": "/nix/store/ifybrwbk9v444cbc1nw2w40l7dfkxpjd-gcc-wrapper-16.2.0"
       },
       "system": "x86_64-linux",
       "group": "toplevel",
@@ -219,18 +224,19 @@
     {
       "attr_path": "gcc-unwrapped",
       "broken": false,
-      "derivation": "/nix/store/d4a8fy7ldg4z6awqz4pbrr3yqk67s6i1-gcc-16.2.0.drv",
+      "derivation": "/nix/store/sqac76xigbp9x9gjbhqd6ys5mavgazy5-gcc-16.2.0.drv",
       "description": "GNU Compiler Collection, version 16.2.0",
       "install_id": "gcc-unwrapped",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "gcc-16.2.0",
       "pname": "gcc-unwrapped",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T05:47:33.133378Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T05:47:49.950734Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -240,10 +246,10 @@
         "out"
       ],
       "outputs": {
-        "info": "/nix/store/365pja6ihsf45q4ny39xx18i6w8hgp8m-gcc-16.2.0-info",
-        "lib": "/nix/store/nq8srs67hlqy3mm24pbyllwsb2cvc6n8-gcc-16.2.0-lib",
-        "man": "/nix/store/hrpnds98qfzr09fd3r7c4sh8qzvryx9m-gcc-16.2.0-man",
-        "out": "/nix/store/a060hknnh4kx3m32xzndgz2b041zqzvx-gcc-16.2.0"
+        "info": "/nix/store/8xig2r7p5s1svh4brqlcw7s1vqlyrmk9-gcc-16.2.0-info",
+        "lib": "/nix/store/wfmivgp4f5v7wavn70gvfffhm7crq4sq-gcc-16.2.0-lib",
+        "man": "/nix/store/vhk6m7ndvbzn0x4ialwdxqrm1593hx1g-gcc-16.2.0-man",
+        "out": "/nix/store/3m4wgy27q2w2z28084zyzd2xx3z1y225-gcc-16.2.0"
       },
       "system": "aarch64-darwin",
       "group": "toplevel",
@@ -252,18 +258,19 @@
     {
       "attr_path": "gcc-unwrapped",
       "broken": false,
-      "derivation": "/nix/store/0sgp14nm5vxrdsj50kh7g518ilcmnp0b-gcc-16.2.0.drv",
+      "derivation": "/nix/store/msgqqy3zlgx1bi08iw3lvd0bnfhpxaa7-gcc-16.2.0.drv",
       "description": "GNU Compiler Collection, version 16.2.0",
       "install_id": "gcc-unwrapped",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "gcc-16.2.0",
       "pname": "gcc-unwrapped",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T06:14:10.446827Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T06:15:07.196307Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -275,12 +282,12 @@
         "out"
       ],
       "outputs": {
-        "checksum": "/nix/store/2cfgs4sjv4qm5x6kqq1gp4vjldzr30bs-gcc-16.2.0-checksum",
-        "info": "/nix/store/d5pkf2jrlsyk2x528j4kx9sd4qd1ic70-gcc-16.2.0-info",
-        "lib": "/nix/store/w79cl5jdx1hggkmy4miwhb1j9w1pb7qg-gcc-16.2.0-lib",
-        "libgcc": "/nix/store/0hhgbij2wvdb35m9awyd6n90jd1rxx82-gcc-16.2.0-libgcc",
-        "man": "/nix/store/fkvg25rn78kr8j394lyz1sc255ak8kd9-gcc-16.2.0-man",
-        "out": "/nix/store/wyd2h6nx376rh0wlhgchx5s9myabmvc2-gcc-16.2.0"
+        "checksum": "/nix/store/vm8ga7dpsixczb6if7m7bk8q923ygm7z-gcc-16.2.0-checksum",
+        "info": "/nix/store/gvfm3l5avy0s1y3pdxipgzkjgdjdf461-gcc-16.2.0-info",
+        "lib": "/nix/store/yrbri4x3gr62qi41p5dkk9jd78nr3gyn-gcc-16.2.0-lib",
+        "libgcc": "/nix/store/fm9w5f5y98hsly0m0mvc621mly66a3bp-gcc-16.2.0-libgcc",
+        "man": "/nix/store/0mz7zb579fk6c787jw523d20cgi6yrmz-gcc-16.2.0-man",
+        "out": "/nix/store/l5lz375sflqdb93wakv27j5d0lrx6flh-gcc-16.2.0"
       },
       "system": "aarch64-linux",
       "group": "toplevel",
@@ -289,35 +296,38 @@
     {
       "attr_path": "gcc-unwrapped",
       "broken": false,
-      "derivation": "/nix/store/n4lbdlpnkqgvl5x2mbvxmjl14sbcl4l0-gcc-16.2.0.drv",
+      "derivation": "/nix/store/pwn7qrxpmd7y91k04c5ppf0d5d1dxg7q-gcc-16.2.0.drv",
       "description": "GNU Compiler Collection, version 16.2.0",
       "install_id": "gcc-unwrapped",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "gcc-16.2.0",
       "pname": "gcc-unwrapped",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T06:43:20.582377Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T06:43:40.134948Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
       "version": "16.2.0",
       "outputs_to_install": [
         "man",
+        "man",
+        "out",
         "out",
         "out",
         "out"
       ],
       "outputs": {
-        "checksum": "/nix/store/jvqk5clhwawvcdyrp089vlak9kgqlbsv-gcc-16.2.0-checksum",
-        "info": "/nix/store/whzrp947lysl8wsnh7i0wqlf3xnb3k4s-gcc-16.2.0-info",
-        "lib": "/nix/store/myhwfdgqm39yms5clinafii9i1nmq43h-gcc-16.2.0-lib",
-        "libgcc": "/nix/store/qk6cz4ba571znqrsyhma192y8h50yi05-gcc-16.2.0-libgcc",
-        "man": "/nix/store/f409pgyzybxawq09sdnps19rmbki1kdj-gcc-16.2.0-man",
-        "out": "/nix/store/rp1zq1p0rjfdg99rb2cfs14871y6cqaj-gcc-16.2.0"
+        "checksum": "/nix/store/1g1ga02lqzm76a222kkbspl40q6l96ar-gcc-16.2.0-checksum",
+        "info": "/nix/store/in4v0v03w9im1arwrpxqbggh6r9agymr-gcc-16.2.0-info",
+        "lib": "/nix/store/4xqn7w1bzyqq6sbdwsa2kq6718vj9f6g-gcc-16.2.0-lib",
+        "libgcc": "/nix/store/clq9dqh863jnyl7rl9m1zk5vaq7ijlsy-gcc-16.2.0-libgcc",
+        "man": "/nix/store/r3gf96xkrj2jji8j2py1b9s7w7rzpfn7-gcc-16.2.0-man",
+        "out": "/nix/store/rad3vm43l3zqnyzz9szga2gf0i09f2px-gcc-16.2.0"
       },
       "system": "x86_64-linux",
       "group": "toplevel",

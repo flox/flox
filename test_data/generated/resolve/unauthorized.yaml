@@ -5,7 +5,7 @@ then:
   status: 401
   header:
     - name: date
-      value: Fri, 20 Nov 2026 12:34:56 GMT
+      value: Wed, 09 Dec 2026 13:34:44 GMT
     - name: content-type
       value: application/json
     - name: content-length
@@ -15,5 +15,5 @@ then:
     - name: www-authenticate
       value: Bearer
     - name: apigw-requestid
-      value: HI6xsjDcoAMEa2A=
+      value: IHrWUiJlIAMEadw=
   body: '{"detail":"Authentication is required to resolve packages."}'

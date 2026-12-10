@@ -28,18 +28,19 @@
     {
       "attr_path": "vim",
       "broken": false,
-      "derivation": "/nix/store/2gwgnipwlm7pdwxcs6w43n8861qipkc8-vim-9.2.1252.drv",
+      "derivation": "/nix/store/q21ljh3l7ii8hjqhkscv6v3i475ccsgd-vim-9.2.1252.drv",
       "description": "Most popular clone of the VI editor",
       "install_id": "vim",
       "license": "Vim",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "vim-9.2.1252",
       "pname": "vim",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T05:47:33.812698Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T05:47:50.373801Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -49,8 +50,8 @@
         "xxd"
       ],
       "outputs": {
-        "out": "/nix/store/5h4sp3630f6jfcz0fd19a00m86h603zw-vim-9.2.1252",
-        "xxd": "/nix/store/n3x1xv87kc65wpc908vxgsy76qpmv8r0-vim-9.2.1252-xxd"
+        "out": "/nix/store/4391xfw19y3l0d3ra6775188r3pqvk6p-vim-9.2.1252",
+        "xxd": "/nix/store/6ad2vkc05mzv00ys70z29dlwhmzaa3pm-vim-9.2.1252-xxd"
       },
       "system": "aarch64-darwin",
       "group": "not-toplevel",
@@ -59,18 +60,19 @@
     {
       "attr_path": "vim",
       "broken": false,
-      "derivation": "/nix/store/11d80ilnndhjmwcmbpdgp5kdy9hwrj9r-vim-9.2.1252.drv",
+      "derivation": "/nix/store/d0mzkwvhihky2zcq7d2w36p4a58i1i7b-vim-9.2.1252.drv",
       "description": "Most popular clone of the VI editor",
       "install_id": "vim",
       "license": "Vim",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "vim-9.2.1252",
       "pname": "vim",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T06:14:10.895754Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T06:15:07.756244Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -80,8 +82,8 @@
         "xxd"
       ],
       "outputs": {
-        "out": "/nix/store/ig2r2nrfbjwhjy4af1z4pscxhvf5y4hd-vim-9.2.1252",
-        "xxd": "/nix/store/sqjh51hr15120x91r9m6492hz77xsrp3-vim-9.2.1252-xxd"
+        "out": "/nix/store/pn5zl3z8jmny2c0icddidx4z0ifjq3k4-vim-9.2.1252",
+        "xxd": "/nix/store/adfax2yxav4wxarlrk651v2d3crz8sbi-vim-9.2.1252-xxd"
       },
       "system": "aarch64-linux",
       "group": "not-toplevel",
@@ -90,18 +92,19 @@
     {
       "attr_path": "vim",
       "broken": false,
-      "derivation": "/nix/store/rpdph3lkmadlwl9df829fx1g3ji6b3j8-vim-9.2.1252.drv",
+      "derivation": "/nix/store/6xyv6lnrxamq6mlbl14wj8i01ngppzsr-vim-9.2.1252.drv",
       "description": "Most popular clone of the VI editor",
       "install_id": "vim",
       "license": "Vim",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "vim-9.2.1252",
       "pname": "vim",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T06:43:20.991277Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T06:43:40.491135Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -111,8 +114,8 @@
         "xxd"
       ],
       "outputs": {
-        "out": "/nix/store/a7if9q1yf5jf2sp8id3filg00hhaj9s8-vim-9.2.1252",
-        "xxd": "/nix/store/s2znx79ga0ap7k0ii9pqazfmbczj2qn9-vim-9.2.1252-xxd"
+        "out": "/nix/store/ajrzl5bhzzlaiiwbpqv3wf0wmq7n5vmi-vim-9.2.1252",
+        "xxd": "/nix/store/7x9kww2n9j030vzhl8nv69n276qprc3n-vim-9.2.1252-xxd"
       },
       "system": "x86_64-linux",
       "group": "not-toplevel",
@@ -121,18 +124,19 @@
     {
       "attr_path": "coreutils",
       "broken": false,
-      "derivation": "/nix/store/hxf8a0911gbs62z0l8df93b4lcz62amz-coreutils-9.12.drv",
+      "derivation": "/nix/store/pxzh2ld1zibpy0dpdb5fw5z0iydzna1j-coreutils-9.12.drv",
       "description": "GNU Core Utilities",
       "install_id": "coreutils",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "coreutils-9.12",
       "pname": "coreutils",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T05:47:33.094555Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T05:47:49.935818Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -140,12 +144,11 @@
       "outputs_to_install": [
         "out",
         "out",
-        "out",
         "out"
       ],
       "outputs": {
-        "info": "/nix/store/anb5viyiqh161jwma2agpfhb4j1arrbh-coreutils-9.12-info",
-        "out": "/nix/store/s3nhfncnjczym02h4rz782phaz760jr8-coreutils-9.12"
+        "info": "/nix/store/nlg0bssqany7j9w2yi31x8cnczgfvvqw-coreutils-9.12-info",
+        "out": "/nix/store/85xccc0wq2nqmp5ivaqbbb36mr5pkxxf-coreutils-9.12"
       },
       "system": "aarch64-darwin",
       "group": "toplevel",
@@ -154,18 +157,19 @@
     {
       "attr_path": "coreutils",
       "broken": false,
-      "derivation": "/nix/store/jnsqzhxxp033jiqgjsh6bhqyzl6rgbn3-coreutils-9.12.drv",
+      "derivation": "/nix/store/57vzw8rn26hl7i3174dmkr6bqy6bgqjp-coreutils-9.12.drv",
       "description": "GNU Core Utilities",
       "install_id": "coreutils",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "coreutils-9.12",
       "pname": "coreutils",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T06:14:10.420671Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T06:15:07.135543Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -173,14 +177,12 @@
       "outputs_to_install": [
         "out",
         "out",
-        "out",
-        "out",
         "out"
       ],
       "outputs": {
-        "debug": "/nix/store/74a6jzwpnvq11yfvigcsjawnkbnmn1zk-coreutils-9.12-debug",
-        "info": "/nix/store/mdj34p061d09vkij5mk46a2n7zzy61x7-coreutils-9.12-info",
-        "out": "/nix/store/jw0lpdmxdr8ixp4a0hmjpvdg4r6y7p35-coreutils-9.12"
+        "debug": "/nix/store/xw7bm65hzbrjq1znccqrxa7jm5sdbg6n-coreutils-9.12-debug",
+        "info": "/nix/store/4zwrinadvmgdybd45d8vlga7378nxkad-coreutils-9.12-info",
+        "out": "/nix/store/fb9k5vj51n3anv86i0cbq7p8bn95x1vi-coreutils-9.12"
       },
       "system": "aarch64-linux",
       "group": "toplevel",
@@ -189,18 +191,19 @@
     {
       "attr_path": "coreutils",
       "broken": false,
-      "derivation": "/nix/store/dbmbyzj1j9sj5ap1jyr8d9rhppx50jn6-coreutils-9.12.drv",
+      "derivation": "/nix/store/rdiclx827hb30ildip8v1ahcj6yfmxq6-coreutils-9.12.drv",
       "description": "GNU Core Utilities",
       "install_id": "coreutils",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "coreutils-9.12",
       "pname": "coreutils",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T06:43:20.567842Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T06:43:40.103908Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -209,13 +212,12 @@
         "out",
         "out",
         "out",
-        "out",
         "out"
       ],
       "outputs": {
-        "debug": "/nix/store/hc5f288zsm6qcj48rpba2dj8m8c0f6f6-coreutils-9.12-debug",
-        "info": "/nix/store/sg53rkfxqj38mir2k7zdn1g2dzpdmbqf-coreutils-9.12-info",
-        "out": "/nix/store/a50ml7za6h61m4mv4cdbvkl33c6sx5yn-coreutils-9.12"
+        "debug": "/nix/store/w6cbjbajka4q4kx36maxgdf6xw6br2xn-coreutils-9.12-debug",
+        "info": "/nix/store/a5scggg2rmably0iv3dgxk62p5gwjc9r-coreutils-9.12-info",
+        "out": "/nix/store/g57zg1bh6jvpzvzdpn0x6dlkcdfh55wm-coreutils-9.12"
       },
       "system": "x86_64-linux",
       "group": "toplevel",
@@ -224,30 +226,28 @@
     {
       "attr_path": "hello",
       "broken": false,
-      "derivation": "/nix/store/llqqxp05d5v6b8zc845qp9skpdza7yi4-hello-2.12.3.drv",
+      "derivation": "/nix/store/xhs5rcg8mr36c38q1qykfv6qhnds3bvy-hello-2.12.3.drv",
       "description": "Program that produces a familiar, friendly greeting",
       "install_id": "hello",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "hello-2.12.3",
       "pname": "hello",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T05:47:33.216534Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T05:47:50.029372Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
       "version": "2.12.3",
       "outputs_to_install": [
-        "out",
-        "out",
-        "out",
         "out"
       ],
       "outputs": {
-        "out": "/nix/store/vfnpxc2nmv1mwmx3bz63hkd8wyx5dvg0-hello-2.12.3"
+        "out": "/nix/store/9wr3gaww7d6rg7dx43qaicpxagmv8x4l-hello-2.12.3"
       },
       "system": "aarch64-darwin",
       "group": "toplevel",
@@ -256,18 +256,19 @@
     {
       "attr_path": "hello",
       "broken": false,
-      "derivation": "/nix/store/3gd1fgaqrdjjq2arni7bwzraab2x456l-hello-2.12.3.drv",
+      "derivation": "/nix/store/i97ap45g5lnrwkm92zyw3783212znm29-hello-2.12.3.drv",
       "description": "Program that produces a familiar, friendly greeting",
       "install_id": "hello",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "hello-2.12.3",
       "pname": "hello",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T06:14:10.545321Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T06:15:07.283718Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -276,7 +277,7 @@
         "out"
       ],
       "outputs": {
-        "out": "/nix/store/hwrycgha80xa6n743pfqa3s1wn4bakx7-hello-2.12.3"
+        "out": "/nix/store/cwn3i5s0ad1p1rn9ydg1wd3ql0rm2lri-hello-2.12.3"
       },
       "system": "aarch64-linux",
       "group": "toplevel",
@@ -285,18 +286,19 @@
     {
       "attr_path": "hello",
       "broken": false,
-      "derivation": "/nix/store/0mvzg2dqivqc8ndvy2dxsh1zx9385ysn-hello-2.12.3.drv",
+      "derivation": "/nix/store/rn7g165i9hzzznzrlh53gli2nfzmf97n-hello-2.12.3.drv",
       "description": "Program that produces a familiar, friendly greeting",
       "install_id": "hello",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "hello-2.12.3",
       "pname": "hello",
-      "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
-      "rev_count": 1122823,
-      "rev_date": "2026-11-17T04:43:17Z",
-      "scrape_date": "2026-11-19T06:43:20.682620Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T06:43:40.217725Z",
       "stabilities": [
+        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -305,7 +307,7 @@
         "out"
       ],
       "outputs": {
-        "out": "/nix/store/sd779x86bjaqxj2lzh2jsir4h0zjz6d1-hello-2.12.3"
+        "out": "/nix/store/dcg4mi1h810kl0q5skk995b8nb2idg1g-hello-2.12.3"
       },
       "system": "x86_64-linux",
       "group": "toplevel",

@@ -14,15 +14,15 @@
     {
       "attr_path": "influxdb2",
       "broken": false,
-      "derivation": "/nix/store/56gnk2gr0yfh3kv4ly7jbk4lk4mxqab6-influxdb2.drv",
+      "derivation": "/nix/store/p8qcd7c7ya26a2b15p4alb10rqvr92gs-influxdb2.drv",
       "install_id": "influxdb2",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=d407951447dcd00442e97087bf374aad70c04cea",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "influxdb2",
       "pname": "influxdb2",
-      "rev": "d407951447dcd00442e97087bf374aad70c04cea",
-      "rev_count": 1027867,
-      "rev_date": "2026-07-05T04:06:12Z",
-      "scrape_date": "2026-07-06T03:13:11.945110Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T05:47:50.032670Z",
       "stabilities": [
         "staging",
         "unstable"
@@ -33,7 +33,7 @@
         "out"
       ],
       "outputs": {
-        "out": "/nix/store/aaby00aac6cnskwyam31w29z4pgbhnvr-influxdb2"
+        "out": "/nix/store/nfsw6dnxip4c6wypmwmqc0pdy5wm8r59-influxdb2"
       },
       "system": "aarch64-darwin",
       "group": "toplevel",
@@ -42,15 +42,15 @@
     {
       "attr_path": "influxdb2",
       "broken": false,
-      "derivation": "/nix/store/gzyd0cyx21dzgas35v6xv1rmcx7myvm1-influxdb2.drv",
+      "derivation": "/nix/store/0mzyy65yn23avpg41a02nb9pivlr3qin-influxdb2.drv",
       "install_id": "influxdb2",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=d407951447dcd00442e97087bf374aad70c04cea",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "influxdb2",
       "pname": "influxdb2",
-      "rev": "d407951447dcd00442e97087bf374aad70c04cea",
-      "rev_count": 1027867,
-      "rev_date": "2026-07-05T04:06:12Z",
-      "scrape_date": "2026-07-06T03:41:43.376795Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T06:15:07.318772Z",
       "stabilities": [
         "staging",
         "unstable"
@@ -61,7 +61,7 @@
         "out"
       ],
       "outputs": {
-        "out": "/nix/store/5rjx8nrfy2l2ladsaxbk5jb4armg5asa-influxdb2"
+        "out": "/nix/store/w4gq6mmwn3sf8gbxk75a8m4jvrg50a30-influxdb2"
       },
       "system": "aarch64-linux",
       "group": "toplevel",
@@ -70,15 +70,15 @@
     {
       "attr_path": "influxdb2",
       "broken": false,
-      "derivation": "/nix/store/l17lxfxipcsaqhsswrrhrd28gwdjffld-influxdb2.drv",
+      "derivation": "/nix/store/96scvij97b3j4vw8av2z4bm6icj30myg-influxdb2.drv",
       "install_id": "influxdb2",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=d407951447dcd00442e97087bf374aad70c04cea",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "name": "influxdb2",
       "pname": "influxdb2",
-      "rev": "d407951447dcd00442e97087bf374aad70c04cea",
-      "rev_count": 1027867,
-      "rev_date": "2026-07-05T04:06:12Z",
-      "scrape_date": "2026-07-06T04:40:46.804456Z",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "rev_count": 1133805,
+      "rev_date": "2026-12-01T01:18:00Z",
+      "scrape_date": "2026-12-03T06:43:40.222659Z",
       "stabilities": [
         "staging",
         "unstable"
@@ -89,7 +89,7 @@
         "out"
       ],
       "outputs": {
-        "out": "/nix/store/ccgyxsbvnwjr9z5a0fx2rs6bxp0l3svb-influxdb2"
+        "out": "/nix/store/7hk7yph1l8khakhlyq3rnvyz8bdwk4r5-influxdb2"
       },
       "system": "x86_64-linux",
       "group": "toplevel",

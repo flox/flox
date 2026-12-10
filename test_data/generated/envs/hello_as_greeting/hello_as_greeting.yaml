@@ -6,7 +6,7 @@ then:
   status: 200
   header:
   - name: date
-    value: Mon, 07 Dec 2026 22:10:55 GMT
+    value: Wed, 09 Dec 2026 13:35:20 GMT
   - name: content-type
     value: application/json
   - name: content-length
@@ -14,5 +14,5 @@ then:
   - name: server
     value: uvicorn
   - name: apigw-requestid
-    value: ICRFjgXHoAMEVQA=
+    value: IHrb6jxaIAMEaEQ=
   body: '{"items":[{"name":"toplevel","page":{"page":1133805,"url":"","packages":[{"catalog":"nixpkgs","attr_path":"hello","pkg_path":"hello","derivation":"/nix/store/xhs5rcg8mr36c38q1qykfv6qhnds3bvy-hello-2.12.3.drv","name":"hello-2.12.3","pname":"hello","version":"2.12.3","system":"aarch64-darwin","outputs":[{"name":"out","store_path":"/nix/store/9wr3gaww7d6rg7dx43qaicpxagmv8x4l-hello-2.12.3"}],"outputs_to_install":["out"],"description":"Program that produces a familiar, friendly greeting","license":"GPL-3.0-or-later","locked_url":"https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c","rev":"c555305170f8bdcc9d420912c04cdf3d6d61d08c","rev_count":1133805,"rev_date":"2026-12-01T01:18:00Z","broken":false,"insecure":false,"unfree":false,"missing_builds":false,"stabilities":["staging","unstable"],"scrape_date":"2026-12-03T05:47:50.029372Z","cache_uri":null,"install_id":"greeting"},{"catalog":"nixpkgs","attr_path":"hello","pkg_path":"hello","derivation":"/nix/store/i97ap45g5lnrwkm92zyw3783212znm29-hello-2.12.3.drv","name":"hello-2.12.3","pname":"hello","version":"2.12.3","system":"aarch64-linux","outputs":[{"name":"out","store_path":"/nix/store/cwn3i5s0ad1p1rn9ydg1wd3ql0rm2lri-hello-2.12.3"}],"outputs_to_install":["out"],"description":"Program that produces a familiar, friendly greeting","license":"GPL-3.0-or-later","locked_url":"https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c","rev":"c555305170f8bdcc9d420912c04cdf3d6d61d08c","rev_count":1133805,"rev_date":"2026-12-01T01:18:00Z","broken":false,"insecure":false,"unfree":false,"missing_builds":false,"stabilities":["staging","unstable"],"scrape_date":"2026-12-03T06:15:07.283718Z","cache_uri":null,"install_id":"greeting"},{"catalog":"nixpkgs","attr_path":"hello","pkg_path":"hello","derivation":"/nix/store/rn7g165i9hzzznzrlh53gli2nfzmf97n-hello-2.12.3.drv","name":"hello-2.12.3","pname":"hello","version":"2.12.3","system":"x86_64-linux","outputs":[{"name":"out","store_path":"/nix/store/dcg4mi1h810kl0q5skk995b8nb2idg1g-hello-2.12.3"}],"outputs_to_install":["out"],"description":"Program that produces a familiar, friendly greeting","license":"GPL-3.0-or-later","locked_url":"https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c","rev":"c555305170f8bdcc9d420912c04cdf3d6d61d08c","rev_count":1133805,"rev_date":"2026-12-01T01:18:00Z","broken":false,"insecure":false,"unfree":false,"missing_builds":false,"stabilities":["staging","unstable"],"scrape_date":"2026-12-03T06:43:40.217725Z","cache_uri":null,"install_id":"greeting"}],"messages":[],"complete":true},"candidate_pages":null,"messages":[]}]}'
