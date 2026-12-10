@@ -1,5 +1,6 @@
 ---
 title: FLOX-BUILD-CLEAN
+description: "flox build clean removes the build artifacts for one package, or for every package along with build temporary data, from a Flox environment."
 section: 1
 header: "Flox User Manuals"
 ...

@@ -1,5 +1,6 @@
 ---
 title: FLOX-SERVICES-STOP
+description: "flox services stop stops some or all running services in a Flox environment, and warns you about any service that is not running or fails to stop."
 section: 1
 header: "Flox User Manuals"
 ...

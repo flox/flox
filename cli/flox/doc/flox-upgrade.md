@@ -1,5 +1,6 @@
 ---
 title: FLOX-UPGRADE
+description: "flox upgrade upgrades every package in a Flox environment, or only the packages in the pkg-groups you name, when a newer version or build is available."
 section: 1
 header: "Flox User Manuals"
 ...

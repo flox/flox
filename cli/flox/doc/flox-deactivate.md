@@ -1,5 +1,6 @@
 ---
 title: FLOX-DEACTIVATE
+description: "flox deactivate leaves the active Flox environment in your shell and undoes what activation changed, starting with the most recently activated one."
 section: 1
 header: "Flox User Manuals"
 ...

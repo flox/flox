@@ -1,5 +1,6 @@
 ---
 title: FLOX-EDIT
+description: "flox edit opens a Flox environment's manifest in your editor. Your changes are validated by a build and only applied if that build succeeds."
 section: 1
 header: "Flox User Manuals"
 ...

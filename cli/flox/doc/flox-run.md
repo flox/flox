@@ -1,5 +1,6 @@
 ---
 title: FLOX-RUN
+description: "flox run runs a command from a Flox Catalog package without creating an environment. Built for one-off invocations, with no setup or cleanup needed."
 section: 1
 header: "Flox User Manuals"
 ...

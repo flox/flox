@@ -1,5 +1,6 @@
 ---
 title: FLOX-DELETE
+description: "flox delete removes a Flox environment and all of its data, in the current directory or another one, and asks you to confirm unless you pass -f."
 section: 1
 header: "Flox User Manuals"
 ...

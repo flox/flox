@@ -1,5 +1,6 @@
 ---
 title: FLOX-PUBLISH
+description: "flox publish clones your Git repository, runs a clean build of a package from your Flox environment, and uploads it to the Flox Catalog for others to install."
 section: 1
 header: "Flox User Manuals"
 ...

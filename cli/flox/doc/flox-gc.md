@@ -1,5 +1,6 @@
 ---
 title: FLOX-GC
+description: "flox gc garbage collects data left behind by deleted Flox environments and runs garbage collection on the Nix store to free up disk space."
 section: 1
 header: "Flox User Manuals"
 ...

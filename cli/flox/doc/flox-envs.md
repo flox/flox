@@ -1,5 +1,6 @@
 ---
 title: FLOX-ENVS
+description: "flox envs lists the Flox environments on your machine that Flox has registered. The most recently activated one is listed first and shown in bold."
 section: 1
 header: "Flox User Manuals"
 ...

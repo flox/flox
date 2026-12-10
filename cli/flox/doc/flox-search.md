@@ -1,5 +1,6 @@
 ---
 title: FLOX-SEARCH
+description: "flox search searches the Flox Catalog for packages by name and description, with options to return the full result set or structured JSON output."
 section: 1
 header: "Flox User Manuals"
 ...

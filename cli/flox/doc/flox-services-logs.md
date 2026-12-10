@@ -1,5 +1,6 @@
 ---
 title: FLOX-SERVICES-LOGS
+description: "flox services logs shows the logs of services in a Flox environment. Follow them in real time, or print only the most recent lines from one service."
 section: 1
 header: "Flox User Manuals"
 ...

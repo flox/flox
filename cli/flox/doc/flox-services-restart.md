@@ -1,5 +1,6 @@
 ---
 title: FLOX-SERVICES-RESTART
+description: "flox services restart restarts some or all services in a Flox environment. Restarting every service picks up the latest build of the environment."
 section: 1
 header: "Flox User Manuals"
 ...

@@ -1,5 +1,6 @@
 ---
 title: FLOX-BUILD
+description: "flox build builds packages defined in a Flox manifest or in Nix expressions, and writes each result as a link next to the environment for you to use."
 section: 1
 header: "Flox User Manuals"
 ...

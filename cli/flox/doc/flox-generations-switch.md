@@ -1,5 +1,6 @@
 ---
 title: FLOX-GENERATIONS-SWITCH
+description: "flox generations switch makes any earlier generation of a FloxHub environment live again, restoring that generation's manifest and lockfile."
 section: 1
 header: "Flox User Manuals"
 ...

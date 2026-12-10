@@ -1,5 +1,6 @@
 ---
 title: FLOX-SERVICES-START
+description: "flox services start starts the services defined in a Flox environment's manifest, running them from the most recent build of the environment."
 section: 1
 header: "Flox User Manuals"
 ...

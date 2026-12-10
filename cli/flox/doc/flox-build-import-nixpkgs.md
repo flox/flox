@@ -1,5 +1,6 @@
 ---
 title: FLOX-BUILD-IMPORT-NIXPKGS
+description: "flox build import-nixpkgs copies a package definition from nixpkgs into your Flox environment, so you can modify the package and build it locally."
 section: 1
 header: "Flox User Manuals"
 ...

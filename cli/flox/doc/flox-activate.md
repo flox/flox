@@ -1,5 +1,6 @@
 ---
 title: FLOX-ACTIVATE
+description: "flox activate enters a Flox environment: it puts the environment's packages on your PATH, sets variables and aliases, runs hooks, and can start services."
 section: 1
 header: "Flox User Manuals"
 ...

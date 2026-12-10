@@ -1,5 +1,6 @@
 ---
 title: FLOX-SERVICES-STATUS
+description: "flox services status shows whether the services in a Flox environment are running, for every service in the environment or only the ones you name."
 section: 1
 header: "Flox User Manuals"
 ...

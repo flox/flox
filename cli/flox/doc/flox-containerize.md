@@ -1,5 +1,6 @@
 ---
 title: FLOX-CONTAINERIZE
+description: "flox containerize exports a Flox environment as a container image and writes it to a file, a container runtime such as Docker or Podman, or a pipe."
 section: 1
 header: "Flox User Manuals"
 ...

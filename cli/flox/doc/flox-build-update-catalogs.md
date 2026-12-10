@@ -1,5 +1,6 @@
 ---
 title: FLOX-BUILD-UPDATE-CATALOGS
+description: "flox build update-catalogs locks the catalog packages that your Nix expression builds reference, so every build of a revision uses the same inputs."
 section: 1
 header: "Flox User Manuals"
 ...
