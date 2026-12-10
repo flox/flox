@@ -208,6 +208,7 @@ pub mod types {
     ///  "properties": {
     ///    "catalog": {
     ///      "title": "Catalog",
+    ///      "description": "A user catalog. Never the base catalog: the Factory does not build base-catalog packages.",
     ///      "type": "string"
     ///    },
     ///    "completed_seconds": {
@@ -223,6 +224,7 @@ pub mod types {
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
     pub struct CatalogRunStats {
+        ///A user catalog. Never the base catalog: the Factory does not build base-catalog packages.
         pub catalog: ::std::string::String,
         pub completed_seconds: i64,
         pub counts: RunStatusCounts,
@@ -453,6 +455,7 @@ stats endpoints.*/
     ///    },
     ///    "catalog_name": {
     ///      "title": "Catalog Name",
+    ///      "description": "The user catalog the run's package belongs to. Never the base catalog: the Factory does not build base-catalog packages.",
     ///      "type": "string"
     ///    },
     ///    "created_at": {
@@ -493,6 +496,22 @@ stats endpoints.*/
     ///          ]
     ///        }
     ///      ]
+    ///    },
+    ///    "rerun_of": {
+    ///      "title": "Rerun Of",
+    ///      "description": "The run this one reruns, null for a run that is not a rerun. Always an original run, never another rerun.",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ]
+    ///    },
+    ///    "reruns": {
+    ///      "title": "Reruns",
+    ///      "description": "The ids of the runs that rerun this one, oldest first. An original can be rerun again after its rerun ends.",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "type": "integer"
+    ///      }
     ///    },
     ///    "run_id": {
     ///      "title": "Run Id",
@@ -538,6 +557,7 @@ stats endpoints.*/
     pub struct RunDetailResponse {
         pub attr_path: ::std::string::String,
         pub build_type: ::std::string::String,
+        ///The user catalog the run's package belongs to. Never the base catalog: the Factory does not build base-catalog packages.
         pub catalog_name: ::std::string::String,
         pub created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -549,6 +569,12 @@ stats endpoints.*/
         ///The package the run published, null when no publish is linked.
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub published_package: ::std::option::Option<PublishedPackage>,
+        ///The run this one reruns, null for a run that is not a rerun. Always an original run, never another rerun.
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub rerun_of: ::std::option::Option<i64>,
+        ///The ids of the runs that rerun this one, oldest first. An original can be rerun again after its rerun ends.
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub reruns: ::std::vec::Vec<i64>,
         pub run_id: i64,
         pub source_commit_sha: ::std::string::String,
         pub source_repo_url: ::std::string::String,
@@ -737,6 +763,7 @@ coordinator-reported status appears.*/
     ///    },
     ///    "catalog_name": {
     ///      "title": "Catalog Name",
+    ///      "description": "The user catalog the run's package belongs to. Never the base catalog: the Factory does not build base-catalog packages.",
     ///      "type": "string"
     ///    },
     ///    "created_at": {
@@ -768,6 +795,14 @@ coordinator-reported status appears.*/
     ///            }
     ///          ]
     ///        }
+    ///      ]
+    ///    },
+    ///    "rerun_of": {
+    ///      "title": "Rerun Of",
+    ///      "description": "The run this one reruns, null for a run that is not a rerun. Always an original run, never another rerun.",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
     ///      ]
     ///    },
     ///    "run_id": {
@@ -814,6 +849,7 @@ coordinator-reported status appears.*/
     pub struct RunResponse {
         pub attr_path: ::std::string::String,
         pub build_type: ::std::string::String,
+        ///The user catalog the run's package belongs to. Never the base catalog: the Factory does not build base-catalog packages.
         pub catalog_name: ::std::string::String,
         pub created_at: ::chrono::DateTime<::chrono::offset::Utc>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -822,6 +858,9 @@ coordinator-reported status appears.*/
         ///The package the run published, null when no publish is linked.
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub published_package: ::std::option::Option<PublishedPackage>,
+        ///The run this one reruns, null for a run that is not a rerun. Always an original run, never another rerun.
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub rerun_of: ::std::option::Option<i64>,
         pub run_id: i64,
         pub source_commit_sha: ::std::string::String,
         pub source_repo_url: ::std::string::String,
@@ -958,8 +997,16 @@ values, so each count links into the feed under its own key.*/
     ///  "description": "What scheduled a run.",
     ///  "type": "object",
     ///  "properties": {
+    ///    "cascades": {
+    ///      "title": "Cascades",
+    ///      "description": "The upstream events that scheduled a `cascade` run. Present only when `kind` is `cascade`, and then holds at most one entry today. Empty when the attr or run the event names no longer exists.",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "$ref": "#/components/schemas/RunTriggerCascade"
+    ///      }
+    ///    },
     ///    "kind": {
-    ///      "description": "What scheduled the run: `source_push`, a push to the package's source repository; `base_catalog_push`, a push to the base catalog; `cascade`, a publish of one of the package's dependencies; `fill_in`, a publish of the package itself on another system. Other values may be added. Null when the Factory cannot tell.",
+    ///      "description": "What scheduled the run: `source_push`, a push to the package's source repository; `base_catalog_push`, a push to the base catalog; `cascade`, a publish of one of the package's dependencies; `fill_in`, a publish of the package itself on another system; `manual_rerun`, a person rerunning a failed run. Other values may be added. Null when the Factory cannot tell.",
     ///      "oneOf": [
     ///        {
     ///          "type": "null"
@@ -987,7 +1034,10 @@ values, so each count links into the feed under its own key.*/
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
     pub struct RunTrigger {
-        ///What scheduled the run: `source_push`, a push to the package's source repository; `base_catalog_push`, a push to the base catalog; `cascade`, a publish of one of the package's dependencies; `fill_in`, a publish of the package itself on another system. Other values may be added. Null when the Factory cannot tell.
+        ///The upstream events that scheduled a `cascade` run. Present only when `kind` is `cascade`, and then holds at most one entry today. Empty when the attr or run the event names no longer exists.
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub cascades: ::std::vec::Vec<RunTriggerCascade>,
+        ///What scheduled the run: `source_push`, a push to the package's source repository; `base_catalog_push`, a push to the base catalog; `cascade`, a publish of one of the package's dependencies; `fill_in`, a publish of the package itself on another system; `manual_rerun`, a person rerunning a failed run. Other values may be added. Null when the Factory cannot tell.
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub kind: ::std::option::Option<RunTriggerKind>,
         ///The stabilities that named this run's nixpkgs revision when the run was scheduled. Empty when none did, as for a manifest run, which does not build against the revision. Not the revision's current stabilities, which can move after scheduling.
@@ -1002,9 +1052,111 @@ values, so each count links into the feed under its own key.*/
     impl ::std::default::Default for RunTrigger {
         fn default() -> Self {
             Self {
+                cascades: Default::default(),
                 kind: Default::default(),
                 stabilities: Default::default(),
             }
+        }
+    }
+    ///One upstream event that scheduled a cascade run.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "RunTriggerCascade",
+    ///  "description": "One upstream event that scheduled a cascade run.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "dependency_kind",
+    ///    "package",
+    ///    "run_id"
+    ///  ],
+    ///  "properties": {
+    ///    "dependency_kind": {
+    ///      "$ref": "#/components/schemas/RunTriggerDependencyKind"
+    ///    },
+    ///    "package": {
+    ///      "$ref": "#/components/schemas/RunTriggerPackage"
+    ///    },
+    ///    "run_id": {
+    ///      "title": "Run Id",
+    ///      "description": "The run whose end scheduled this one. Null when the event was a publish, which has a package and no run.",
+    ///      "type": [
+    ///        "integer",
+    ///        "null"
+    ///      ]
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct RunTriggerCascade {
+        pub dependency_kind: RunTriggerDependencyKind,
+        pub package: RunTriggerPackage,
+        ///The run whose end scheduled this one. Null when the event was a publish, which has a package and no run.
+        pub run_id: ::std::option::Option<i64>,
+    }
+    impl ::std::convert::From<&RunTriggerCascade> for RunTriggerCascade {
+        fn from(value: &RunTriggerCascade) -> Self {
+            value.clone()
+        }
+    }
+    ///`RunTriggerDependencyKind`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "RunTriggerDependencyKind",
+    ///  "type": "string"
+    ///}
+    /// ```
+    /// </details>
+    #[derive(
+        ::serde::Deserialize,
+        ::serde::Serialize,
+        Clone,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd
+    )]
+    #[serde(transparent)]
+    pub struct RunTriggerDependencyKind(pub ::std::string::String);
+    impl ::std::ops::Deref for RunTriggerDependencyKind {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<RunTriggerDependencyKind> for ::std::string::String {
+        fn from(value: RunTriggerDependencyKind) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&RunTriggerDependencyKind> for RunTriggerDependencyKind {
+        fn from(value: &RunTriggerDependencyKind) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::convert::From<::std::string::String> for RunTriggerDependencyKind {
+        fn from(value: ::std::string::String) -> Self {
+            Self(value)
+        }
+    }
+    impl ::std::str::FromStr for RunTriggerDependencyKind {
+        type Err = ::std::convert::Infallible;
+        fn from_str(value: &str) -> ::std::result::Result<Self, Self::Err> {
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::fmt::Display for RunTriggerDependencyKind {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            self.0.fmt(f)
         }
     }
     ///`RunTriggerKind`
@@ -1061,6 +1213,46 @@ values, so each count links into the feed under its own key.*/
     impl ::std::fmt::Display for RunTriggerKind {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             self.0.fmt(f)
+        }
+    }
+    ///A catalog package, by the names the catalog knows it by.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "RunTriggerPackage",
+    ///  "description": "A catalog package, by the names the catalog knows it by.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "attr_path",
+    ///    "catalog_name"
+    ///  ],
+    ///  "properties": {
+    ///    "attr_path": {
+    ///      "title": "Attr Path",
+    ///      "description": "The package's attribute path, such as `openssl`.",
+    ///      "type": "string"
+    ///    },
+    ///    "catalog_name": {
+    ///      "title": "Catalog Name",
+    ///      "description": "The catalog the package belongs to, such as `flox`.",
+    ///      "type": "string"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct RunTriggerPackage {
+        ///The package's attribute path, such as `openssl`.
+        pub attr_path: ::std::string::String,
+        ///The catalog the package belongs to, such as `flox`.
+        pub catalog_name: ::std::string::String,
+    }
+    impl ::std::convert::From<&RunTriggerPackage> for RunTriggerPackage {
+        fn from(value: &RunTriggerPackage) -> Self {
+            value.clone()
         }
     }
     ///The runtime closure of a run's output store paths.
@@ -1775,6 +1967,9 @@ Filters:
   and so may differ between deployments.
 - ``pkg_path``: match pkgPath, ``<catalog>/<attr_path>``, by a
   case-insensitive substring, as ``flox search`` does.
+- ``pkg_path_exact``: when true, match every ``pkg_path`` value
+  exactly, including case. Each value must name a complete
+  ``<catalog>/<attr_path>``. Defaults to false.
 - ``source_commit_sha``: match source commit SHA by prefix.
 - ``since``: return runs created at or after this time. An ISO
   8601 timestamp carrying a UTC offset, e.g.
@@ -1794,7 +1989,8 @@ Arguments:
 - `cursor`: Reserved for future use; not implemented in v1 (results are always ordered newest-first).
 - `page`
 - `page_size`
-- `pkg_path`: Filter by pkgPath, `<catalog>/<attr_path>`, containing the value, ignoring case; repeatable, matched as OR. Values must be non-empty.
+- `pkg_path`: Filter by pkgPath, `<catalog>/<attr_path>`, containing the value, ignoring case; repeatable, matched as OR. Values must be non-empty. Set pkg_path_exact=true for exact matching.
+- `pkg_path_exact`: Match every pkg_path value as a complete, case-sensitive `<catalog>/<attr_path>` instead of a case-insensitive substring. Has no effect without pkg_path.
 - `since`: Return runs created at or after this time (inclusive). An ISO 8601 timestamp carrying a UTC offset, e.g. '2026-07-17T08:30:00Z'.
 - `sort`: Reserved for future use; not implemented in v1 (results are always ordered newest-first).
 - `source_commit_sha`: Filter by source commit SHA prefix; repeatable, matched as OR. Values must be non-empty.
@@ -1807,6 +2003,7 @@ Arguments:
         page: Option<i64>,
         page_size: Option<::std::num::NonZeroU64>,
         pkg_path: Option<&'a ::std::vec::Vec<types::PkgPathItem>>,
+        pkg_path_exact: Option<bool>,
         since: Option<&'a ::chrono::DateTime<::chrono::offset::Utc>>,
         sort: Option<&'a str>,
         source_commit_sha: Option<&'a ::std::vec::Vec<types::SourceCommitShaItem>>,
@@ -1832,6 +2029,9 @@ Arguments:
             .query(&progenitor_client::QueryParam::new("page", &page))
             .query(&progenitor_client::QueryParam::new("page_size", &page_size))
             .query(&progenitor_client::QueryParam::new("pkg_path", &pkg_path))
+            .query(
+                &progenitor_client::QueryParam::new("pkg_path_exact", &pkg_path_exact),
+            )
             .query(&progenitor_client::QueryParam::new("since", &since))
             .query(&progenitor_client::QueryParam::new("sort", &sort))
             .query(
@@ -1931,9 +2131,11 @@ always agree.
 Cancelling a pre-dispatch run permanently retires its identity
 tuple: the run identity indexes treat the cancelled
 row like any other terminal run, so a later event expanding to
-the same identity inserts nothing. Recovery is manual by design —
-a cancel that ambient event traffic could overturn would not be a
-cancel.
+the same identity inserts nothing. Recovery is an explicit
+rerun of the cancelled run (``POST /runs/{run_id}/rerun``); event
+traffic does not overturn a cancel. When the cancelled run is itself
+a rerun, that POST returns 422 and recovery is a rerun of its
+original.
 
 Outcomes:
     200 — Run cancelled, or already terminal. ``RunResponse.status``
@@ -2122,6 +2324,66 @@ Sends a `GET` request to `/api/v1/factory/runs/{run_id}/logs`
                 Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
             }
             502u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Rerun Run
+
+Rerun a failed, timed out or cancelled run.
+
+The new run builds the same source commit against the same nixpkgs
+revision. Catalog inputs come from the commit's committed catalog
+lock (``.flox/catalog.lock``, flox 1.16 and later) when it has one,
+and are otherwise resolved when the run starts. Only a run that is
+not itself a rerun can be rerun; to retry after a rerun fails,
+rerun the original.
+
+Sends a `POST` request to `/api/v1/factory/runs/{run_id}/rerun`
+
+*/
+    pub async fn rerun_run_api_v1_factory_runs_run_id_rerun_post<'a>(
+        &'a self,
+        run_id: i64,
+    ) -> Result<ResponseValue<types::RunResponse>, Error<types::ErrorResponse>> {
+        let url = format!(
+            "{}/api/v1/factory/runs/{}/rerun",
+            self.baseurl,
+            encode_path(&run_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map
+            .append(
+                ::reqwest::header::HeaderName::from_static("api-version"),
+                ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "rerun_run_api_v1_factory_runs_run_id_rerun_post",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            404u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
+            409u16 => {
+                Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
+            }
+            422u16 => {
                 Err(Error::ErrorResponse(ResponseValue::from_response(response).await?))
             }
             _ => Err(Error::UnexpectedResponse(response)),
