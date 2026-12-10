@@ -22,6 +22,7 @@ mod install;
 mod list;
 mod lock_manifest;
 mod publish;
+pub mod publish_credentials;
 mod pull;
 mod push;
 mod run;

@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use anyhow::Result;
 use bpaf::{Args, Parser};
+use commands::publish_credentials::PublishCredentials;
 use commands::{
     EnvironmentSelectError,
     FloxArgs,
@@ -112,6 +113,13 @@ fn main() -> ExitCode {
 
     init_logger(Some(verbosity));
     debug!("FLOX_VERSION={}", *FLOX_VERSION);
+
+    // The upload credential helper runs once per S3 request of a publish. It
+    // runs before the rest of startup, which it does not need and whose
+    // failures would exit non-zero; see `PublishCredentials::run`.
+    if let Some(helper) = PublishCredentials::from_args(Args::current_args()) {
+        return helper.run();
+    }
 
     if let Err(err) = set_user() {
         message::error(err.to_string());
