@@ -288,6 +288,7 @@ mod test {
     use flox_rust_sdk::providers::catalog::test_helpers::auto_recording_catalog_client;
     use floxhub_client::client::test_helpers::client_config;
     use floxhub_client::{
+        BuildCoordinate,
         DeprecationKind,
         FloxhubClient,
         PackageOutput,
@@ -403,6 +404,11 @@ mod test {
             system: system.parse::<PackageSystem>().unwrap(),
             attr_path: String::new(),
             broken: None,
+            build_coordinate: BuildCoordinate {
+                src_rev_count: 1078696,
+                catalog_inputs_index: 0,
+                base_rev_count: 1078696,
+            },
             cache_uri: None,
             catalog: Some("nixpkgs".to_string()),
             derivation: String::new(),
@@ -427,6 +433,7 @@ mod test {
             rev_count: 0,
             rev_date,
             scrape_date: None,
+            source_is_base_catalog: true,
             stabilities: None,
             unfree: None,
         }
@@ -655,6 +662,11 @@ mod test {
                 {
                     "attr_path": "",
                     "broken": null,
+                    "build_coordinate": {
+                        "base_rev_count": 1078696,
+                        "catalog_inputs_index": 0,
+                        "src_rev_count": 1078696
+                    },
                     "catalog": "nixpkgs",
                     "deprecation": {
                         "kind": "removed",
@@ -679,6 +691,7 @@ mod test {
                     "rev_count": 0,
                     "rev_date": "2025-05-31T12:05:15Z",
                     "scrape_date": null,
+                    "source_is_base_catalog": true,
                     "stabilities": null,
                     "system": "aarch64-darwin",
                     "unfree": null,
@@ -687,6 +700,11 @@ mod test {
                 {
                     "attr_path": "",
                     "broken": null,
+                    "build_coordinate": {
+                        "base_rev_count": 1078696,
+                        "catalog_inputs_index": 0,
+                        "src_rev_count": 1078696
+                    },
                     "catalog": "nixpkgs",
                     "deprecation": {
                         "kind": "removed",
@@ -711,6 +729,7 @@ mod test {
                     "rev_count": 0,
                     "rev_date": "2025-05-31T12:05:15Z",
                     "scrape_date": null,
+                    "source_is_base_catalog": true,
                     "stabilities": null,
                     "system": "aarch64-darwin",
                     "unfree": null,
