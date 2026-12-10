@@ -1238,7 +1238,9 @@ EOF
   }
   # GNU stat in the test environment, BSD stat elsewhere. GNU's -f means
   # something else entirely, so try -c first and fall back.
-  inode_of() { stat -c %i "$1" 2>/dev/null || stat -f %i "$1"; }
+  # ext4 can hand a just-freed inode number to the next file, so pair
+  # the inode with the change time (nanoseconds).
+  inode_of() { stat -c '%i %z' "$1" 2>/dev/null || stat -f '%i %Fc' "$1"; }
 
   "$PROCESS_COMPOSE_BIN" up -f "$PC_DIR/p.yaml" -u "$PC_SOCK" --tui=false -L "$PC_DIR/1.log" 3>&- &
   first=$!
