@@ -24,6 +24,7 @@ use flox_core::hook_actions::{
     prompt_hook_version_mismatched,
     take_hook_actions,
 };
+use flox_core::util::message::escape_control_chars;
 use flox_rust_sdk::flox::Flox;
 use flox_rust_sdk::models::environment::find_all_dot_flox;
 use indoc::formatdoc;
@@ -208,14 +209,14 @@ impl HookEnv {
                 let layer = layers.next().with_context(|| {
                     format!(
                         "no active environment to auto-deactivate for '{}'",
-                        project_dir.display()
+                        escape_control_chars(project_dir.display())
                     )
                 })?;
                 let layer_dir = layer.environment.path().and_then(Path::parent);
                 if layer_dir != Some(project_dir.as_path()) {
                     bail!(
                         "activation stack does not match the auto-deactivation plan (expected '{}')",
-                        project_dir.display()
+                        escape_control_chars(project_dir.display())
                     );
                 }
                 let Some(diff) = encoded_diff.take() else {
@@ -230,12 +231,12 @@ impl HookEnv {
                     message::warning(formatdoc! {"
                         Did not auto-deactivate the environment in '{}' because its activation predates the prompt hook.
                         Run 'flox deactivate' to deactivate it.",
-                        project_dir.display()
+                        escape_control_chars(project_dir.display())
                     });
                     for buried in &plan.deactivate[layer_idx + 1..] {
                         message::warning(format!(
                             "Did not auto-deactivate the environment in '{}' because an environment above it could not be auto-deactivated.",
-                            buried.display()
+                            escape_control_chars(buried.display())
                         ));
                     }
                     popped_all = false;
@@ -283,7 +284,7 @@ impl HookEnv {
             message::warning(formatdoc! {"
                 Did not auto-deactivate the environment in '{}' because other environments are layered on top.
                 Run 'flox deactivate' to deactivate them in order.",
-                path.display()
+                escape_control_chars(path.display())
             });
         }
 
@@ -942,6 +943,25 @@ enum AutoActivateConsent {
     NoTerminal,
 }
 
+/// The question that asks whether to auto-activate the environments in
+/// `project_dirs`, showing each directory with its control characters escaped
+/// so that a directory's name cannot change what the terminal displays.
+fn auto_activation_prompt_message(project_dirs: &[PathBuf]) -> String {
+    match project_dirs {
+        [dir] => format!(
+            "Auto-activate the environment in '{}'?",
+            escape_control_chars(dir.display())
+        ),
+        dirs => {
+            let mut message = format!("Auto-activate these {} environments?", dirs.len());
+            for dir in dirs {
+                message.push_str(&format!("\n  {}", escape_control_chars(dir.display())));
+            }
+            message
+        },
+    }
+}
+
 /// Ask the user, on the controlling terminal, whether to auto-activate the
 /// unregistered environments discovered this run.
 ///
@@ -959,16 +979,7 @@ async fn prompt_for_auto_activation(project_dirs: &[PathBuf]) -> Result<AutoActi
         return Ok(AutoActivateConsent::NoTerminal);
     }
 
-    let message = match project_dirs {
-        [dir] => format!("Auto-activate the environment in '{}'?", dir.display()),
-        dirs => {
-            let mut message = format!("Auto-activate these {} environments?", dirs.len());
-            for dir in dirs {
-                message.push_str(&format!("\n  {}", dir.display()));
-            }
-            message
-        },
-    };
+    let message = auto_activation_prompt_message(project_dirs);
 
     let consent = Dialog {
         message: &message,
@@ -1091,6 +1102,21 @@ mod tests {
             auto_activated: Vec::new(),
             suppressed: Vec::new(),
         }
+    }
+
+    #[test]
+    fn prompt_message_escapes_control_characters_in_directory_names() {
+        assert_eq!(
+            auto_activation_prompt_message(&paths(&["/home/user/a\u{1b}[2K\rb"])),
+            r"Auto-activate the environment in '/home/user/a\u{1b}[2K\rb'?",
+        );
+        assert_eq!(
+            auto_activation_prompt_message(&paths(&[
+                "/home/user/c\n  /home/user/d",
+                "/home/user/e\u{202e}f",
+            ])),
+            "Auto-activate these 2 environments?\n  /home/user/c\\n  /home/user/d\n  /home/user/e\\u{202e}f",
+        );
     }
 
     #[test]
