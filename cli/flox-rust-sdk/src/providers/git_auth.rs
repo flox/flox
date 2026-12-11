@@ -1,21 +1,23 @@
+use floxhub_client::CredentialKind;
 use floxhub_client::auth::Credential;
-use floxhub_client::{AuthContext, CredentialKind};
 use url::Url;
 
+use crate::flox::Flox;
 use crate::models::floxmeta::FLOXHUB_TOKEN_ENV_VAR;
 use crate::providers::git::GitCommandOptions;
 
 /// Extension trait for applying authentication to git command options.
 pub trait GitCommandOptionsExt {
-    /// Apply authentication based on the [`AuthContext`].
+    /// Apply the credential of `flox` to git requests for `git_url`.
     ///
     /// Bearer credentials use an inline helper. Kerberos delegates to git's
     /// native ccache support via `http.emptyAuth`.
-    fn authenticate(&mut self, auth_context: &AuthContext, git_url: &Url);
+    fn authenticate(&mut self, flox: &Flox, git_url: &Url);
 }
 
 impl GitCommandOptionsExt for GitCommandOptions {
-    fn authenticate(&mut self, auth_context: &AuthContext, git_url: &Url) {
+    fn authenticate(&mut self, flox: &Flox, git_url: &Url) {
+        let auth_context = &flox.auth_context;
         if let Credential::Kerberos(material) = auth_context.credential() {
             self.add_config_flag("http.emptyAuth", "true");
             match material {
@@ -72,14 +74,32 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use flox_core::floxhub::{DEFAULT_FLOXHUB_URL, Floxhub};
     use floxhub_client::KerberosMaterial;
     use floxhub_client::auth::storage::{AuthContextStorageExt, CachedFacts};
+    use tempfile::TempDir;
 
     use super::*;
-    use crate::flox::test_helpers::create_test_token;
+    use crate::flox::AuthContext;
+    use crate::flox::test_helpers::{create_test_token, flox_instance};
 
     fn test_url() -> Url {
         Url::parse("https://git.floxhub.com").unwrap()
+    }
+
+    /// A [Flox] that holds `auth_context` and is configured for a FloxHub
+    /// whose git endpoint is `git_url`.
+    fn flox_configured_for(git_url: Url, auth_context: AuthContext) -> (Flox, TempDir) {
+        let (mut flox, tempdir) = flox_instance();
+        flox.floxhub = Floxhub::new(DEFAULT_FLOXHUB_URL.clone(), None, Some(git_url)).unwrap();
+        flox.auth_context = auth_context;
+        (flox, tempdir)
+    }
+
+    /// A [Flox] that holds `auth_context` and is configured for the FloxHub
+    /// whose git endpoint is [test_url].
+    fn flox_with_auth(auth_context: AuthContext) -> (Flox, TempDir) {
+        flox_configured_for(test_url(), auth_context)
     }
 
     fn capture_logs(f: impl FnOnce()) -> String {
@@ -158,8 +178,9 @@ mod tests {
             assert_eq!(calls.load(Ordering::SeqCst), 0);
 
             for context in [resolved, deferred.clone(), deferred] {
+                let (flox, _tempdir) = flox_with_auth(context);
                 let mut options = GitCommandOptions::default();
-                let logs = capture_logs(|| options.authenticate(&context, &test_url()));
+                let logs = capture_logs(|| options.authenticate(&flox, &test_url()));
                 assert_eq!(logs, expected_log);
 
                 let mut expected = GitCommandOptions::default();
@@ -200,9 +221,10 @@ mod tests {
             );
             assert_eq!(calls.load(Ordering::SeqCst), 0);
 
-            for context in [&auth, &auth.clone()] {
+            for context in [auth.clone(), auth] {
+                let (flox, _tempdir) = flox_with_auth(context);
                 let mut options = GitCommandOptions::default();
-                let logs = capture_logs(|| options.authenticate(context, &test_url()));
+                let logs = capture_logs(|| options.authenticate(&flox, &test_url()));
                 let expected_log = match principal {
                     Some(_) => "DEBUG Kerberos mode — git auth handled natively via ccache\n",
                     None => {
@@ -234,7 +256,8 @@ mod tests {
             ),
         );
 
-        options.authenticate(&auth, &test_url());
+        let (flox, _tempdir) = flox_with_auth(auth);
+        options.authenticate(&flox, &test_url());
         assert_eq!(options, expected);
     }
 
@@ -252,7 +275,8 @@ mod tests {
             ),
         );
 
-        options.authenticate(&auth, &test_url());
+        let (flox, _tempdir) = flox_with_auth(auth);
+        options.authenticate(&flox, &test_url());
         assert_eq!(options, expected);
     }
 
@@ -271,7 +295,8 @@ mod tests {
             ),
         );
 
-        options.authenticate(&auth, &test_url());
+        let (flox, _tempdir) = flox_with_auth(auth);
+        options.authenticate(&flox, &test_url());
         assert_eq!(options, expected);
     }
 
@@ -286,7 +311,8 @@ mod tests {
         let mut expected = GitCommandOptions::default();
         expected.add_config_flag("http.emptyAuth", "true");
 
-        options.authenticate(&auth, &test_url());
+        let (flox, _tempdir) = flox_with_auth(auth);
+        options.authenticate(&flox, &test_url());
         assert_eq!(options, expected);
     }
 
@@ -298,7 +324,8 @@ mod tests {
         let mut expected = GitCommandOptions::default();
         expected.add_config_flag("http.emptyAuth", "true");
 
-        options.authenticate(&auth, &test_url());
+        let (flox, _tempdir) = flox_with_auth(auth);
+        options.authenticate(&flox, &test_url());
         assert_eq!(options, expected);
     }
 }

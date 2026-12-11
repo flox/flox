@@ -5,10 +5,9 @@ use flox_core::floxhub::{Floxhub, FloxhubError};
 use thiserror::Error;
 use tracing::instrument;
 use url::Url;
-use uuid::Uuid;
 
 use super::environment::ManagedPointer;
-use crate::flox::{AuthContext, Flox};
+use crate::flox::Flox;
 use crate::models::environment::floxmeta_branch::remote_branch_name;
 use crate::providers::git::{
     GitCommandBranchHashError,
@@ -76,12 +75,7 @@ impl FloxMeta {
 
         let git_url = floxhub.git_url();
 
-        let git_options = floxmeta_git_options(
-            git_url,
-            &pointer.owner,
-            &flox.auth_context,
-            flox.metrics_device_uuid.as_ref(),
-        );
+        let git_options = floxmeta_git_options(flox, git_url, &pointer.owner);
         let branch = remote_branch_name(pointer);
 
         let git = GitCommandProvider::clone_branch_with(
@@ -157,12 +151,7 @@ impl FloxMeta {
 
         let git_url = floxhub.git_url();
 
-        let git_options = floxmeta_git_options(
-            git_url,
-            &pointer.owner,
-            &flox.auth_context,
-            flox.metrics_device_uuid.as_ref(),
-        );
+        let git_options = floxmeta_git_options(flox, git_url, &pointer.owner);
 
         if !user_floxmeta_dir.as_ref().exists() {
             Err(FloxMetaError::NotFound(pointer.owner.to_string()))?
@@ -205,12 +194,7 @@ impl FloxMeta {
 
         let git_url = floxhub.git_url();
 
-        let git_options = floxmeta_git_options(
-            git_url,
-            &pointer.owner,
-            &flox.auth_context,
-            flox.metrics_device_uuid.as_ref(),
-        );
+        let git_options = floxmeta_git_options(flox, git_url, &pointer.owner);
 
         let git = GitCommandProvider::init_with(git_options, user_floxmeta_dir, false).unwrap();
         git.rename_branch(&remote_branch_name(pointer)).unwrap();
@@ -230,10 +214,9 @@ impl FloxMeta {
 /// * Set authentication with the FloxHub token using an inline credential helper
 ///   if a token is provided.
 pub fn floxmeta_git_options(
+    flox: &Flox,
     floxhub_git_url: &Url,
     floxhub_owner: &str,
-    auth_context: &AuthContext,
-    metrics_device_uuid: Option<&Uuid>,
 ) -> GitCommandOptions {
     let mut options = GitCommandOptions::default();
 
@@ -259,10 +242,9 @@ pub fn floxmeta_git_options(
         format!("{floxhub_git_url}/{floxhub_owner}/floxmeta"),
     );
 
-    // Delegate authentication to the auth context
-    options.authenticate(auth_context, floxhub_git_url);
+    options.authenticate(flox, floxhub_git_url);
 
-    if let Some(uuid) = metrics_device_uuid {
+    if let Some(uuid) = flox.metrics_device_uuid.as_ref() {
         options.add_http_header(HEADER_DEVICE_UUID, &uuid.to_string());
     }
 
@@ -282,11 +264,23 @@ pub(super) fn floxmeta_dir(flox: &Flox, owner: &EnvironmentOwner) -> PathBuf {
 #[cfg(test)]
 mod header_tests {
     use httpmock::MockServer;
+    use tempfile::TempDir;
     use url::Url;
     use uuid::Uuid;
 
     use super::*;
     use crate::flox::FLOX_VERSION;
+    use crate::flox::test_helpers::flox_instance;
+
+    /// A logged-out [Flox] configured for a FloxHub whose git endpoint is
+    /// `git_url`.
+    fn flox_configured_for(git_url: &Url, metrics_device_uuid: Option<Uuid>) -> (Flox, TempDir) {
+        let (mut flox, tempdir) = flox_instance();
+        flox.floxhub =
+            Floxhub::new(flox.floxhub.base_url().clone(), None, Some(git_url.clone())).unwrap();
+        flox.metrics_device_uuid = metrics_device_uuid;
+        (flox, tempdir)
+    }
 
     /// Issue a git clone against the mock server using the given options.
     /// The mock returns 403, so git stops after one request. We assert the
@@ -321,12 +315,8 @@ mod header_tests {
 
             let owner = "testowner";
             let server_url = Url::parse(&server.base_url()).unwrap();
-            let options = floxmeta_git_options(
-                &server_url,
-                owner,
-                &AuthContext::from_auth0_token(None),
-                Some(&uuid),
-            );
+            let (flox, _tempdir) = flox_configured_for(&server_url, Some(uuid));
+            let options = floxmeta_git_options(&flox, &server_url, owner);
             clone_against_mock(&server, owner, options);
             mock.assert();
         });
@@ -337,7 +327,6 @@ mod header_tests {
         let source = "test.mock-source";
         temp_env::with_var("FLOX_INVOCATION_SOURCE", Some(source), || {
             let server = MockServer::start();
-            let uuid = None;
 
             let mock = server.mock(|when, then| {
                 when.header_missing(HEADER_DEVICE_UUID)
@@ -348,12 +337,8 @@ mod header_tests {
 
             let owner = "testowner";
             let server_url = Url::parse(&server.base_url()).unwrap();
-            let options = floxmeta_git_options(
-                &server_url,
-                owner,
-                &AuthContext::from_auth0_token(None),
-                uuid,
-            );
+            let (flox, _tempdir) = flox_configured_for(&server_url, None);
+            let options = floxmeta_git_options(&flox, &server_url, owner);
             clone_against_mock(&server, owner, options);
             mock.assert();
         });
