@@ -2233,6 +2233,7 @@ mod tests {
     use floxhub_client::{
         ApiErrorResponse,
         BaseCatalogInfo,
+        BuildCoordinate,
         CatalogPage,
         MsgAttrPathNotFoundNotOnCurrentStability,
         MsgVersionNotFound,
@@ -3103,6 +3104,12 @@ mod tests {
                     system: PackageSystem::Aarch64Darwin,
                     cache_uri: None,
                     missing_builds: None,
+                    build_coordinate: BuildCoordinate {
+                        src_rev_count: 1,
+                        catalog_inputs_index: 0,
+                        base_rev_count: 1,
+                    },
+                    source_is_base_catalog: true,
                 }]),
                 msgs: vec![],
             }),
@@ -5976,6 +5983,12 @@ mod tests {
             system: PackageSystem::X8664Linux,
             cache_uri: None,
             missing_builds: Some(false),
+            build_coordinate: BuildCoordinate {
+                src_rev_count: 1,
+                catalog_inputs_index: 0,
+                base_rev_count: 1,
+            },
+            source_is_base_catalog: true,
         };
         let curl = PackageResolutionInfo {
             attr_path: "curl".to_string(),
@@ -6100,6 +6113,12 @@ mod tests {
             system: PackageSystem::X8664Linux,
             cache_uri: None,
             missing_builds: Some(false),
+            build_coordinate: BuildCoordinate {
+                src_rev_count: 1,
+                catalog_inputs_index: 0,
+                base_rev_count: 1,
+            },
+            source_is_base_catalog: true,
         };
         let curl = PackageResolutionInfo {
             attr_path: "curl".to_string(),
@@ -6205,6 +6224,12 @@ mod tests {
             system: PackageSystem::X8664Linux,
             cache_uri: None,
             missing_builds: Some(false),
+            build_coordinate: BuildCoordinate {
+                src_rev_count: 1,
+                catalog_inputs_index: 0,
+                base_rev_count: 1,
+            },
+            source_is_base_catalog: true,
         };
         let curl = PackageResolutionInfo {
             attr_path: "curl".to_string(),
@@ -6283,6 +6308,12 @@ mod tests {
             system: PackageSystem::X8664Linux,
             cache_uri: None,
             missing_builds: Some(false),
+            build_coordinate: BuildCoordinate {
+                src_rev_count: 1,
+                catalog_inputs_index: 0,
+                base_rev_count: 1,
+            },
+            source_is_base_catalog: true,
         };
         let curl = PackageResolutionInfo {
             attr_path: "curl".to_string(),
@@ -6356,6 +6387,12 @@ mod tests {
             system: PackageSystem::X8664Linux,
             cache_uri: None,
             missing_builds: Some(false),
+            build_coordinate: BuildCoordinate {
+                src_rev_count: 1,
+                catalog_inputs_index: 0,
+                base_rev_count: 1,
+            },
+            source_is_base_catalog: true,
         };
         let curl = PackageResolutionInfo {
             attr_path: "curl".to_string(),
@@ -6444,6 +6481,12 @@ mod tests {
             system: PackageSystem::X8664Linux,
             cache_uri: None,
             missing_builds: Some(false),
+            build_coordinate: BuildCoordinate {
+                src_rev_count: 1,
+                catalog_inputs_index: 0,
+                base_rev_count: 1,
+            },
+            source_is_base_catalog: true,
         };
         let curl = PackageResolutionInfo {
             attr_path: "curl".to_string(),
@@ -6524,6 +6567,12 @@ mod tests {
             system: PackageSystem::X8664Linux,
             cache_uri: None,
             missing_builds: Some(false),
+            build_coordinate: BuildCoordinate {
+                src_rev_count: 1,
+                catalog_inputs_index: 0,
+                base_rev_count: 1,
+            },
+            source_is_base_catalog: true,
         };
         let curl = PackageResolutionInfo {
             attr_path: "curl".to_string(),
@@ -6621,6 +6670,12 @@ mod tests {
             system: PackageSystem::X8664Linux,
             cache_uri: None,
             missing_builds: Some(false),
+            build_coordinate: BuildCoordinate {
+                src_rev_count: 1,
+                catalog_inputs_index: 0,
+                base_rev_count: 1,
+            },
+            source_is_base_catalog: true,
         };
         let curl = PackageResolutionInfo {
             attr_path: "curl".to_string(),
@@ -6718,6 +6773,12 @@ mod tests {
             system: PackageSystem::X8664Linux,
             cache_uri: None,
             missing_builds: Some(false),
+            build_coordinate: BuildCoordinate {
+                src_rev_count: 1,
+                catalog_inputs_index: 0,
+                base_rev_count: 1,
+            },
+            source_is_base_catalog: true,
         };
         let curl = PackageResolutionInfo {
             attr_path: "curl".to_string(),

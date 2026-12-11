@@ -89,6 +89,9 @@ impl LockedPackageCatalog {
             cache_uri: _,
             pkg_path: _,
             missing_builds: _,
+            // TODO(ECO-458): record the build in the lockfile
+            build_coordinate: _,
+            source_is_base_catalog: _,
         } = package;
 
         let outputs = outputs

@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::fmt::{Display, Formatter};
 use std::io::Write;
 
 use anyhow::{Result, bail};
@@ -6,15 +7,23 @@ use bpaf::Bpaf;
 use flox_manifest::raw::DEFAULT_SYSTEMS_STR;
 use flox_rust_sdk::data::System;
 use flox_rust_sdk::flox::Flox;
-use floxhub_client::{CatalogClientTrait, DeprecationInfo, PackageBuild, VersionsError};
+use floxhub_client::{
+    BuildCoordinate,
+    CatalogClientTrait,
+    DeprecationInfo,
+    PackageBuild,
+    VersionsError,
+};
 use itertools::Itertools;
 use serde::Serialize;
 use tracing::instrument;
+use url::Url;
 
 use crate::subcommand_metric;
 use crate::utils::deprecation::deprecation_notice;
 use crate::utils::message;
 use crate::utils::search::DEFAULT_DESCRIPTION;
+use crate::utils::table::{table_string, table_writer};
 use crate::utils::tracing::sentry_set_tag;
 
 // Show detailed package information
@@ -80,6 +89,7 @@ impl Show {
                 &mut std::io::stdout(),
                 &results.results,
                 &expected_systems,
+                flox.floxhub.base_url(),
                 self.all,
             )?;
             // After the output so it isn't scrolled off by a long version list.
@@ -124,6 +134,7 @@ fn render_show_catalog(
     writer: &mut impl Write,
     search_results: &[PackageBuild],
     expected_systems: &HashSet<System>,
+    floxhub_base_url: &Url,
     all: bool,
 ) -> Result<()> {
     if search_results.is_empty() {
@@ -148,6 +159,29 @@ fn render_show_catalog(
 
     // Print Latest version (first version in results is the latest)
     writeln!(writer, "Latest:  {pkg_path}@{}", first_pkg.version)?;
+
+    // Print coordinates of this version:
+    // > Builds:  x.y.z   system-a
+    //            x.y.z'  system-a,
+    let latest_version_builds: Vec<&PackageBuild> = search_results
+        .iter()
+        .filter(|pkg| pkg.version == first_pkg.version)
+        .collect();
+    let mut tw = table_writer(Vec::new());
+    for line in group_systems_by_coordinate(&latest_version_builds) {
+        writeln!(tw, "{line}")?;
+    }
+    let builds = table_string(tw);
+    writeln!(
+        writer,
+        "Builds:  {}",
+        indent::indent_by(9, builds.trim_end())
+    )?;
+    writeln!(
+        writer,
+        "FloxHub: {}",
+        package_page_url(floxhub_base_url, first_pkg)?
+    )?;
 
     // Print License
     if let Some(license) = &first_pkg.license {
@@ -178,13 +212,12 @@ fn render_show_catalog(
     }
 
     // Print Systems (all systems where the latest version is available)
-    let latest_version_systems: Vec<String> = search_results
+    let latest_version_systems = latest_version_builds
         .iter()
-        .filter(|pkg| pkg.version == first_pkg.version)
         .map(|pkg| pkg.system.to_string())
         .sorted()
-        .collect();
-    writeln!(writer, "Systems: {}", latest_version_systems.join(", "))?;
+        .join(", ");
+    writeln!(writer, "Systems: {latest_version_systems}")?;
 
     writeln!(writer)?; // Empty line before versions list
     writeln!(writer, "Other versions:")?;
@@ -212,6 +245,79 @@ fn render_show_catalog(
         writeln!(writer, "{}", line.trim_end())?;
     }
     Ok(())
+}
+
+/// One line of the `Builds:` block: a build and the systems it was built for.
+#[derive(Debug)]
+struct CoordinateLine {
+    coordinate: BuildCoordinate,
+    source_is_base_catalog: bool,
+    systems: Vec<String>,
+}
+
+/// Renders `<coordinate>\t<systems>`, used with [table_writer](tabwriter) to align the cells.
+impl Display for CoordinateLine {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        let BuildCoordinate {
+            src_rev_count,
+            catalog_inputs_index,
+            base_rev_count,
+        } = &self.coordinate;
+
+        let rendered_coordinate = if self.source_is_base_catalog {
+            base_rev_count.to_string()
+        } else {
+            format!("{src_rev_count}.{catalog_inputs_index}.{base_rev_count}")
+        };
+
+        let systems = self.systems.iter().sorted().join(", ");
+        write!(f, "{rendered_coordinate}\t{systems}")
+    }
+}
+
+/// Collect the builds' coordinates, each with the systems built at it, as
+/// [CoordinateLine]s in the order resolution prefers builds: newest base
+/// first, then newest source, then newest catalog inputs.
+fn group_systems_by_coordinate(builds: &[&PackageBuild]) -> Vec<CoordinateLine> {
+    let mut lines: HashMap<(i64, i64, i64), CoordinateLine> = HashMap::new();
+    for pkg in builds {
+        let coordinate = &pkg.build_coordinate;
+        let key = (
+            coordinate.base_rev_count,
+            coordinate.src_rev_count,
+            coordinate.catalog_inputs_index,
+        );
+        lines
+            .entry(key)
+            .or_insert_with(|| CoordinateLine {
+                coordinate: coordinate.clone(),
+                source_is_base_catalog: pkg.source_is_base_catalog,
+                systems: Vec::new(),
+            })
+            .systems
+            .push(pkg.system.to_string());
+    }
+    lines
+        .into_iter()
+        .sorted_by(|(a, _), (b, _)| b.cmp(a))
+        .map(|(_, line)| line)
+        .collect()
+}
+
+/// The package's page on FloxHub, which lists the base catalog as `base`.
+fn package_page_url(floxhub_base_url: &Url, pkg: &PackageBuild) -> Result<Url> {
+    let catalog = match pkg.catalog.as_deref() {
+        None | Some("nixpkgs") => "base",
+        Some(catalog) => catalog,
+    };
+    let mut url = floxhub_base_url.clone();
+    url.path_segments_mut()
+        .map_err(|()| anyhow::anyhow!("FloxHub URL '{floxhub_base_url}' cannot be a base"))?
+        .pop_if_empty()
+        .push("packages")
+        .push(catalog)
+        .extend(pkg.attr_path.split('/'));
+    Ok(url)
 }
 
 /// One line of the "Other versions" list.
@@ -401,8 +507,13 @@ mod test {
             version: version.to_string(),
             description: Some("test".to_string()),
             system: system.parse::<PackageSystem>().unwrap(),
-            attr_path: String::new(),
+            attr_path: "pkg".to_string(),
             broken: None,
+            build_coordinate: BuildCoordinate {
+                src_rev_count: 1078696,
+                catalog_inputs_index: 0,
+                base_rev_count: 1078696,
+            },
             cache_uri: None,
             catalog: Some("nixpkgs".to_string()),
             derivation: String::new(),
@@ -427,9 +538,34 @@ mod test {
             rev_count: 0,
             rev_date,
             scrape_date: None,
+            source_is_base_catalog: true,
             stabilities: None,
             unfree: None,
         }
+    }
+
+    /// [mock_pkg] with the build coordinate of a custom package, `myorg/libfoo`.
+    fn mock_custom_pkg(
+        version: &str,
+        system: &str,
+        (src, index, base): (i64, i64, i64),
+    ) -> PackageBuild {
+        PackageBuild {
+            pkg_path: "myorg/libfoo".to_string(),
+            attr_path: "libfoo".to_string(),
+            catalog: Some("myorg".to_string()),
+            build_coordinate: BuildCoordinate {
+                src_rev_count: src,
+                catalog_inputs_index: index,
+                base_rev_count: base,
+            },
+            source_is_base_catalog: false,
+            ..mock_pkg(version, system)
+        }
+    }
+
+    fn floxhub_url() -> Url {
+        Url::parse("https://hub.flox.dev").unwrap()
     }
 
     fn mock_pkg_at(version: &str, system: &str, stabilities: &[&str]) -> PackageBuild {
@@ -456,7 +592,14 @@ mod test {
         ];
 
         let mut buf = vec![];
-        render_show_catalog(&mut buf, &packages, &expected_systems(), false).unwrap();
+        render_show_catalog(
+            &mut buf,
+            &packages,
+            &expected_systems(),
+            &floxhub_url(),
+            false,
+        )
+        .unwrap();
         let output = String::from_utf8(buf).unwrap();
 
         // Verify that system restrictions are aligned despite different version lengths
@@ -464,6 +607,8 @@ mod test {
                 pkg - test
                 Catalog: nixpkgs
                 Latest:  pkg@1.0
+                Builds:  1078696  aarch64-darwin
+                FloxHub: https://hub.flox.dev/packages/base/pkg
                 License: MIT
                 Outputs: sub-pkg*, sub-pkg-other (* installed by default)
                 Systems: aarch64-darwin
@@ -496,13 +641,22 @@ mod test {
         }
 
         let mut buf = vec![];
-        render_show_catalog(&mut buf, &packages, &expected_systems(), true).unwrap();
+        render_show_catalog(
+            &mut buf,
+            &packages,
+            &expected_systems(),
+            &floxhub_url(),
+            true,
+        )
+        .unwrap();
         let output = String::from_utf8(buf).unwrap();
 
         assert_eq!(output, indoc! {"
                 pkg - test
                 Catalog: nixpkgs
                 Latest:  pkg@10.0.0
+                Builds:  1078696  aarch64-darwin
+                FloxHub: https://hub.flox.dev/packages/base/pkg
                 License: MIT
                 Outputs: sub-pkg*, sub-pkg-other (* installed by default)
                 Systems: aarch64-darwin
@@ -524,13 +678,22 @@ mod test {
         ];
 
         let mut buf = vec![];
-        render_show_catalog(&mut buf, &packages, &expected_systems(), false).unwrap();
+        render_show_catalog(
+            &mut buf,
+            &packages,
+            &expected_systems(),
+            &floxhub_url(),
+            false,
+        )
+        .unwrap();
         let output = String::from_utf8(buf).unwrap();
 
         assert_eq!(output, indoc! {"
                 pkg - test
                 Catalog: nixpkgs
                 Latest:  pkg@2.0
+                Builds:  1078696  aarch64-darwin
+                FloxHub: https://hub.flox.dev/packages/base/pkg
                 License: MIT
                 Outputs: sub-pkg*, sub-pkg-other (* installed by default)
                 Systems: aarch64-darwin
@@ -550,13 +713,22 @@ mod test {
         ];
 
         let mut buf = vec![];
-        render_show_catalog(&mut buf, &packages, &expected_systems(), true).unwrap();
+        render_show_catalog(
+            &mut buf,
+            &packages,
+            &expected_systems(),
+            &floxhub_url(),
+            true,
+        )
+        .unwrap();
         let output = String::from_utf8(buf).unwrap();
 
         assert_eq!(output, indoc! {"
                 pkg - test
                 Catalog: nixpkgs
                 Latest:  pkg@1.0
+                Builds:  1078696  aarch64-darwin
+                FloxHub: https://hub.flox.dev/packages/base/pkg
                 License: MIT
                 Outputs: sub-pkg*, sub-pkg-other (* installed by default)
                 Systems: aarch64-darwin
@@ -565,6 +737,108 @@ mod test {
                     pkg@1.0    (aarch64-darwin only)
                     pkg@10.0.0 (aarch64-darwin only)
             "});
+    }
+
+    /// The newest version's builds get one line per coordinate, newest first,
+    /// with continuation lines aligned to the value column. Older versions'
+    /// builds are not listed.
+    #[test]
+    fn custom_package_lists_the_newest_versions_builds() {
+        // The design doc's example: a cascade rebuild on aarch64-darwin, and
+        // revision 42 never built on x86_64-darwin or aarch64-linux.
+        let packages = vec![
+            mock_custom_pkg("2.4.0", "aarch64-linux", (41, 1, 1078696)),
+            mock_custom_pkg("2.4.0", "x86_64-linux", (42, 2, 1078696)),
+            mock_custom_pkg("2.4.0", "aarch64-darwin", (42, 1, 1079123)),
+            mock_custom_pkg("2.4.0", "x86_64-darwin", (41, 1, 1078696)),
+            mock_custom_pkg("2.3.0", "x86_64-linux", (40, 1, 1078696)),
+        ];
+
+        let mut buf = vec![];
+        render_show_catalog(
+            &mut buf,
+            &packages,
+            &expected_systems(),
+            &floxhub_url(),
+            false,
+        )
+        .unwrap();
+        let output = String::from_utf8(buf).unwrap();
+
+        assert_eq!(output, indoc! {"
+                myorg/libfoo - test
+                Catalog: myorg
+                Latest:  myorg/libfoo@2.4.0
+                Builds:  42.1.1079123  aarch64-darwin
+                         42.2.1078696  x86_64-linux
+                         41.1.1078696  aarch64-linux, x86_64-darwin
+                FloxHub: https://hub.flox.dev/packages/myorg/libfoo
+                License: MIT
+                Outputs: sub-pkg*, sub-pkg-other (* installed by default)
+                Systems: aarch64-darwin, aarch64-linux, x86_64-darwin, x86_64-linux
+
+                Other versions:
+                    myorg/libfoo@2.4.0
+                    myorg/libfoo@2.3.0 (x86_64-linux only)
+            "});
+    }
+
+    /// Coordinates compare as numbers, so `10.0.1` is newer than `9.0.1`.
+    #[test]
+    fn build_lines_compare_coordinates_as_numbers() {
+        let builds = [
+            mock_custom_pkg("1.0", "x86_64-linux", (9, 0, 1)),
+            mock_custom_pkg("1.0", "aarch64-linux", (10, 0, 1)),
+        ];
+        assert_eq!(rendered_lines(&builds.iter().collect::<Vec<_>>()), [
+            "10.0.1\taarch64-linux",
+            "9.0.1\tx86_64-linux"
+        ]);
+    }
+
+    fn rendered_lines(builds: &[&PackageBuild]) -> Vec<String> {
+        group_systems_by_coordinate(builds)
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    /// A build whose source is the base catalog shows only the base part,
+    /// whatever its catalog is called.
+    #[test]
+    fn base_catalog_sourced_builds_show_the_base_part() {
+        let flox_cuda = PackageBuild {
+            catalog: Some("flox-cuda".to_string()),
+            ..mock_pkg("12.4", "x86_64-linux")
+        };
+        for build in [mock_pkg("1.7.1", "x86_64-linux"), flox_cuda] {
+            assert_eq!(rendered_lines(&[&build]), ["1078696\tx86_64-linux"]);
+        }
+    }
+
+    /// The link uses `base` for the base catalog and keeps any path prefix of
+    /// an on-premise FloxHub URL.
+    #[test]
+    fn package_page_url_for_custom_and_base_catalog_packages() {
+        let on_prem = Url::parse("https://floxhub.example.com/hub/").unwrap();
+        let jq = PackageBuild {
+            attr_path: "jq".to_string(),
+            ..mock_pkg("1.7.1", "x86_64-linux")
+        };
+        let libfoo = mock_custom_pkg("2.4.0", "x86_64-linux", (42, 2, 1078696));
+
+        assert_eq!(
+            package_page_url(&floxhub_url(), &jq).unwrap().as_str(),
+            "https://hub.flox.dev/packages/base/jq"
+        );
+        assert_eq!(
+            package_page_url(&floxhub_url(), &libfoo).unwrap().as_str(),
+            "https://hub.flox.dev/packages/myorg/libfoo"
+        );
+        assert_eq!(
+            package_page_url(&on_prem, &libfoo).unwrap().as_str(),
+            "https://floxhub.example.com/hub/packages/myorg/libfoo"
+        );
     }
 
     fn version_row(version: &str, systems: Option<&str>) -> VersionRow {
@@ -653,8 +927,13 @@ mod test {
             parsed,
             serde_json::json!([
                 {
-                    "attr_path": "",
+                    "attr_path": "pkg",
                     "broken": null,
+                    "build_coordinate": {
+                        "base_rev_count": 1078696,
+                        "catalog_inputs_index": 0,
+                        "src_rev_count": 1078696
+                    },
                     "catalog": "nixpkgs",
                     "deprecation": {
                         "kind": "removed",
@@ -679,14 +958,20 @@ mod test {
                     "rev_count": 0,
                     "rev_date": "2025-05-31T12:05:15Z",
                     "scrape_date": null,
+                    "source_is_base_catalog": true,
                     "stabilities": null,
                     "system": "aarch64-darwin",
                     "unfree": null,
                     "version": "2.0"
                 },
                 {
-                    "attr_path": "",
+                    "attr_path": "pkg",
                     "broken": null,
+                    "build_coordinate": {
+                        "base_rev_count": 1078696,
+                        "catalog_inputs_index": 0,
+                        "src_rev_count": 1078696
+                    },
                     "catalog": "nixpkgs",
                     "deprecation": {
                         "kind": "removed",
@@ -711,6 +996,7 @@ mod test {
                     "rev_count": 0,
                     "rev_date": "2025-05-31T12:05:15Z",
                     "scrape_date": null,
+                    "source_is_base_catalog": true,
                     "stabilities": null,
                     "system": "aarch64-darwin",
                     "unfree": null,

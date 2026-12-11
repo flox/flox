@@ -33,6 +33,7 @@ pub use api_types::PackageInfoSearch as SearchResult;
 pub type SearchResults = ResultsPage<SearchResult>;
 
 pub use api_types::{
+    BuildCoordinate,
     DeprecationInfo,
     DeprecationKind,
     PackageOutput,
