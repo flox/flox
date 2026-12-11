@@ -18,7 +18,7 @@ use crate::providers::git::{
     GitProvider,
     GitRemoteCommandError,
 };
-use crate::providers::git_auth::GitCommandOptionsExt;
+use crate::providers::git_auth::{GitAuthError, GitCommandOptionsExt};
 use crate::utils::{HEADER_DEVICE_UUID, HEADER_INVOCATION_SOURCE, INVOCATION_SOURCES};
 
 pub const FLOXMETA_DIR_NAME: &str = "meta";
@@ -50,6 +50,8 @@ pub enum FloxMetaError {
 
     #[error(transparent)]
     FloxhubError(FloxhubError),
+    #[error(transparent)]
+    GitAuth(GitAuthError),
 }
 
 impl FloxMeta {
@@ -75,7 +77,8 @@ impl FloxMeta {
 
         let git_url = floxhub.git_url();
 
-        let git_options = floxmeta_git_options(flox, git_url, &pointer.owner);
+        let git_options =
+            floxmeta_git_options(flox, git_url, &pointer.owner).map_err(FloxMetaError::GitAuth)?;
         let branch = remote_branch_name(pointer);
 
         let git = GitCommandProvider::clone_branch_with(
@@ -126,7 +129,8 @@ impl FloxMeta {
             pointer.floxhub_git_url_override.clone(),
         )
         .map_err(FloxMetaError::FloxhubError)?;
-        let git_options = floxmeta_git_options(flox, floxhub.git_url(), &pointer.owner);
+        let git_options = floxmeta_git_options(flox, floxhub.git_url(), &pointer.owner)
+            .map_err(FloxMetaError::GitAuth)?;
 
         let git = Self::open_git(user_floxmeta_dir, git_options, pointer)?;
         let branch: String = remote_branch_name(pointer);
@@ -194,7 +198,8 @@ impl FloxMeta {
 
         let git_url = floxhub.git_url();
 
-        let git_options = floxmeta_git_options(flox, git_url, &pointer.owner);
+        let git_options =
+            floxmeta_git_options(flox, git_url, &pointer.owner).map_err(FloxMetaError::GitAuth)?;
 
         let git = GitCommandProvider::init_with(git_options, user_floxmeta_dir, false).unwrap();
         git.rename_branch(&remote_branch_name(pointer)).unwrap();
@@ -231,13 +236,14 @@ fn floxmeta_local_git_options() -> GitCommandOptions {
 /// * Configure a dynamic origin for the FloxHub repository
 ///   to allow cloning and fetching from different FloxHub hosts per user.
 ///   The FloxHub host is derived from the FloxHub url in the environment pointer.
-/// * Set authentication with the FloxHub token using an inline credential helper
-///   if a token is provided.
+/// * Set authentication with the credential of `flox`,
+///   which fails unless `floxhub_git_url`
+///   is the git endpoint of the FloxHub that `flox` is configured for.
 pub fn floxmeta_git_options(
     flox: &Flox,
     floxhub_git_url: &Url,
     floxhub_owner: &str,
-) -> GitCommandOptions {
+) -> Result<GitCommandOptions, GitAuthError> {
     let mut options = floxmeta_local_git_options();
 
     // provides a "dynamic" remote "dynamicorigin".
@@ -253,7 +259,7 @@ pub fn floxmeta_git_options(
         format!("{floxhub_git_url}/{floxhub_owner}/floxmeta"),
     );
 
-    options.authenticate(flox, floxhub_git_url);
+    options.authenticate(flox, floxhub_git_url)?;
 
     if let Some(uuid) = flox.metrics_device_uuid.as_ref() {
         options.add_http_header(HEADER_DEVICE_UUID, &uuid.to_string());
@@ -263,7 +269,7 @@ pub fn floxmeta_git_options(
         options.add_http_header(HEADER_INVOCATION_SOURCE, &INVOCATION_SOURCES.join(","));
     }
 
-    options
+    Ok(options)
 }
 
 pub(super) fn floxmeta_dir(flox: &Flox, owner: &EnvironmentOwner) -> PathBuf {
@@ -327,7 +333,7 @@ mod header_tests {
             let owner = "testowner";
             let server_url = Url::parse(&server.base_url()).unwrap();
             let (flox, _tempdir) = flox_configured_for(&server_url, Some(uuid));
-            let options = floxmeta_git_options(&flox, &server_url, owner);
+            let options = floxmeta_git_options(&flox, &server_url, owner).unwrap();
             clone_against_mock(&server, owner, options);
             mock.assert();
         });
@@ -349,7 +355,7 @@ mod header_tests {
             let owner = "testowner";
             let server_url = Url::parse(&server.base_url()).unwrap();
             let (flox, _tempdir) = flox_configured_for(&server_url, None);
-            let options = floxmeta_git_options(&flox, &server_url, owner);
+            let options = floxmeta_git_options(&flox, &server_url, owner).unwrap();
             clone_against_mock(&server, owner, options);
             mock.assert();
         });
