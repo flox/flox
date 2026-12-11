@@ -120,7 +120,15 @@ impl FloxMeta {
         flox: &Flox,
         pointer: &ManagedPointer,
     ) -> Result<Self, FloxMetaError> {
-        let git = Self::open_git(user_floxmeta_dir, flox, pointer)?;
+        let floxhub = Floxhub::new(
+            pointer.floxhub_base_url.to_owned(),
+            None,
+            pointer.floxhub_git_url_override.clone(),
+        )
+        .map_err(FloxMetaError::FloxhubError)?;
+        let git_options = floxmeta_git_options(flox, floxhub.git_url(), &pointer.owner);
+
+        let git = Self::open_git(user_floxmeta_dir, git_options, pointer)?;
         let branch: String = remote_branch_name(pointer);
         if !git
             .has_branch(&branch)
@@ -139,20 +147,9 @@ impl FloxMeta {
     /// branch exists for the environment identified by `pointer`.
     fn open_git(
         user_floxmeta_dir: impl AsRef<Path>,
-        flox: &Flox,
+        git_options: GitCommandOptions,
         pointer: &ManagedPointer,
     ) -> Result<GitCommandProvider, FloxMetaError> {
-        let floxhub = Floxhub::new(
-            pointer.floxhub_base_url.to_owned(),
-            None,
-            pointer.floxhub_git_url_override.clone(),
-        )
-        .map_err(FloxMetaError::FloxhubError)?;
-
-        let git_url = floxhub.git_url();
-
-        let git_options = floxmeta_git_options(flox, git_url, &pointer.owner);
-
         if !user_floxmeta_dir.as_ref().exists() {
             Err(FloxMetaError::NotFound(pointer.owner.to_string()))?
         }
@@ -176,7 +173,10 @@ impl FloxMeta {
     /// local state, such as pruning branches during garbage collection.
     pub fn open_local(flox: &Flox, pointer: &ManagedPointer) -> Result<Self, FloxMetaError> {
         let user_floxmeta_dir = floxmeta_dir(flox, &pointer.owner);
-        let git = Self::open_git(user_floxmeta_dir, flox, pointer)?;
+        // Pruning contacts no remote and has to work for an environment from
+        // any FloxHub, so it does not use `floxmeta_git_options`, which is
+        // specific to the environment's FloxHub.
+        let git = Self::open_git(user_floxmeta_dir, floxmeta_local_git_options(), pointer)?;
         Ok(FloxMeta { git })
     }
 
@@ -203,21 +203,13 @@ impl FloxMeta {
     }
 }
 
-/// Returns the git options for interacting with floxmeta repositories
+/// Returns the git options for operating on a local floxmeta repository
+/// without contacting FloxHub
 ///
 /// * Disable global and system config
 ///   to avoid user config interfering with flox operations
 /// * Set required user config (name and email)
-/// * Configure a dynamic origin for the FloxHub repository
-///   to allow cloning and fetching from different FloxHub hosts per user.
-///   The FloxHub host is derived from the FloxHub url in the environment pointer.
-/// * Set authentication with the FloxHub token using an inline credential helper
-///   if a token is provided.
-pub fn floxmeta_git_options(
-    flox: &Flox,
-    floxhub_git_url: &Url,
-    floxhub_owner: &str,
-) -> GitCommandOptions {
+fn floxmeta_local_git_options() -> GitCommandOptions {
     let mut options = GitCommandOptions::default();
 
     // set the user config
@@ -228,6 +220,25 @@ pub fn floxmeta_git_options(
     // unset the global and system config
     options.add_env_var("GIT_CONFIG_GLOBAL", "/dev/null");
     options.add_env_var("GIT_CONFIG_SYSTEM", "/dev/null");
+
+    options
+}
+
+/// Returns the git options for interacting with floxmeta repositories
+/// on the FloxHub whose git endpoint is `floxhub_git_url`
+///
+/// * Everything that [floxmeta_local_git_options] sets
+/// * Configure a dynamic origin for the FloxHub repository
+///   to allow cloning and fetching from different FloxHub hosts per user.
+///   The FloxHub host is derived from the FloxHub url in the environment pointer.
+/// * Set authentication with the FloxHub token using an inline credential helper
+///   if a token is provided.
+pub fn floxmeta_git_options(
+    flox: &Flox,
+    floxhub_git_url: &Url,
+    floxhub_owner: &str,
+) -> GitCommandOptions {
+    let mut options = floxmeta_local_git_options();
 
     // provides a "dynamic" remote "dynamicorigin".
     //
