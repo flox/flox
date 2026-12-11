@@ -1347,12 +1347,7 @@ impl ManagedEnvironment {
 
         let git_url = flox.floxhub.git_url();
 
-        let options = floxmeta_git_options(
-            git_url,
-            &pointer.owner,
-            &flox.auth_context,
-            flox.metrics_device_uuid.as_ref(),
-        );
+        let options = floxmeta_git_options(flox, git_url, &pointer.owner);
 
         // Initialize a new branch for this environment in a new, temporary,
         // bare repo. This acts like part of the bare repo that backs a user's
