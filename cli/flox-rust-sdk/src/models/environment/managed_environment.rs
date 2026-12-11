@@ -1770,6 +1770,7 @@ mod test {
     use std::str::FromStr;
 
     use flox_core::Version;
+    use flox_core::floxhub::Floxhub;
     use flox_manifest::interfaces::{AsLatestSchema, AsTypedOnlyManifest};
     use flox_manifest::lockfile::PackageToList;
     use flox_manifest::lockfile::test_helpers::fake_catalog_package_lock;
@@ -1820,12 +1821,17 @@ mod test {
     }
 
     /// Create an empty mock remote repository
-    fn create_mock_remote(path: impl AsRef<Path>) -> (ManagedPointer, PathBuf, GitCommandProvider) {
-        let test_pointer = make_test_pointer(path.as_ref());
-        let remote_path = path
-            .as_ref()
-            .join(test_pointer.owner.as_str())
-            .join("floxmeta");
+    /// and configure `flox` to use it as its FloxHub git endpoint.
+    fn create_mock_remote(flox: &mut Flox) -> (ManagedPointer, PathBuf, GitCommandProvider) {
+        let path = flox.temp_dir.join("remote");
+        let test_pointer = make_test_pointer(&path);
+        flox.floxhub = Floxhub::new(
+            test_pointer.floxhub_base_url.clone(),
+            None,
+            test_pointer.floxhub_git_url_override.clone(),
+        )
+        .unwrap();
+        let remote_path = path.join(test_pointer.owner.as_str()).join("floxmeta");
         fs::create_dir_all(&remote_path).unwrap();
         let remote =
             GitCommandProvider::init_with(test_git_options(), &remote_path, false).unwrap();
@@ -2301,7 +2307,7 @@ mod test {
 
     #[test]
     fn registers_on_open() {
-        let (flox, _temp_dir_handle) = flox_instance();
+        let (mut flox, _temp_dir_handle) = flox_instance();
         let dot_flox_path = flox.temp_dir.join(DOT_FLOX);
         std::fs::create_dir_all(&dot_flox_path).unwrap();
         let dot_flox_path = CanonicalPath::new(&dot_flox_path).unwrap();
@@ -2310,7 +2316,7 @@ mod test {
         let rendered_env_links = RenderedEnvironmentLinks::new_unchecked(PathBuf::new());
 
         // create a mock remote
-        let (test_pointer, _remote_path, remote) = create_mock_remote(flox.temp_dir.join("remote"));
+        let (test_pointer, _remote_path, remote) = create_mock_remote(&mut flox);
 
         let branch = remote_branch_name(&test_pointer);
         remote.checkout(&branch, true).unwrap();
@@ -2343,7 +2349,7 @@ mod test {
 
     #[test]
     fn deregisters_on_delete() {
-        let (flox, _temp_dir_handle) = flox_instance();
+        let (mut flox, _temp_dir_handle) = flox_instance();
         let dot_flox_path = flox.temp_dir.join(DOT_FLOX);
         std::fs::create_dir_all(&dot_flox_path).unwrap();
         let dot_flox_path = CanonicalPath::new(&dot_flox_path).unwrap();
@@ -2352,7 +2358,7 @@ mod test {
         let rendered_env_links = RenderedEnvironmentLinks::new_unchecked(PathBuf::new());
 
         // create a mock remote
-        let (test_pointer, _remote_path, remote) = create_mock_remote(flox.temp_dir.join("remote"));
+        let (test_pointer, _remote_path, remote) = create_mock_remote(&mut flox);
 
         let branch = remote_branch_name(&test_pointer);
         remote.checkout(&branch, true).unwrap();
@@ -2385,7 +2391,7 @@ mod test {
 
     #[test]
     fn gc_prunes_floxmeta_branches() {
-        let (flox, _temp_dir_handle) = flox_instance();
+        let (mut flox, _temp_dir_handle) = flox_instance();
 
         let env1_dir = flox.temp_dir.join("env1");
         std::fs::create_dir_all(&env1_dir).unwrap();
@@ -2399,7 +2405,7 @@ mod test {
         let rendered_env_links = RenderedEnvironmentLinks::new_unchecked(PathBuf::new());
 
         // create a mock remote
-        let (test_pointer, _remote_path, remote) = create_mock_remote(flox.temp_dir.join("remote"));
+        let (test_pointer, _remote_path, remote) = create_mock_remote(&mut flox);
 
         let remote_branch = remote_branch_name(&test_pointer);
         remote.checkout(&remote_branch, true).unwrap();
