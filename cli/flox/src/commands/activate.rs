@@ -1043,11 +1043,16 @@ fn notify_upgrades_if_available(
         return Ok(());
     };
 
+    let Some(upgrade_result) = info.upgrade_result() else {
+        debug!("Not notifying user of upgrade, the last upgrade check failed");
+        return Ok(());
+    };
+
     notify_package_upgrades(
         flox,
         environment,
         lockfile,
-        &info.upgrade_result,
+        upgrade_result,
         environment_select,
     )?;
 
@@ -1368,7 +1373,7 @@ mod upgrade_notification_tests {
         new_named_path_environment_from_env_files,
         new_path_environment_from_env_files,
     };
-    use flox_rust_sdk::providers::upgrade_checks::UpgradeInformation;
+    use flox_rust_sdk::providers::upgrade_checks::{UpgradeCheckOutcome, UpgradeInformation};
     use flox_rust_sdk::utils::logging::test_helpers::test_subscriber_message_only;
     use flox_test_utils::GENERATED_DATA;
     use time::OffsetDateTime;
@@ -1423,13 +1428,12 @@ mod upgrade_notification_tests {
 
         let _ = locked.info_mut().insert(UpgradeInformation {
             last_checked: OffsetDateTime::now_utc(),
-            upgrade_result: UpgradeResult {
+            outcome: UpgradeCheckOutcome::Succeeded(UpgradeResult {
                 old_lockfile: Some(environment.lockfile(flox).unwrap().into()),
                 new_lockfile,
 
                 store_path: None,
-            },
-            check_failed: false,
+            }),
         });
 
         locked.commit().unwrap();
@@ -1568,13 +1572,12 @@ mod upgrade_notification_tests {
 
             let _ = locked.info_mut().insert(UpgradeInformation {
                 last_checked: OffsetDateTime::now_utc(),
-                upgrade_result: UpgradeResult {
+                outcome: UpgradeCheckOutcome::Succeeded(UpgradeResult {
                     old_lockfile: Some(old_lockfile),
                     new_lockfile: environment.lockfile(&flox).unwrap().into(),
 
                     store_path: None,
-                },
-                check_failed: false,
+                }),
             });
 
             locked.commit().unwrap();
@@ -1622,8 +1625,7 @@ mod upgrade_notification_tests {
 
             let _ = locked.info_mut().insert(UpgradeInformation {
                 last_checked: OffsetDateTime::now_utc(),
-                upgrade_result,
-                check_failed: false,
+                outcome: UpgradeCheckOutcome::Succeeded(upgrade_result),
             });
 
             locked.commit().unwrap();

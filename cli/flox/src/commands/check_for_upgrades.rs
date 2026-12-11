@@ -13,7 +13,12 @@ use flox_rust_sdk::models::environment::{
     UpgradeResult,
 };
 use flox_rust_sdk::providers::catalog::CatalogQoS;
-use flox_rust_sdk::providers::upgrade_checks::{UpgradeInformation, UpgradeInformationGuard};
+use flox_rust_sdk::providers::upgrade_checks::{
+    FailedUpgradeCheck,
+    UpgradeCheckOutcome,
+    UpgradeInformation,
+    UpgradeInformationGuard,
+};
 use serde::de::DeserializeOwned;
 use time::{Duration, OffsetDateTime};
 use tracing::{debug, info_span, instrument};
@@ -21,6 +26,7 @@ use tracing::{debug, info_span, instrument};
 use super::UninitializedEnvironment;
 use crate::subcommand_metric;
 use crate::utils::detached::{DetachedCommand, LogFile};
+use crate::utils::errors::format_error;
 
 /// By default check once a day
 const DEFAULT_TIMEOUT_SECONDS: i64 = 24 * 60 * 60;
@@ -120,10 +126,10 @@ fn check_for_package_upgrades(
     // - has recently been fetched
     // Otherwise, run a dry-upgrade of the environment and store the new information
     if let Some(info) = upgrade_information.info() {
-        let environment_lockfile = environment.lockfile(flox)?.into();
+        let environment_lockfile: Lockfile = environment.lockfile(flox)?.into();
 
         let is_information_for_current_lockfile =
-            info.upgrade_result.old_lockfile == Some(environment_lockfile);
+            info.checked_lockfile() == Some(&environment_lockfile);
         let is_checked_recently = (OffsetDateTime::now_utc() - info.last_checked) < timeout;
 
         if is_information_for_current_lockfile && is_checked_recently {
@@ -161,22 +167,24 @@ fn check_for_package_upgrades(
     // A failure is recorded too, so that a check that keeps failing, such as
     // a resolve the catalog refuses, reruns once per `timeout` rather than on
     // every activation.
-    let (new_info, exit_branch) = match upgrade_result {
+    let (outcome, exit_branch) = match upgrade_result {
         Ok(upgrade_result) => (
-            UpgradeInformation {
-                last_checked: OffsetDateTime::now_utc(),
-                upgrade_result,
-                check_failed: false,
-            },
+            UpgradeCheckOutcome::Succeeded(upgrade_result),
             ExitBranch::Checked,
         ),
         Err(err) => (
-            UpgradeInformation::failed_check(current_lockfile),
+            UpgradeCheckOutcome::Failed(FailedUpgradeCheck {
+                lockfile: current_lockfile,
+                error: format_error(&err),
+            }),
             ExitBranch::CheckFailed(err),
         ),
     };
 
-    let _ = locked.info_mut().insert(new_info);
+    let _ = locked.info_mut().insert(UpgradeInformation {
+        last_checked: OffsetDateTime::now_utc(),
+        outcome,
+    });
 
     locked.commit()?;
 
@@ -288,12 +296,11 @@ mod tests {
         let mut locked = upgrade_information.lock_if_unlocked().unwrap().unwrap();
         let _ = locked.info_mut().insert(UpgradeInformation {
             last_checked: OffsetDateTime::now_utc(),
-            upgrade_result: UpgradeResult {
+            outcome: UpgradeCheckOutcome::Succeeded(UpgradeResult {
                 old_lockfile: Some(environment.lockfile(&flox).unwrap().into()),
                 new_lockfile: environment.lockfile(&flox).unwrap().into(),
                 store_path: None,
-            },
-            check_failed: false,
+            }),
         });
         locked.commit().unwrap();
 
@@ -369,13 +376,15 @@ mod tests {
         // assert that the upgrade information was stored
         let upgrade_information = UpgradeInformationGuard::read_in(cache_path).unwrap();
 
-        assert!(upgrade_information.info().is_some());
-        let info = upgrade_information.info().as_ref().unwrap();
-        assert!(!info.check_failed);
-        assert!(info.upgrade_result.old_lockfile.is_some());
+        let upgrade_result = upgrade_information
+            .info()
+            .as_ref()
+            .and_then(UpgradeInformation::upgrade_result)
+            .expect("a successful check was recorded");
+        assert!(upgrade_result.old_lockfile.is_some());
         assert_ne!(
-            &info.upgrade_result.new_lockfile,
-            info.upgrade_result.old_lockfile.as_ref().unwrap()
+            &upgrade_result.new_lockfile,
+            upgrade_result.old_lockfile.as_ref().unwrap()
         );
     }
 
@@ -423,7 +432,13 @@ mod tests {
         );
         let guard = UpgradeInformationGuard::read_in(&cache_path).unwrap();
         let upgrades_available = guard.info().clone().unwrap();
-        assert!(!upgrades_available.upgrade_result.diff().is_empty());
+        assert!(
+            !upgrades_available
+                .upgrade_result()
+                .unwrap()
+                .diff()
+                .is_empty()
+        );
 
         let server = MockServer::start_async().await;
         let resolve = refuse_resolves(&server);
@@ -431,10 +446,9 @@ mod tests {
 
         let exit_branch =
             check_for_package_upgrades(&flox, &mut open(&flox), Duration::ZERO).unwrap();
-        assert!(
-            matches!(exit_branch, ExitBranch::CheckFailed(_)),
-            "{exit_branch:?}"
-        );
+        let ExitBranch::CheckFailed(check_error) = exit_branch else {
+            panic!("{exit_branch:?}");
+        };
         resolve.assert_calls(1);
 
         let lockfile: Lockfile = open(&flox).lockfile(&flox).unwrap().into();
@@ -442,7 +456,10 @@ mod tests {
         let info = guard.info().clone().unwrap();
         assert_eq!(info, UpgradeInformation {
             last_checked: info.last_checked,
-            ..UpgradeInformation::failed_check(lockfile)
+            outcome: UpgradeCheckOutcome::Failed(FailedUpgradeCheck {
+                lockfile,
+                error: format_error(&check_error),
+            }),
         });
 
         let exit_branch =
@@ -488,16 +505,18 @@ mod tests {
         let exit_branch =
             check_for_package_upgrades(&flox, &mut environment, Duration::MAX).unwrap();
 
-        assert!(
-            matches!(exit_branch, ExitBranch::CheckFailed(_)),
-            "{exit_branch:?}"
-        );
+        let ExitBranch::CheckFailed(check_error) = exit_branch else {
+            panic!("{exit_branch:?}");
+        };
         resolve.assert_calls(1);
         let guard = UpgradeInformationGuard::read_in(&cache_path).unwrap();
         let info = guard.info().clone().unwrap();
         assert_eq!(info, UpgradeInformation {
             last_checked: info.last_checked,
-            ..UpgradeInformation::failed_check(lockfile)
+            outcome: UpgradeCheckOutcome::Failed(FailedUpgradeCheck {
+                lockfile,
+                error: format_error(&check_error),
+            }),
         });
     }
 
@@ -536,15 +555,17 @@ mod tests {
         let exit_branch =
             check_for_package_upgrades(&flox, &mut environment, Duration::MAX).unwrap();
 
-        assert!(
-            matches!(exit_branch, ExitBranch::CheckFailed(_)),
-            "{exit_branch:?}"
-        );
+        let ExitBranch::CheckFailed(check_error) = exit_branch else {
+            panic!("{exit_branch:?}");
+        };
         let guard = UpgradeInformationGuard::read_in(&cache_path).unwrap();
         let info = guard.info().clone().unwrap();
         assert_eq!(info, UpgradeInformation {
             last_checked: info.last_checked,
-            ..UpgradeInformation::failed_check(lockfile)
+            outcome: UpgradeCheckOutcome::Failed(FailedUpgradeCheck {
+                lockfile,
+                error: format_error(&check_error),
+            }),
         });
 
         let exit_branch =
@@ -633,17 +654,18 @@ mod tests {
         // Verify the written UpgradeInformation contains old == new (no false
         // upgrade notification) and no store_path (no build occurred).
         let guard = UpgradeInformationGuard::read_in(cache_path).unwrap();
-        let info = guard
+        let upgrade_result = guard
             .info()
             .as_ref()
-            .expect("upgrade information was written");
+            .and_then(UpgradeInformation::upgrade_result)
+            .expect("a successful check was recorded");
         assert_eq!(
-            info.upgrade_result.old_lockfile.as_ref(),
-            Some(&info.upgrade_result.new_lockfile),
+            upgrade_result.old_lockfile.as_ref(),
+            Some(&upgrade_result.new_lockfile),
             "old_lockfile should equal new_lockfile — diff() must be empty"
         );
         assert!(
-            info.upgrade_result.store_path.is_none(),
+            upgrade_result.store_path.is_none(),
             "no build should have occurred"
         );
 

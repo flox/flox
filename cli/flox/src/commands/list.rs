@@ -72,8 +72,10 @@ enum UpgradesStatus {
     ChangedSinceCheck,
     /// Upgrades are available for other systems but not the current one.
     OtherSystemsOnly,
-    /// No background check has run yet, or the last one failed.
+    /// The cache file does not exist (no background check has run yet).
     NotChecked,
+    /// The last background check of the current lockfile failed.
+    CheckFailed,
     /// The cache exists and all packages are up to date.
     None,
 }
@@ -378,6 +380,7 @@ impl List {
                 UpgradesStatus::Available(_) => "available".to_string(),
                 UpgradesStatus::None => "none".to_string(),
                 UpgradesStatus::NotChecked => "not checked".to_string(),
+                UpgradesStatus::CheckFailed => "check failed".to_string(),
                 UpgradesStatus::ChangedSinceCheck => "changed since check".to_string(),
                 UpgradesStatus::OtherSystemsOnly => "other systems only".to_string(),
             };
@@ -486,6 +489,7 @@ impl List {
                 hints.push("Upgrades available: 'flox upgrade'".to_string())
             },
             Some(UpgradesStatus::NotChecked)
+            | Some(UpgradesStatus::CheckFailed)
             | Some(UpgradesStatus::OtherSystemsOnly)
             | Some(UpgradesStatus::ChangedSinceCheck) => {
                 hints.push("Upgrade status unknown: 'flox upgrade --dry-run'".to_string())
@@ -513,15 +517,20 @@ impl List {
             return Ok(None);
         };
 
-        let current_lockfile = environment.lockfile(flox)?.into();
+        let current_lockfile: Lockfile = environment.lockfile(flox)?.into();
 
-        if Some(current_lockfile) != info.upgrade_result.old_lockfile {
+        if info.checked_lockfile() != Some(&current_lockfile) {
             // todo: delete the info file?
             debug!("Not using upgrade information; lockfile has changed since last check");
             return Ok(None);
         }
 
-        Ok(Some(info.upgrade_result.diff_for_system(&flox.system)))
+        let Some(upgrade_result) = info.upgrade_result() else {
+            debug!("Not displaying upgrade information; the last upgrade check failed");
+            return Ok(None);
+        };
+
+        Ok(Some(upgrade_result.diff_for_system(&flox.system)))
     }
 
     /// Determine the upgrade status from the on-disk cache, without any
@@ -540,24 +549,24 @@ impl List {
             return Ok((UpgradesStatus::NotChecked, None));
         };
 
-        if info.check_failed {
-            return Ok((UpgradesStatus::NotChecked, None));
-        }
-
         let checked_at = info
             .last_checked
             .format(&Rfc3339)
             .ok()
             .map(|s| s.to_string());
 
-        if info.upgrade_result.old_lockfile.as_ref() != Some(current_lockfile) {
+        if info.checked_lockfile() != Some(current_lockfile) {
             debug!("Upgrade cache references a different lockfile");
             return Ok((UpgradesStatus::ChangedSinceCheck, checked_at));
         }
 
+        let Some(upgrade_result) = info.upgrade_result() else {
+            return Ok((UpgradesStatus::CheckFailed, checked_at));
+        };
+
         // Call diff() once and inspect the full map, then extract the
         // current-system slice without a second walk.
-        let diff_all = info.upgrade_result.diff();
+        let diff_all = upgrade_result.diff();
         let has_any = !diff_all.is_empty();
         let diff_current: SingleSystemUpgradeDiff = diff_all
             .into_iter()
@@ -976,12 +985,17 @@ mod tests {
         new_path_environment_from_env_files,
         new_path_environment_in,
     };
-    use flox_rust_sdk::providers::upgrade_checks::UpgradeInformation;
+    use flox_rust_sdk::providers::upgrade_checks::{
+        FailedUpgradeCheck,
+        UpgradeCheckOutcome,
+        UpgradeInformation,
+    };
     use flox_rust_sdk::utils::logging::test_helpers::test_subscriber_message_only;
     use flox_test_utils::GENERATED_DATA;
     use flox_test_utils::manifests::FORMER_DEFAULT_SYSTEMS;
     use indoc::indoc;
     use pretty_assertions::assert_eq;
+    use time::OffsetDateTime;
     use tracing::instrument::WithSubscriber;
 
     use super::*;
@@ -1906,27 +1920,55 @@ mod tests {
         );
     }
 
+    /// Record a failed background check of `checked_lockfile`.
+    fn record_failed_check(environment: &mut ConcreteEnvironment, checked_lockfile: Lockfile) {
+        let guard = UpgradeInformationGuard::read_in(environment.cache_path().unwrap()).unwrap();
+        let mut locked = guard.lock_if_unlocked().unwrap().unwrap();
+        let _ = locked.info_mut().insert(UpgradeInformation {
+            last_checked: OffsetDateTime::UNIX_EPOCH,
+            outcome: UpgradeCheckOutcome::Failed(FailedUpgradeCheck {
+                lockfile: checked_lockfile,
+                error: "Log in to FloxHub.".to_string(),
+            }),
+        });
+        locked.commit().unwrap();
+    }
+
     /// A failed background check knows nothing about upgrades, so it must not
-    /// read as "none" or carry a check time.
+    /// read as "none".
     #[test]
-    fn upgrades_status_of_failed_check_is_not_checked() {
+    fn upgrades_status_of_failed_check_is_check_failed() {
         let (flox, _tempdir) = flox_instance();
         let environment =
             new_path_environment_from_env_files(&flox, GENERATED_DATA.join("envs/hello"));
         let mut environment = ConcreteEnvironment::Path(environment);
         let lockfile: Lockfile = environment.lockfile(&flox).unwrap().into();
-
-        let guard = UpgradeInformationGuard::read_in(environment.cache_path().unwrap()).unwrap();
-        let mut locked = guard.lock_if_unlocked().unwrap().unwrap();
-        let _ = locked
-            .info_mut()
-            .insert(UpgradeInformation::failed_check(lockfile.clone()));
-        locked.commit().unwrap();
+        record_failed_check(&mut environment, lockfile.clone());
 
         let (status, checked_at) =
             List::get_upgrades_status(&flox, &mut environment, &lockfile).unwrap();
 
-        assert!(matches!(status, UpgradesStatus::NotChecked), "{status:?}");
-        assert_eq!(checked_at, None);
+        assert!(matches!(status, UpgradesStatus::CheckFailed), "{status:?}");
+        assert_eq!(checked_at, Some("1970-01-01T00:00:00Z".to_string()));
+    }
+
+    /// A failure to check an earlier lockfile says nothing about the current one.
+    #[test]
+    fn upgrades_status_of_failed_check_of_other_lockfile_is_changed_since_check() {
+        let (flox, _tempdir) = flox_instance();
+        let environment =
+            new_path_environment_from_env_files(&flox, GENERATED_DATA.join("envs/hello"));
+        let mut environment = ConcreteEnvironment::Path(environment);
+        let lockfile: Lockfile = environment.lockfile(&flox).unwrap().into();
+        record_failed_check(&mut environment, Lockfile::default());
+
+        let (status, checked_at) =
+            List::get_upgrades_status(&flox, &mut environment, &lockfile).unwrap();
+
+        assert!(
+            matches!(status, UpgradesStatus::ChangedSinceCheck),
+            "{status:?}"
+        );
+        assert_eq!(checked_at, Some("1970-01-01T00:00:00Z".to_string()));
     }
 }
