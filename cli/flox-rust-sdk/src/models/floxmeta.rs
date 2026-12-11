@@ -406,10 +406,10 @@ mod tests {
     /// and opened from an existing clone.
     #[test]
     fn clone_repo() {
-        let (flox, tempdir) = flox_instance();
+        let (mut flox, tempdir) = flox_instance();
         let source_path = tempdir.path().join("source");
 
-        let floxhub = Floxhub::new(
+        flox.floxhub = Floxhub::new(
             DEFAULT_FLOXHUB_URL.clone(),
             None,
             Some(Url::from_directory_path(&source_path).unwrap()),
@@ -419,7 +419,7 @@ mod tests {
         let pointer = ManagedPointer::new(
             "floxtest".parse().unwrap(),
             "test".parse().unwrap(),
-            &floxhub,
+            &flox.floxhub,
         );
 
         create_fake_floxmeta(&source_path, &flox, &pointer);

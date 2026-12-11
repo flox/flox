@@ -742,6 +742,7 @@ mod tests {
     use std::str::FromStr;
 
     use flox_core::Version;
+    use flox_core::floxhub::Floxhub;
     use url::Url;
 
     use super::*;
@@ -768,12 +769,17 @@ mod tests {
     }
 
     /// Create an empty mock remote repository
-    fn create_mock_remote(path: impl AsRef<Path>) -> (ManagedPointer, PathBuf, GitCommandProvider) {
-        let test_pointer = make_test_pointer(path.as_ref());
-        let remote_path = path
-            .as_ref()
-            .join(test_pointer.owner.as_str())
-            .join("floxmeta");
+    /// and configure `flox` to use it as its FloxHub git endpoint.
+    fn create_mock_remote(flox: &mut Flox) -> (ManagedPointer, PathBuf, GitCommandProvider) {
+        let path = flox.temp_dir.join("remote");
+        let test_pointer = make_test_pointer(&path);
+        flox.floxhub = Floxhub::new(
+            test_pointer.floxhub_base_url.clone(),
+            None,
+            test_pointer.floxhub_git_url_override.clone(),
+        )
+        .unwrap();
+        let remote_path = path.join(test_pointer.owner.as_str()).join("floxmeta");
         fs::create_dir_all(&remote_path).unwrap();
         let remote =
             GitCommandProvider::init_with(test_git_options(), &remote_path, false).unwrap();
@@ -812,10 +818,10 @@ mod tests {
     /// - [fetches from remote]
     #[test]
     fn test_ensure_generation_locked_no_lockfile() {
-        let (flox, _temp_dir_handle) = flox_instance();
+        let (mut flox, _temp_dir_handle) = flox_instance();
 
         // Create a mock remote
-        let (test_pointer, remote_path, remote) = create_mock_remote(flox.temp_dir.join("remote"));
+        let (test_pointer, remote_path, remote) = create_mock_remote(&mut flox);
         let remote_branch = remote_branch_name(&test_pointer);
         remote.checkout(&remote_branch, true).unwrap();
         commit_file(&remote, "file 1");
@@ -857,10 +863,10 @@ mod tests {
     /// - [no fetch, validates local_rev exists]
     #[test]
     fn test_ensure_generation_locked_with_local_rev() {
-        let (flox, _temp_dir_handle) = flox_instance();
+        let (mut flox, _temp_dir_handle) = flox_instance();
 
         // Create a mock remote
-        let (test_pointer, remote_path, remote) = create_mock_remote(flox.temp_dir.join("remote"));
+        let (test_pointer, remote_path, remote) = create_mock_remote(&mut flox);
         let remote_branch = remote_branch_name(&test_pointer);
         remote.checkout(&remote_branch, true).unwrap();
         commit_file(&remote, "file 1");
@@ -900,10 +906,10 @@ mod tests {
     /// - [no fetch, finds rev in local branch]
     #[test]
     fn test_ensure_generation_locked_with_rev_in_local() {
-        let (flox, _temp_dir_handle) = flox_instance();
+        let (mut flox, _temp_dir_handle) = flox_instance();
 
         // Create a mock remote
-        let (test_pointer, remote_path, remote) = create_mock_remote(flox.temp_dir.join("remote"));
+        let (test_pointer, remote_path, remote) = create_mock_remote(&mut flox);
         let remote_branch = remote_branch_name(&test_pointer);
         remote.checkout(&remote_branch, true).unwrap();
         commit_file(&remote, "file 1");
@@ -949,10 +955,10 @@ mod tests {
     /// - error: LocalRevDoesNotExist
     #[test]
     fn test_ensure_generation_locked_local_rev_missing() {
-        let (flox, _temp_dir_handle) = flox_instance();
+        let (mut flox, _temp_dir_handle) = flox_instance();
 
         // Create a mock remote
-        let (test_pointer, remote_path, remote) = create_mock_remote(flox.temp_dir.join("remote"));
+        let (test_pointer, remote_path, remote) = create_mock_remote(&mut flox);
         let remote_branch = remote_branch_name(&test_pointer);
         remote.checkout(&remote_branch, true).unwrap();
         commit_file(&remote, "file 1");
@@ -992,10 +998,10 @@ mod tests {
     /// - [fetches from remote, finds rev there]
     #[test]
     fn test_ensure_generation_locked_rev_not_in_local_but_in_remote() {
-        let (flox, _temp_dir_handle) = flox_instance();
+        let (mut flox, _temp_dir_handle) = flox_instance();
 
         // Create a mock remote
-        let (test_pointer, remote_path, remote) = create_mock_remote(flox.temp_dir.join("remote"));
+        let (test_pointer, remote_path, remote) = create_mock_remote(&mut flox);
         let remote_branch = remote_branch_name(&test_pointer);
         remote.checkout(&remote_branch, true).unwrap();
         commit_file(&remote, "file 1");
@@ -1043,10 +1049,10 @@ mod tests {
     /// - [fetches from remote, but rev not found anywhere]
     #[test]
     fn test_ensure_generation_locked_rev_not_found() {
-        let (flox, _temp_dir_handle) = flox_instance();
+        let (mut flox, _temp_dir_handle) = flox_instance();
 
         // Create a mock remote
-        let (test_pointer, remote_path, remote) = create_mock_remote(flox.temp_dir.join("remote"));
+        let (test_pointer, remote_path, remote) = create_mock_remote(&mut flox);
         let remote_branch = remote_branch_name(&test_pointer);
         remote.checkout(&remote_branch, true).unwrap();
         commit_file(&remote, "file 1");
@@ -1089,10 +1095,10 @@ mod tests {
     /// - [fetches from remote, finds rev there]
     #[test]
     fn test_ensure_generation_locked_no_local_branch_rev_in_remote() {
-        let (flox, _temp_dir_handle) = flox_instance();
+        let (mut flox, _temp_dir_handle) = flox_instance();
 
         // Create a mock remote
-        let (test_pointer, remote_path, remote) = create_mock_remote(flox.temp_dir.join("remote"));
+        let (test_pointer, remote_path, remote) = create_mock_remote(&mut flox);
         let remote_branch = remote_branch_name(&test_pointer);
         remote.checkout(&remote_branch, true).unwrap();
         commit_file(&remote, "file 1");
@@ -1132,10 +1138,10 @@ mod tests {
     /// - [fetches from remote, but rev not found]
     #[test]
     fn test_ensure_generation_locked_no_local_branch_rev_not_in_remote() {
-        let (flox, _temp_dir_handle) = flox_instance();
+        let (mut flox, _temp_dir_handle) = flox_instance();
 
         // Create a mock remote
-        let (test_pointer, remote_path, remote) = create_mock_remote(flox.temp_dir.join("remote"));
+        let (test_pointer, remote_path, remote) = create_mock_remote(&mut flox);
         let remote_branch = remote_branch_name(&test_pointer);
         remote.checkout(&remote_branch, true).unwrap();
         commit_file(&remote, "file 1");
@@ -1166,10 +1172,10 @@ mod tests {
     /// - lock at {rev: commit 1, local_rev: None}
     #[test]
     fn test_ensure_branch_noop() {
-        let (flox, _temp_dir_handle) = flox_instance();
+        let (mut flox, _temp_dir_handle) = flox_instance();
 
         // Create a mock remote
-        let (test_pointer, remote_path, remote) = create_mock_remote(flox.temp_dir.join("remote"));
+        let (test_pointer, remote_path, remote) = create_mock_remote(&mut flox);
         let remote_branch = remote_branch_name(&test_pointer);
         remote.checkout(&remote_branch, true).unwrap();
         commit_file(&remote, "file 1");
@@ -1207,10 +1213,10 @@ mod tests {
     /// ensure_branch resets the branch to commit 2
     #[test]
     fn test_ensure_branch_resets_to_local_rev() {
-        let (flox, _temp_dir_handle) = flox_instance();
+        let (mut flox, _temp_dir_handle) = flox_instance();
 
         // Create a mock remote
-        let (test_pointer, remote_path, remote) = create_mock_remote(flox.temp_dir.join("remote"));
+        let (test_pointer, remote_path, remote) = create_mock_remote(&mut flox);
         let remote_branch = remote_branch_name(&test_pointer);
         remote.checkout(&remote_branch, true).unwrap();
         commit_file(&remote, "file 1");
@@ -1251,10 +1257,10 @@ mod tests {
     /// ensure_branch creates branch at commit 1
     #[test]
     fn test_ensure_branch_creates_new() {
-        let (flox, _temp_dir_handle) = flox_instance();
+        let (mut flox, _temp_dir_handle) = flox_instance();
 
         // Create a mock remote
-        let (test_pointer, remote_path, remote) = create_mock_remote(flox.temp_dir.join("remote"));
+        let (test_pointer, remote_path, remote) = create_mock_remote(&mut flox);
         let remote_branch = remote_branch_name(&test_pointer);
         remote.checkout(&remote_branch, true).unwrap();
         commit_file(&remote, "file 1");
@@ -1290,10 +1296,10 @@ mod tests {
     /// ensure_branch resets the branch to commit 2
     #[test]
     fn test_ensure_branch_resets_wrong_commit() {
-        let (flox, _temp_dir_handle) = flox_instance();
+        let (mut flox, _temp_dir_handle) = flox_instance();
 
         // Create a mock remote
-        let (test_pointer, remote_path, remote) = create_mock_remote(flox.temp_dir.join("remote"));
+        let (test_pointer, remote_path, remote) = create_mock_remote(&mut flox);
         let remote_branch = remote_branch_name(&test_pointer);
         remote.checkout(&remote_branch, true).unwrap();
         commit_file(&remote, "file 1");
@@ -1329,10 +1335,10 @@ mod tests {
 
     #[test]
     fn test_open_or_clone_opens_existing() {
-        let (flox, _temp_dir_handle) = flox_instance();
+        let (mut flox, _temp_dir_handle) = flox_instance();
 
         // Create a mock remote
-        let (test_pointer, remote_path, remote) = create_mock_remote(flox.temp_dir.join("remote"));
+        let (test_pointer, remote_path, remote) = create_mock_remote(&mut flox);
         let branch = remote_branch_name(&test_pointer);
         remote.checkout(&branch, true).unwrap();
         commit_file(&remote, "file 1");
@@ -1347,10 +1353,10 @@ mod tests {
 
     #[test]
     fn test_open_or_clone_clones_new() {
-        let (flox, _temp_dir_handle) = flox_instance();
+        let (mut flox, _temp_dir_handle) = flox_instance();
 
         // Create a mock remote
-        let (test_pointer, _remote_path, remote) = create_mock_remote(flox.temp_dir.join("remote"));
+        let (test_pointer, _remote_path, remote) = create_mock_remote(&mut flox);
         let branch = remote_branch_name(&test_pointer);
         remote.checkout(&branch, true).unwrap();
         commit_file(&remote, "file 1");
@@ -1367,10 +1373,10 @@ mod tests {
     /// Test that FloxmetaBranch::new() completes successfully with existing repo
     #[test]
     fn test_new_complete_flow_existing_repo() {
-        let (flox, _temp_dir_handle) = flox_instance();
+        let (mut flox, _temp_dir_handle) = flox_instance();
 
         // Create a mock remote
-        let (test_pointer, remote_path, remote) = create_mock_remote(flox.temp_dir.join("remote"));
+        let (test_pointer, remote_path, remote) = create_mock_remote(&mut flox);
         let remote_branch = remote_branch_name(&test_pointer);
         remote.checkout(&remote_branch, true).unwrap();
         commit_file(&remote, "file 1");
@@ -1399,10 +1405,10 @@ mod tests {
     /// Test that FloxmetaBranch::new() completes successfully by cloning new repo
     #[test]
     fn test_new_complete_flow_clone_repo() {
-        let (flox, _temp_dir_handle) = flox_instance();
+        let (mut flox, _temp_dir_handle) = flox_instance();
 
         // Create a mock remote
-        let (test_pointer, _remote_path, remote) = create_mock_remote(flox.temp_dir.join("remote"));
+        let (test_pointer, _remote_path, remote) = create_mock_remote(&mut flox);
         let remote_branch = remote_branch_name(&test_pointer);
         remote.checkout(&remote_branch, true).unwrap();
         commit_file(&remote, "file 1");
@@ -1435,10 +1441,10 @@ mod tests {
     /// Test that FloxmetaBranch::new() handles upstream not found error
     #[test]
     fn test_new_upstream_not_found() {
-        let (flox, _temp_dir_handle) = flox_instance();
+        let (mut flox, _temp_dir_handle) = flox_instance();
 
         // Create a mock remote with a valid git repo but without the expected branch
-        let (test_pointer, _remote_path, remote) = create_mock_remote(flox.temp_dir.join("remote"));
+        let (test_pointer, _remote_path, remote) = create_mock_remote(&mut flox);
         // Create a different branch name, not the one we're looking for
         remote.checkout("different_branch", true).unwrap();
         commit_file(&remote, "file 1");
@@ -1463,10 +1469,10 @@ mod tests {
     /// Test that FloxmetaBranch::new() accepts existing lock and validates it
     #[test]
     fn test_new_with_existing_lock() {
-        let (flox, _temp_dir_handle) = flox_instance();
+        let (mut flox, _temp_dir_handle) = flox_instance();
 
         // Create a mock remote
-        let (test_pointer, _remote_path, remote) = create_mock_remote(flox.temp_dir.join("remote"));
+        let (test_pointer, _remote_path, remote) = create_mock_remote(&mut flox);
         let remote_branch = remote_branch_name(&test_pointer);
         remote.checkout(&remote_branch, true).unwrap();
         commit_file(&remote, "file 1");
@@ -1502,10 +1508,10 @@ mod tests {
     /// Test that generation_lock() computes the correct lock from branch state
     #[test]
     fn test_generation_lock() {
-        let (flox, _temp_dir_handle) = flox_instance();
+        let (mut flox, _temp_dir_handle) = flox_instance();
 
         // Create a mock remote
-        let (test_pointer, _remote_path, remote) = create_mock_remote(flox.temp_dir.join("remote"));
+        let (test_pointer, _remote_path, remote) = create_mock_remote(&mut flox);
         let remote_branch = remote_branch_name(&test_pointer);
         remote.checkout(&remote_branch, true).unwrap();
         commit_file(&remote, "file 1");
