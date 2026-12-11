@@ -328,7 +328,7 @@ fn open_or_clone_floxmeta(
         Err(FloxMetaError::FetchBranch(GitRemoteCommandError::RefNotFound(_))) => {
             return Err(FloxmetaBranchError::UpstreamNotFound {
                 env_ref: pointer.clone().into(),
-                upstream: flox.floxhub.base_url().to_string(),
+                upstream: pointer.floxhub_base_url.to_string(),
                 user: flox.auth_context.handle(),
             });
         },
@@ -348,7 +348,7 @@ fn open_or_clone_floxmeta(
                 Err(FloxMetaError::CloneBranch(GitRemoteCommandError::RefNotFound(_))) => {
                     return Err(FloxmetaBranchError::UpstreamNotFound {
                         env_ref: pointer.clone().into(),
-                        upstream: flox.floxhub.base_url().to_string(),
+                        upstream: pointer.floxhub_base_url.to_string(),
                         user: flox.auth_context.handle(),
                     });
                 },
