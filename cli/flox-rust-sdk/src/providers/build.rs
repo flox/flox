@@ -4515,6 +4515,7 @@ mod version_tests {
         assert_build_status_with_nix_expr,
         prepare_nix_expressions_in,
     };
+    use crate::providers::git::{GitCommandProvider, GitProvider};
 
     #[test]
     fn building_a_nix_expression_does_not_run_manifest_version_commands() {
@@ -4642,6 +4643,57 @@ mod version_tests {
             "version.file was run as a shell command"
         );
         assert_eq!(collected.build_results.unwrap()[0].version, "3.1.4");
+    }
+
+    /// Build `foo` with the given sandbox mode and return how many times its
+    /// `version.command` ran. The command appends a line to a log on every
+    /// run, where a `touch`ed marker could not tell one run from several.
+    fn version_command_runs(sandbox: &str) -> usize {
+        let (flox, tempdir) = flox_instance();
+        let runs = tempdir.path().join("version-command-runs");
+
+        // `warn` and `enforce` are v1.13.0 sandbox values; `off` and `pure`
+        // are valid there too.
+        let manifest = formatdoc! {r#"
+            schema-version = "1.13.0"
+
+            [build.foo]
+            sandbox = "{sandbox}"
+            command = """
+                echo foo > $out
+            """
+            version.command = "echo ran >> {runs}; echo 1.0.0"
+        "#, runs = runs.display()};
+        let mut env = new_path_environment(&flox, &manifest);
+        // A `pure` build takes its source from the git repository.
+        let _git = GitCommandProvider::init(env.parent_path().unwrap(), false).unwrap();
+
+        let collected = assert_build_status(&flox, &mut env, "foo", None, true);
+
+        assert_eq!(collected.build_results.unwrap()[0].version, "1.0.0");
+        fs::read_to_string(&runs)
+            .map(|log| log.lines().count())
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn building_a_local_manifest_build_runs_its_version_command_once() {
+        for sandbox in ["off", "warn", "enforce"] {
+            assert_eq!(
+                version_command_runs(sandbox),
+                1,
+                "version.command run count for sandbox = \"{sandbox}\""
+            );
+        }
+    }
+
+    #[test]
+    fn building_a_nix_sandbox_manifest_build_runs_its_version_command_once() {
+        assert_eq!(
+            version_command_runs("pure"),
+            1,
+            "version.command run count for sandbox = \"pure\""
+        );
     }
 }
 
