@@ -21,7 +21,7 @@ mod init;
 mod install;
 mod list;
 mod lock_manifest;
-mod publish;
+pub(crate) mod publish;
 mod pull;
 mod push;
 mod run;
