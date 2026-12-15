@@ -309,6 +309,15 @@ pub enum AutoActivationPreference {
     Deny,
 }
 
+/// Whether `path` contains a character that
+/// [`resolve_auto_activation_preference`] reads as glob syntax in a key.
+///
+/// A key for such a directory would also apply to every other directory the
+/// key matches as a pattern, so Flox never writes one itself.
+pub fn contains_glob_character(path: &Path) -> bool {
+    path.to_string_lossy().contains(['*', '?', '[', ']'])
+}
+
 /// Resolve the auto-activation preference for `path` (a canonical project
 /// directory) from the `auto_activate_environments` config.
 ///
@@ -568,6 +577,16 @@ mod tests {
             resolve(&entries, "/w/b"),
             Some(AutoActivationPreference::Allow)
         );
+    }
+
+    #[test]
+    fn glob_characters_are_detected_anywhere_in_a_path() {
+        assert!(contains_glob_character(Path::new("/w/test-*")));
+        assert!(contains_glob_character(Path::new("/w/test-?")));
+        assert!(contains_glob_character(Path::new("/w/test[1")));
+        assert!(contains_glob_character(Path::new("/w/test1]")));
+        assert!(contains_glob_character(Path::new("/w/te*st/app")));
+        assert!(!contains_glob_character(Path::new("/w/test-a")));
     }
 
     #[test]
