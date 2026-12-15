@@ -38,6 +38,7 @@ use crate::process_compose::{
     log_timestamp_now,
     process_compose_down,
     start_services_via_socket,
+    wait_for_manager_to_stop,
     wait_for_socket_ready,
 };
 use crate::vars::FLOX_ACTIVATIONS_BIN;
@@ -225,12 +226,24 @@ fn signal_new_process_compose(
 ) -> Result<(), anyhow::Error> {
     let process_compose_bin = project.process_compose_bin.as_path();
     let socket_path = project.flox_services_socket.as_path();
+    let activation_timeout = std::env::var("_FLOX_SERVICES_ACTIVATE_TIMEOUT")
+        .ok()
+        .and_then(|t| t.parse().ok())
+        .map(Duration::from_secs_f64)
+        .unwrap_or(DEFAULT_ACTIVATE_TIMEOUT);
     // Stop first, if one is answering, so that we wait on the socket from the
     // new instance. A socket with no listener has nothing to shut down.
+    // Until the old manager stops answering, the executive declines to start
+    // another and it would satisfy the readiness wait below.
     if manager_responds(socket_path) {
         debug!("shutting down old process-compose");
         if let Err(err) = process_compose_down(process_compose_bin, socket_path) {
             error!(%err, "failed to stop process-compose");
+        }
+        if !wait_for_manager_to_stop(socket_path, activation_timeout) {
+            bail!(
+                "Failed to restart services: the previous service manager did not stop within {activation_timeout:.1?}."
+            );
         }
     }
 
@@ -243,11 +256,6 @@ fn signal_new_process_compose(
     let signalled_at = log_timestamp_now().ok();
     kill(Pid::from_raw(executive_pid), Signal::SIGUSR1)?;
 
-    let activation_timeout = std::env::var("_FLOX_SERVICES_ACTIVATE_TIMEOUT")
-        .ok()
-        .and_then(|t| t.parse().ok())
-        .map(Duration::from_secs_f64)
-        .unwrap_or(DEFAULT_ACTIVATE_TIMEOUT);
     let socket_ready = wait_for_socket_ready(socket_path, activation_timeout);
     if !socket_ready {
         bail!(socket_not_ready_message(

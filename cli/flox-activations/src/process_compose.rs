@@ -43,6 +43,35 @@ pub fn wait_for_socket_ready(socket_file: &Path, timeout: Duration) -> bool {
     }
 }
 
+/// Wait for the `process-compose` manager on `socket_file` to stop answering.
+///
+/// Returns `true` once none answers, `false` on timeout.
+///
+/// `process-compose down` returns once the processes have stopped, before the
+/// manager closes its API socket, so the old manager can still answer for a
+/// moment after it.
+pub fn wait_for_manager_to_stop(socket_file: &Path, timeout: Duration) -> bool {
+    let start = Instant::now();
+    let poll_interval = Duration::from_millis(20);
+
+    debug!(
+        ?socket_file,
+        "polling for the process-compose manager to stop"
+    );
+
+    loop {
+        if !manager_responds(socket_file) {
+            return true;
+        }
+
+        if start.elapsed() >= timeout {
+            return false;
+        }
+
+        thread::sleep(poll_interval);
+    }
+}
+
 /// A stamp of the current time comparable with the ones in log names.
 ///
 /// One definition for both sides: the executive names the log it writes with
@@ -285,6 +314,49 @@ mod tests {
         assert!(stale.exists(), "the socket file must outlive its listener");
 
         assert!(!wait_for_socket_ready(&stale, Duration::from_millis(100)));
+    }
+
+    #[test]
+    fn shutdown_wait_ends_once_the_manager_stops_answering() {
+        let dir = tempfile::Builder::new()
+            .prefix("pcsock")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let socket = dir.path().join("s.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        // Answers once, as a manager still up after `down` returned, then
+        // stops listening and leaves the socket file behind.
+        let server = serve_live(listener);
+
+        assert!(wait_for_manager_to_stop(&socket, Duration::from_secs(5)));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn shutdown_wait_times_out_while_the_manager_answers() {
+        let dir = tempfile::Builder::new()
+            .prefix("pcsock")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let socket = dir.path().join("s.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        // Keeps answering; the thread is left blocked in accept when the
+        // test ends.
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            for mut stream in listener.incoming().flatten() {
+                let mut request = [0u8; 1024];
+                let _ = stream.read(&mut request);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+
+        assert!(!wait_for_manager_to_stop(
+            &socket,
+            Duration::from_millis(200)
+        ));
     }
 
     #[test]
