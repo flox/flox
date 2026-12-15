@@ -68,6 +68,7 @@ _find := $(call __package_bin,$(__findutils),find)
 _git := $(call __package_bin,$(__gitMinimal),git)
 _grep := $(call __package_bin,$(__gnugrep),grep)
 _head := $(call __package_bin,$(__coreutils),head)
+_id := $(call __package_bin,$(__coreutils),id)
 _jq := $(call __package_bin,$(__jq),jq)
 _mkdir := $(call __package_bin,$(__coreutils),mkdir)
 _mktemp := $(call __package_bin,$(__coreutils),mktemp)
@@ -81,6 +82,7 @@ _rm := $(call __package_bin,$(__coreutils),rm)
 _sed := $(call __package_bin,$(__gnused),sed)
 _sha256sum := $(call __package_bin,$(__coreutils),sha256sum)
 _sort := $(call __package_bin,$(__coreutils),sort)
+_stat := $(call __package_bin,$(__coreutils),stat)
 _tar := $(call __package_bin,$(__gnutar),tar)
 _touch := $(call __package_bin,$(__coreutils),touch)
 _t3 := $(call __package_bin,$(__t3),t3) --relative $(if $(NO_COLOR),,--forcecolor)
@@ -133,9 +135,48 @@ TMPDIR ?= /tmp
 # Record PWD once, to be used throughout the Makefile.
 PWD := $(shell $(_pwd))
 
+# The builder keeps its files in /tmp and $(TMPDIR), which other accounts on
+# the machine can write to, so it puts them in a directory of this name that
+# only the current user can enter.
+_uid := $(shell $(_id) -u)
+_user_dirname := flox-$(_uid)
+
+# $(call ensure_private_dir,<dir>) creates <dir> if it is missing, and stops
+# make unless <dir> is then a directory, not a symlink, that the current user
+# owns and that grants group and other no access. All three facts come from
+# one lstat: tests that each stat the path, some following symlinks, would let
+# another account swap the entry between them. After that lstat another
+# account can no longer replace <dir>, provided <dir>'s parent is sticky, as
+# /tmp is, or is itself closed to other accounts. The stat runs in the C locale
+# because %F prints a translated file type ("Verzeichnis") where the
+# coreutils on PATH have translations. Call it as make reads the
+# makefile and not from a recipe, because the clean targets remove files
+# beneath PROJECT_TMPDIR and depend on no recipe that could hold the check.
+define ensure_private_dir =
+$(if $(shell $(_mkdir) -m 0700 $(1) 2>/dev/null; \
+    [[ "$$(LC_ALL=C $(_stat) --format=%F:%u:%a $(1) 2>/dev/null)" =~ ^directory:$(_uid):[0-7]?700$$ ]] && echo ok),, \
+  $(error Could not use '$(1)' to hold build files. It must be a directory that you own, that is not a symlink, and that has mode 0700. Remove it, or have its owner remove it, and build again))
+endef
+
+# Local manifest builds write their output beneath BUILD_OUT_DIR. It is in
+# /tmp whatever TMPDIR is, because an output's path has a fixed length (see
+# _out_hash_len) and must stay the same from one build to the next.
+BUILD_OUT_DIR := /tmp/$(_user_dirname)
+$(call ensure_private_dir,$(BUILD_OUT_DIR))
+
+# A local manifest build's output path is "$(BUILD_OUT_DIR)/<hash>-<name>".
+# build-manifest.nix replaces that path with the package's store path,
+# "/nix/store/<32 chars>-<name>", inside compiled files, which requires the
+# two to have the same strlen, so the hash gives up the characters that
+# BUILD_OUT_DIR has over "/nix/store".
+_out_hash_len := $(shell \
+  store=/nix/store; dir=$(BUILD_OUT_DIR); echo $$((32 + $${#store} - $${#dir})))
+
 # Create a project-specific TMPDIR variable so we don't have path clash
 # between the same package name built from different project directories.
-PROJECT_TMPDIR := $(TMPDIR)/$(shell echo $(PWD) | $(_sha256sum) | $(_head) -c8)
+_user_tmpdir := $(TMPDIR)/$(_user_dirname)
+$(call ensure_private_dir,$(_user_tmpdir))
+PROJECT_TMPDIR := $(_user_tmpdir)/$(shell echo $(PWD) | $(_sha256sum) | $(_head) -c8)
 
 # Use the wildcard operator to identify builds in the provided $FLOX_ENV.
 MANIFEST_BUILDS := $(wildcard $(FLOX_ENV)/package-builds.d/*)
@@ -274,10 +315,10 @@ define COMMON_BUILD_VARS_template =
   $(eval _pvarname = $(call mkVarname,$(_pname)))
   # Define build-specific result symlink basename.
   $(eval $(_pvarname)_result = result-$(_pname))
-  # Compute 32-character stable string for use in stable path generation
-  # based on hash of pname, current working directory and FLOX_ENV.
+  # Compute stable string of _out_hash_len characters for use in stable path
+  # generation based on hash of pname, current working directory and FLOX_ENV.
   $(eval $(_pvarname)_hash = $(shell ( \
-    ( echo $(_pname) $(PWD) ) | $(_sha256sum) | $(_head) -c32)))
+    ( echo $(_pname) $(PWD) ) | $(_sha256sum) | $(_head) -c$(_out_hash_len))))
   # And while we're at it, set a temporary basename in PROJECT_TMPDIR which
   # is a directory based on hash of pwd.
   $(eval $(_pvarname)_tmpBasename = $(PROJECT_TMPDIR)/$(_pname))
@@ -429,7 +470,7 @@ define BUILD_local_template =
   # Set temp outpath of same strlen as eventual package storePath using the
   # 32-char hash previously derived from the package name, current working
   # directory and FLOX_ENV.
-  $(eval $(_pvarname)_out = /tmp/store_$($(_pvarname)_hash)-$(_name))
+  $(eval $(_pvarname)_out = $(BUILD_OUT_DIR)/$($(_pvarname)_hash)-$(_name))
 
   # Our aim in performing a manifest build is to replicate as closely as
   # possible the experience of running those same build script commands
@@ -480,7 +521,7 @@ define BUILD_local_template =
 	@# Actually perform the build using the temporary build wrapper.
 	@#
 	@echo "Building $(_name) in local mode"
-	-$(_VV_) if [ -e "$($(_pvarname)_out)" ]; then \
+	$(_VV_) if [ -e "$($(_pvarname)_out)" ]; then \
 	  $(_find) $($(_pvarname)_out) -type d -exec $(_chmod) +w {} \; && \
 	  $(_rm) -rf $($(_pvarname)_out); \
 	fi

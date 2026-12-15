@@ -92,7 +92,7 @@ impl BuildLockGuard {
             // containing whitespace, and the ephemeral path reaches make's
             // word-splitting positions. The system temp dir shares the
             // whitespace-free assumption the makefile's own PROJECT_TMPDIR
-            // (`$(TMPDIR)/<hash>`) already makes. This deliberately sits
+            // (`$(TMPDIR)/flox-<uid>/<hash>`) already makes. This deliberately sits
             // outside flox's centralized per-process temp cleanup; the
             // guard's drop removes the file instead, or keeps it when
             // diagnostic retention is enabled.
