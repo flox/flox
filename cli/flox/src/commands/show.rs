@@ -161,8 +161,8 @@ fn render_show_catalog(
     writeln!(writer, "Latest:  {pkg_path}@{}", first_pkg.version)?;
 
     // Print coordinates of this version:
-    // > Builds:  x.y.z   system-a
-    //            x.y.z'  system-a,
+    // > Builds:  x.y.z   system-a, system-b
+    //            x.y.z'  system-c
     let latest_version_builds: Vec<&PackageBuild> = search_results
         .iter()
         .filter(|pkg| pkg.version == first_pkg.version)
@@ -210,14 +210,6 @@ fn render_show_catalog(
             output_names.join(", ")
         )?;
     }
-
-    // Print Systems (all systems where the latest version is available)
-    let latest_version_systems = latest_version_builds
-        .iter()
-        .map(|pkg| pkg.system.to_string())
-        .sorted()
-        .join(", ");
-    writeln!(writer, "Systems: {latest_version_systems}")?;
 
     writeln!(writer)?; // Empty line before versions list
     writeln!(writer, "Other versions:")?;
@@ -610,7 +602,6 @@ mod test {
                 FloxHub: https://hub.flox.dev/packages/base/pkg
                 License: MIT
                 Outputs: sub-pkg*, sub-pkg-other (* installed by default)
-                Systems: aarch64-darwin
 
                 Other versions:
                     pkg@1.0    (aarch64-darwin only)
@@ -658,7 +649,6 @@ mod test {
                 FloxHub: https://hub.flox.dev/packages/base/pkg
                 License: MIT
                 Outputs: sub-pkg*, sub-pkg-other (* installed by default)
-                Systems: aarch64-darwin
 
                 Other versions:
                     pkg@10.0.0  unstable                  (aarch64-darwin only)
@@ -695,7 +685,6 @@ mod test {
                 FloxHub: https://hub.flox.dev/packages/base/pkg
                 License: MIT
                 Outputs: sub-pkg*, sub-pkg-other (* installed by default)
-                Systems: aarch64-darwin
 
                 Other versions:
                     pkg@2.0 (aarch64-darwin only)
@@ -730,7 +719,6 @@ mod test {
                 FloxHub: https://hub.flox.dev/packages/base/pkg
                 License: MIT
                 Outputs: sub-pkg*, sub-pkg-other (* installed by default)
-                Systems: aarch64-darwin
 
                 Other versions:
                     pkg@1.0    (aarch64-darwin only)
@@ -774,7 +762,6 @@ mod test {
                 FloxHub: https://hub.flox.dev/packages/myorg/libfoo
                 License: MIT
                 Outputs: sub-pkg*, sub-pkg-other (* installed by default)
-                Systems: aarch64-darwin, aarch64-linux, x86_64-darwin, x86_64-linux
 
                 Other versions:
                     myorg/libfoo@2.4.0
