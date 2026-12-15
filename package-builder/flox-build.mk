@@ -147,12 +147,14 @@ _user_dirname := flox-$(_uid)
 # one lstat: tests that each stat the path, some following symlinks, would let
 # another account swap the entry between them. After that lstat another
 # account can no longer replace <dir>, provided <dir>'s parent is sticky, as
-# /tmp is, or is itself closed to other accounts. Call it as make reads the
+# /tmp is, or is itself closed to other accounts. The stat runs in the C locale
+# because %F prints a translated file type ("Verzeichnis") where the
+# coreutils on PATH have translations. Call it as make reads the
 # makefile and not from a recipe, because the clean targets remove files
 # beneath PROJECT_TMPDIR and depend on no recipe that could hold the check.
 define ensure_private_dir =
 $(if $(shell $(_mkdir) -m 0700 $(1) 2>/dev/null; \
-    [[ "$$($(_stat) --format=%F:%u:%a $(1) 2>/dev/null)" =~ ^directory:$(_uid):[0-7]?700$$ ]] && echo ok),, \
+    [[ "$$(LC_ALL=C $(_stat) --format=%F:%u:%a $(1) 2>/dev/null)" =~ ^directory:$(_uid):[0-7]?700$$ ]] && echo ok),, \
   $(error Could not use '$(1)' to hold build files. It must be a directory that you own, that is not a symlink, and that has mode 0700. Remove it, or have its owner remove it, and build again))
 endef
 
