@@ -1824,6 +1824,7 @@ dependencies = [
  "toml",
  "toml_edit 0.23.9",
  "tracing",
+ "tracing-indicatif",
  "tracing-subscriber",
  "url",
  "url-escape",
