@@ -237,8 +237,8 @@ fn floxmeta_local_git_options() -> GitCommandOptions {
 ///   to allow cloning and fetching from different FloxHub hosts per user.
 ///   The FloxHub host is derived from the FloxHub url in the environment pointer.
 /// * Set authentication with the credential of `flox`,
-///   which fails unless `floxhub_git_url`
-///   is the git endpoint of the FloxHub that `flox` is configured for.
+///   which fails for a `floxhub_git_url`
+///   that [GitCommandOptionsExt::authenticate] refuses.
 pub fn floxmeta_git_options(
     flox: &Flox,
     floxhub_git_url: &Url,
