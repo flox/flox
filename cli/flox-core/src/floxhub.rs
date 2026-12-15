@@ -14,6 +14,14 @@ use url::Url;
 pub static DEFAULT_FLOXHUB_URL: LazyLock<Url> =
     LazyLock::new(|| Url::parse("https://hub.flox.dev").unwrap());
 
+/// The FloxHub that Flox hosts for the public, at `https://hub.flox.dev`.
+///
+/// Fixed in every build, unlike [`DEFAULT_FLOXHUB_URL`], which an on-premise
+/// build may recompile to its own FloxHub.
+pub static PUBLIC_FLOXHUB: LazyLock<Floxhub> = LazyLock::new(|| {
+    Floxhub::new(Url::parse("https://hub.flox.dev").unwrap(), None, None).unwrap()
+});
+
 /// How to derive one FloxHub component URL (git, API, ...) from the base URL.
 ///
 /// FloxHub runs in two topologies, and every component URL is derived from the

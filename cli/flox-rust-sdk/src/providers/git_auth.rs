@@ -1,3 +1,4 @@
+use flox_core::floxhub::PUBLIC_FLOXHUB;
 use floxhub_client::CredentialKind;
 use floxhub_client::auth::Credential;
 use thiserror::Error;
@@ -24,8 +25,8 @@ pub trait GitCommandOptionsExt {
     /// Apply the credential of `flox` to git requests for `git_url`.
     ///
     /// `git_url` must be the git endpoint of the FloxHub that `flox` is
-    /// configured for. Any other `git_url` is an error in every
-    /// authentication mode and leaves the options unchanged.
+    /// configured for, or of [`PUBLIC_FLOXHUB`]. Any other `git_url` is an
+    /// error in every authentication mode and leaves the options unchanged.
     /// Bearer credentials use an inline helper. Kerberos delegates to git's
     /// native ccache support via `http.emptyAuth`.
     fn authenticate(&mut self, flox: &Flox, git_url: &Url) -> Result<(), GitAuthError>;
@@ -40,8 +41,16 @@ impl GitCommandOptionsExt for GitCommandOptions {
         // Compare whole URLs: a FloxHub can be served under a path prefix on
         // a host it shares with other applications, so a matching origin
         // does not identify it.
+        //
+        // The public FloxHub is allowed under any configuration, and receives
+        // the invocation's credential whichever FloxHub issued it. A machine
+        // that hosts an on-premise FloxHub depends on this: its services run
+        // from an environment on the public FloxHub, with a token for the
+        // public FloxHub in the environment variable, while the machine's
+        // `flox.toml` can name the on-premise FloxHub. Staging and preview
+        // FloxHubs are not included.
         let configured_git_url = flox.floxhub.git_url();
-        if git_url != configured_git_url {
+        if git_url != configured_git_url && git_url != PUBLIC_FLOXHUB.git_url() {
             return Err(GitAuthError::NotConfiguredFloxhub {
                 requested_git_url: git_url.to_string(),
                 configured_floxhub_url: flox.floxhub.base_url().to_string(),
@@ -362,6 +371,29 @@ mod tests {
     }
 
     #[test]
+    fn public_floxhub_is_accepted_when_another_floxhub_is_configured() {
+        let configured = Url::parse("https://floxhub.example.invalid/git").unwrap();
+        let public_git_url = PUBLIC_FLOXHUB.git_url();
+        let auth = AuthContext::from_access_token(floxhub_client::AccessToken::new(
+            "flox_pat_secret".to_string(),
+        ));
+        let mut options = GitCommandOptions::default();
+
+        let mut expected = GitCommandOptions::default();
+        expected.add_env_var(FLOXHUB_TOKEN_ENV_VAR, "flox_pat_secret");
+        expected.add_config_flag(
+            &format!("credential.{public_git_url}.helper"),
+            format!(
+                r#"!f(){{ echo "username=oauth"; echo "password=${FLOXHUB_TOKEN_ENV_VAR}"; }}; f"#
+            ),
+        );
+
+        let (flox, _tempdir) = flox_configured_for(configured, auth);
+        options.authenticate(&flox, public_git_url).unwrap();
+        assert_eq!(options, expected);
+    }
+
+    #[test]
     fn git_urls_other_than_the_configured_endpoint_are_refused() {
         let configured = Url::parse("https://shared.example.invalid/floxhub/git").unwrap();
         let jwt = AuthContext::from_auth0_token(Some(create_test_token("testuser")));
@@ -375,7 +407,8 @@ mod tests {
             // Same origin as the configured endpoint, outside its path.
             (pat, "https://shared.example.invalid/other/git"),
             (kerberos, "https://other.example.invalid/floxhub/git"),
-            (logged_out, "https://other.example.invalid/floxhub/git"),
+            // Hosted like the public FloxHub, but a preview deployment.
+            (logged_out, "https://api.preview.flox.dev/git"),
         ] {
             let requested = Url::parse(requested).unwrap();
             let (flox, _tempdir) = flox_configured_for(configured.clone(), auth);
