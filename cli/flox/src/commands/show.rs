@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::fmt::{Display, Formatter};
 use std::io::Write;
 
 use anyhow::{Result, bail};
@@ -7,13 +6,7 @@ use bpaf::Bpaf;
 use flox_manifest::raw::DEFAULT_SYSTEMS_STR;
 use flox_rust_sdk::data::System;
 use flox_rust_sdk::flox::Flox;
-use floxhub_client::{
-    BuildCoordinate,
-    CatalogClientTrait,
-    DeprecationInfo,
-    PackageBuild,
-    VersionsError,
-};
+use floxhub_client::{CatalogClientTrait, DeprecationInfo, PackageBuild, VersionsError};
 use itertools::Itertools;
 use serde::Serialize;
 use tracing::instrument;
@@ -21,6 +14,7 @@ use url::Url;
 
 use crate::subcommand_metric;
 use crate::utils::deprecation::deprecation_notice;
+use crate::utils::floxhub_build::{CoordinateLine, package_page_url};
 use crate::utils::message;
 use crate::utils::search::DEFAULT_DESCRIPTION;
 use crate::utils::table::{table_string, table_writer};
@@ -180,7 +174,11 @@ fn render_show_catalog(
     writeln!(
         writer,
         "FloxHub: {}",
-        package_page_url(floxhub_base_url, first_pkg)?
+        package_page_url(
+            floxhub_base_url,
+            first_pkg.catalog.as_deref(),
+            &first_pkg.attr_path
+        )?
     )?;
 
     // Print License
@@ -239,34 +237,6 @@ fn render_show_catalog(
     Ok(())
 }
 
-/// One line of the `Builds:` block: a build and the systems it was built for.
-#[derive(Debug)]
-struct CoordinateLine {
-    coordinate: BuildCoordinate,
-    source_is_base_catalog: bool,
-    systems: Vec<String>,
-}
-
-/// Renders `<coordinate>\t<systems>`, used with [table_writer](tabwriter) to align the cells.
-impl Display for CoordinateLine {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        let BuildCoordinate {
-            src_rev_count,
-            catalog_inputs_index,
-            base_rev_count,
-        } = &self.coordinate;
-
-        let rendered_coordinate = if self.source_is_base_catalog {
-            base_rev_count.to_string()
-        } else {
-            format!("{src_rev_count}.{catalog_inputs_index}.{base_rev_count}")
-        };
-
-        let systems = self.systems.iter().sorted().join(", ");
-        write!(f, "{rendered_coordinate}\t{systems}")
-    }
-}
-
 /// Collect the builds' coordinates, each with the systems built at it, as
 /// [CoordinateLine]s, newest first.
 fn group_systems_by_coordinate(builds: &[&PackageBuild]) -> Vec<CoordinateLine> {
@@ -293,22 +263,6 @@ fn group_systems_by_coordinate(builds: &[&PackageBuild]) -> Vec<CoordinateLine> 
         .sorted_by(|(a, _), (b, _)| b.cmp(a))
         .map(|(_, line)| line)
         .collect()
-}
-
-/// The package's page on FloxHub, which lists the base catalog as `base`.
-fn package_page_url(floxhub_base_url: &Url, pkg: &PackageBuild) -> Result<Url> {
-    let catalog = match pkg.catalog.as_deref() {
-        None | Some("nixpkgs") => "base",
-        Some(catalog) => catalog,
-    };
-    let mut url = floxhub_base_url.clone();
-    url.path_segments_mut()
-        .map_err(|()| anyhow::anyhow!("FloxHub URL '{floxhub_base_url}' cannot be a base"))?
-        .pop_if_empty()
-        .push("packages")
-        .push(catalog)
-        .extend(pkg.attr_path.split('/'));
-    Ok(url)
 }
 
 /// One line of the "Other versions" list.
@@ -385,6 +339,7 @@ mod test {
     use flox_rust_sdk::providers::catalog::test_helpers::auto_recording_catalog_client;
     use floxhub_client::client::test_helpers::client_config;
     use floxhub_client::{
+        BuildCoordinate,
         DeprecationKind,
         FloxhubClient,
         PackageOutput,
@@ -814,15 +769,21 @@ mod test {
         let libfoo = mock_custom_pkg("2.4.0", "x86_64-linux", (42, 2, 1078696));
 
         assert_eq!(
-            package_page_url(&floxhub_url(), &jq).unwrap().as_str(),
+            package_page_url(&floxhub_url(), jq.catalog.as_deref(), &jq.attr_path)
+                .unwrap()
+                .as_str(),
             "https://hub.flox.dev/packages/base/jq"
         );
         assert_eq!(
-            package_page_url(&floxhub_url(), &libfoo).unwrap().as_str(),
+            package_page_url(&floxhub_url(), libfoo.catalog.as_deref(), &libfoo.attr_path)
+                .unwrap()
+                .as_str(),
             "https://hub.flox.dev/packages/myorg/libfoo"
         );
         assert_eq!(
-            package_page_url(&on_prem, &libfoo).unwrap().as_str(),
+            package_page_url(&on_prem, libfoo.catalog.as_deref(), &libfoo.attr_path)
+                .unwrap()
+                .as_str(),
             "https://floxhub.example.com/hub/packages/myorg/libfoo"
         );
     }
