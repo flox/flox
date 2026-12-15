@@ -2156,6 +2156,50 @@ mod tests {
         assert!(!dir.exists());
     }
 
+    /// A pure build reads its source only through the tarball's contents, so
+    /// the path of the tarball under `$TMPDIR` must stay out of the
+    /// derivation. The build cache is off because a new cache is stamped
+    /// with the time it was created and would change the path on its own.
+    #[test]
+    fn build_sandbox_pure_store_path_is_independent_of_tmpdir() {
+        let package_name = String::from("foo");
+
+        let manifest = formatdoc! {r#"
+            version = 1
+
+            [build.{package_name}]
+            sandbox = "pure"
+            command = '''
+                mkdir -p $out/bin
+                echo hello > $out/bin/foo
+            '''
+        "#};
+
+        let (flox, _temp_dir_handle) = flox_instance();
+        let mut env = new_path_environment(&flox, &manifest);
+        let env_path = env.parent_path().unwrap();
+
+        let _git = GitCommandProvider::init(&env_path, false).unwrap();
+
+        let tmpdir_a = flox.temp_dir.join("tmpdir-a");
+        let tmpdir_b = flox.temp_dir.join("tmpdir-b");
+        fs::create_dir(&tmpdir_a).unwrap();
+        fs::create_dir(&tmpdir_b).unwrap();
+
+        temp_env::with_var("TMPDIR", Some(&tmpdir_a), || {
+            assert_build_status(&flox, &mut env, &package_name, Some(false), true)
+        });
+        let store_path_a = result_dir(&env_path, &package_name).read_link().unwrap();
+        fs::remove_file(result_dir(&env_path, &package_name)).unwrap();
+
+        temp_env::with_var("TMPDIR", Some(&tmpdir_b), || {
+            assert_build_status(&flox, &mut env, &package_name, Some(false), true)
+        });
+        let store_path_b = result_dir(&env_path, &package_name).read_link().unwrap();
+
+        assert_eq!(store_path_a, store_path_b);
+    }
+
     #[test]
     fn build_sandbox_off_as_default() {
         let package_name = String::from("foo");

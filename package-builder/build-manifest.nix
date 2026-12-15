@@ -78,7 +78,6 @@ pkgs.runCommand name
       buildInputs # required to include build wrapper environment in NIX_LDFLAGS
       flox-env-package # required to bring in all dependencies
       develop-copy-env-package # shallow copy with no dependencies
-      srcTarball
       buildDepInputs
       pname
       version
