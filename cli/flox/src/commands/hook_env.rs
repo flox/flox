@@ -327,20 +327,31 @@ impl HookEnv {
         // tracked-state lists the planner produced.
         let mut auto_activated = plan.auto_activated.clone();
         let mut suppressed = plan.suppressed.clone();
+        let mut write_failed = false;
         for path in &ctx.discovered {
             if plan.activate.contains(path) {
                 write_activate_command(self.shell, path, &mut writer)?;
             } else if plan.prompt.contains(path) {
                 match consent {
                     AutoActivateConsent::Allow => {
-                        write_auto_activation_preference(
+                        // A failed write is reported and the directory
+                        // suppressed, rather than aborting the hook after
+                        // earlier directories were already activated.
+                        if let Err(err) = write_auto_activation_preference(
                             &config.flox.config_dir,
                             path,
                             AutoActivationPreference::Allow,
-                        )?;
-                        write_activate_command(self.shell, path, &mut writer)?;
-                        if !auto_activated.contains(path) {
-                            auto_activated.push(path.clone());
+                        ) {
+                            message::error(format!("{err:#}"));
+                            write_failed = true;
+                            if !suppressed.contains(path) {
+                                suppressed.push(path.clone());
+                            }
+                        } else {
+                            write_activate_command(self.shell, path, &mut writer)?;
+                            if !auto_activated.contains(path) {
+                                auto_activated.push(path.clone());
+                            }
                         }
                     },
                     // Deny: remember the refusal by persisting `Deny` to config,
@@ -348,11 +359,17 @@ impl HookEnv {
                     // The user-facing note is emitted once after the
                     // loop, not per environment.
                     AutoActivateConsent::Deny => {
-                        write_auto_activation_preference(
+                        if let Err(err) = write_auto_activation_preference(
                             &config.flox.config_dir,
                             path,
                             AutoActivationPreference::Deny,
-                        )?;
+                        ) {
+                            message::error(format!("{err:#}"));
+                            write_failed = true;
+                            if !suppressed.contains(path) {
+                                suppressed.push(path.clone());
+                            }
+                        }
                     },
                     // Skip: suppress for this shell so the hook stops asking
                     // while the shell stays within the directory. Leaving clears
@@ -428,6 +445,7 @@ impl HookEnv {
                     You will be asked again in a new shell or when you re-enter the directory.
                     Run 'flox activate deny --dir <PATH>' to stop being asked."
                 }),
+                AutoActivateConsent::Deny if write_failed => {},
                 AutoActivateConsent::Deny => message::info(formatdoc! {"
                     Disabled auto-activation for {environments}.
                     Run 'flox activate allow --dir <PATH>' to re-enable."
