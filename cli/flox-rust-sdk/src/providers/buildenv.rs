@@ -1,8 +1,9 @@
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::fmt::Display;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::LazyLock;
 use std::thread::ScopedJoinHandle;
 use std::{env, fmt};
@@ -29,10 +30,12 @@ use rsevents_extra::Semaphore;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tracing::{Span, debug, info_span, instrument, trace, warn};
+use tracing_indicatif::span_ext::IndicatifSpanExt;
 use url::Url;
 
 use super::nix::nix_base_command;
 use super::nix_auth::{AuthError, AuthProvider};
+use super::nix_progress::DownloadProgress;
 use super::vars_order;
 use crate::data::System;
 use crate::models::nix_plugins::NIX_PLUGINS;
@@ -359,6 +362,42 @@ fn base_command() -> Command {
     nix_build_command.arg("--print-build-logs");
 
     nix_build_command
+}
+
+/// Run a `nix` command that substitutes store paths and show how much has
+/// been downloaded as the message of `span`'s spinner.
+///
+/// `cmd` must log with `--log-format internal-json`.
+/// Returns the exit status and the human readable part of stderr.
+fn run_with_download_progress(
+    cmd: &mut Command,
+    span: &Span,
+) -> Result<(ExitStatus, String), BuildEnvError> {
+    let mut child = cmd
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(BuildEnvError::CallNixBuild)?;
+    let stderr_pipe = child.stderr.take().expect("stderr is piped");
+
+    let mut progress = DownloadProgress::default();
+    let mut shown = None;
+    let mut stderr = String::new();
+    for line in BufReader::new(stderr_pipe).lines() {
+        let line = line.map_err(BuildEnvError::CallNixBuild)?;
+        if let Some(text) = progress.ingest(&line) {
+            stderr.push_str(&text);
+            stderr.push('\n');
+        }
+        let summary = progress.summary();
+        if shown.as_ref() != Some(&summary) {
+            span.pb_set_message(&summary.to_string());
+            shown = Some(summary);
+        }
+    }
+
+    let status = child.wait().map_err(BuildEnvError::CallNixBuild)?;
+    Ok((status, stderr))
 }
 
 /// Fetch the given store paths via `nix build`, downloading from configured
@@ -898,22 +937,28 @@ where
         cmd.arg("build")
             .arg("--no-link")
             .arg("--keep-going")
+            .args(["--log-format", "internal-json"])
             .arg("--")
             .args(&missing);
 
         // Acquire one semaphore slot for the batch subprocess, consistent with
         // the per-package helpers. The slot is released before the per-package
         // fallback below so fallback calls can each acquire their own slot.
-        let output = {
+        let (status, stderr) = {
             let _guard = semaphore.wait();
-            cmd.output().map_err(BuildEnvError::CallNixBuild)?
+            let download_span = info_span!(
+                parent: span.clone(),
+                "substitute packages",
+                progress = "Downloading packages"
+            );
+            download_span.in_scope(|| run_with_download_progress(&mut cmd, &download_span))?
         };
-        if output.status.success() {
+        if status.success() {
             return Ok(());
         }
 
         debug!(
-            stderr = %String::from_utf8_lossy(&output.stderr),
+            %stderr,
             "batch substitution partially failed, falling back to per-package for error reporting"
         );
 

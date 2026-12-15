@@ -9,6 +9,7 @@ pub mod lock_manifest;
 pub mod manifest_init;
 pub mod nix;
 pub mod nix_auth;
+pub mod nix_progress;
 pub mod publish;
 pub mod services;
 pub mod upgrade_checks;
