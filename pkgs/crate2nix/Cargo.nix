@@ -6323,6 +6323,10 @@ rec {
             packageId = "tracing";
           }
           {
+            name = "tracing-indicatif";
+            packageId = "tracing-indicatif";
+          }
+          {
             name = "tracing-subscriber";
             packageId = "tracing-subscriber";
             optional = true;
