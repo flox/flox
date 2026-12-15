@@ -130,6 +130,8 @@ pub enum FloxhubClientError {
     APIError(APIError<api_types::ErrorResponse>),
     #[error("{}", .0)]
     StabilityError(String),
+    #[error("FloxHub returned an incomplete answer for this already published build.")]
+    IncompleteAlreadyPublished,
     #[error("{}", .0)]
     Other(String),
 }

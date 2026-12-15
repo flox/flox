@@ -9,6 +9,7 @@ use flox_manifest::parsed::latest::BuildSandbox;
 use floxhub_client::{
     BaseCatalogUrl,
     BaseCatalogUrlError,
+    BuildCoordinate,
     BuildType,
     CatalogClientTrait,
     CatalogFlakeFetcher,
@@ -161,7 +162,7 @@ impl LineageOverride {
 }
 
 /// Publish outcome that lets the command show warnings before polling.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PublishOutcome {
     /// `true` when the caller should wait for an external publisher to
     /// confirm completion (Publisher mode); `false` when the CLI has
@@ -170,6 +171,11 @@ pub struct PublishOutcome {
     pub needs_publisher_wait: bool,
     /// Non-fatal server diagnostics to display before completion polling.
     pub warnings: Vec<PublishWarning>,
+    /// Identifies the build the server recorded, which may be one that was
+    /// already published.
+    pub build_coordinate: BuildCoordinate,
+    /// Whether the build's source is its base catalog.
+    pub source_is_base_catalog: bool,
 }
 
 /// The `Publish` trait describes the high level behavior of publishing a package to a catalog.
@@ -853,6 +859,8 @@ where
         Ok(PublishOutcome {
             needs_publisher_wait,
             warnings: receipt.warnings,
+            build_coordinate: receipt.build_coordinate,
+            source_is_base_catalog: receipt.source_is_base_catalog,
         })
     }
 
@@ -1686,14 +1694,26 @@ pub mod tests {
             "locked_base_catalog_url": "https://github.com/flox/nixpkgs?rev=abc123"
         }))
         .unwrap();
+        let coordinate = serde_json::json!({
+            "src_rev_count": 42,
+            "catalog_inputs_index": 2,
+            "base_rev_count": 1078696
+        });
         let response_body = if warn_on_success {
-            serde_json::json!({"warnings": [{
-                "code": "input_lineage_changed",
-                "input": "dependency",
-                "message": INPUT_LINEAGE_WARNING
-            }]})
+            serde_json::json!({
+                "warnings": [{
+                    "code": "input_lineage_changed",
+                    "input": "dependency",
+                    "message": INPUT_LINEAGE_WARNING
+                }],
+                "build_coordinate": coordinate,
+                "source_is_base_catalog": false
+            })
         } else {
-            serde_json::json!({})
+            serde_json::json!({
+                "build_coordinate": coordinate,
+                "source_is_base_catalog": false
+            })
         };
         // Spelled out rather than taken from `LineageOverride::apply`, so a
         // regression there shows up as an unmatched request.

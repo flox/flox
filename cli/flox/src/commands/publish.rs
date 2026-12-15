@@ -28,6 +28,8 @@ use flox_rust_sdk::providers::publish::{
     check_package_metadata,
 };
 use floxhub_client::{
+    AlreadyPublishedBuild,
+    BuildCoordinate,
     CatalogClientTrait,
     CatalogFlakeFetcher,
     CheckBuildQuery,
@@ -46,6 +48,7 @@ use nef_lock_catalog::{
     scan_package,
 };
 use tracing::{Instrument, debug, info_span, instrument, warn};
+use url::Url;
 
 use super::{DirEnvironmentSelect, dir_environment_select};
 use crate::commands::build::{
@@ -67,6 +70,7 @@ use crate::utils::catalog_lock::BuildLockGuard;
 use crate::utils::dialog::{Confirm, Dialog};
 use crate::utils::errors::display_chain;
 use crate::utils::events::env_detail_from_concrete;
+use crate::utils::floxhub_build::{build_page_url, short_label};
 use crate::utils::message;
 use crate::{environment_subcommand_metric, subcommand_metric};
 
@@ -76,6 +80,33 @@ const PUBLISH_COMPLETION_TIMEOUT_MILLIS: u64 = 30 * 60 * 1_000; // 30 min
 fn emit_publish_warnings(outcome: &PublishOutcome, mut emit: impl FnMut(&str)) {
     for warning in &outcome.warnings {
         emit(&format!("{}: {}", warning.input, warning.message));
+    }
+}
+
+/// The build a publish recorded, as the line naming it and the link to its
+/// page on FloxHub. The line is printed alone when the link cannot be built.
+fn published_build_summary(
+    floxhub_base_url: &Url,
+    catalog_name: &str,
+    package_name: &str,
+    version: Option<&str>,
+    coordinate: &BuildCoordinate,
+    source_is_base_catalog: bool,
+) -> String {
+    let version = version.map_or_else(String::new, |version| format!("@{version}"));
+    let label = short_label(coordinate, source_is_base_catalog);
+    let line = format!("{catalog_name}/{package_name}{version} (build {label})");
+    match build_page_url(
+        floxhub_base_url,
+        Some(catalog_name),
+        package_name,
+        coordinate,
+    ) {
+        Ok(link) => format!("{line}\n{link}"),
+        Err(err) => {
+            warn!(error = %err, "could not build the FloxHub link for the published build");
+            line
+        },
     }
 }
 
@@ -184,22 +215,51 @@ enum Preflight {
     /// The server confirmed this exact build (by closure identity) was
     /// already published. The caller should display provenance and skip the
     /// upload.
-    AlreadyPublished(CheckBuildResponse),
+    AlreadyPublished(AlreadyPublishedBuild),
     /// The build is new; proceed with the publish.
     New,
 }
 
 /// Classify a check-build response. A lineage change wins over a
 /// duplicate: replacing the registration still needs a publish.
-fn preflight(response: CheckBuildResponse) -> Preflight {
-    match response {
+fn preflight(response: CheckBuildResponse) -> Result<Preflight, FloxhubClientError> {
+    Ok(match response {
         CheckBuildResponse {
             lineage_changed: true,
             registered_source: Some(registered),
             ..
         } => Preflight::LineageChanged(registered),
-        response if response.already_published => Preflight::AlreadyPublished(response),
+        response if response.already_published => {
+            Preflight::AlreadyPublished(AlreadyPublishedBuild::try_from(response)?)
+        },
         _ => Preflight::New,
+    })
+}
+
+/// The "already published" message for a preflight hit: the build's identity
+/// and link, then when and from which revision it was published.
+fn already_published_message(
+    floxhub_base_url: &Url,
+    catalog_name: &str,
+    package_name: &str,
+    build: &AlreadyPublishedBuild,
+) -> String {
+    let summary = published_build_summary(
+        floxhub_base_url,
+        catalog_name,
+        package_name,
+        build.version.as_deref(),
+        &build.build_coordinate,
+        build.source_is_base_catalog,
+    );
+    formatdoc! {"
+        Package already published.
+
+        {summary}
+        Published {published_at} from {source_rev}
+        ",
+        published_at = build.published_at,
+        source_rev = build.source_rev,
     }
 }
 
@@ -215,7 +275,9 @@ async fn run_preflight(
     client: &impl CatalogClientTrait,
     query: CheckBuildQuery<'_>,
     requested_source: &str,
+    floxhub_base_url: &Url,
 ) -> Result<Option<LineageOverride>, PublishError> {
+    let (catalog_name, package_name) = (query.catalog_name, query.package_name);
     let response = match client.check_build_already_recorded(query).await {
         Ok(response) => response,
         Err(e) => {
@@ -227,7 +289,7 @@ async fn run_preflight(
             return Ok(Some(LineageOverride::Refuse));
         },
     };
-    match preflight(response) {
+    match preflight(response).map_err(PublishError::CatalogError)? {
         Preflight::LineageChanged(registered) => {
             let registered_display = display_source(&registered.url, registered.ref_.as_deref());
             if !Dialog::can_prompt() {
@@ -241,18 +303,13 @@ async fn run_preflight(
             prompt_lineage_change(&registered_display, requested_source).await?;
             Ok(Some(LineageOverride::Expected(registered)))
         },
-        Preflight::AlreadyPublished(resp) => {
-            message::updated(formatdoc! {"
-                Package already published.
-
-                Originally published: {date}
-                Source revision: {rev}
-                ",
-                date = resp
-                    .published_at
-                    .map_or_else(|| "unknown".to_string(), |d| d.to_string()),
-                rev = resp.source_rev.unwrap_or_else(|| "unknown".to_string()),
-            });
+        Preflight::AlreadyPublished(build) => {
+            message::updated(already_published_message(
+                floxhub_base_url,
+                catalog_name,
+                package_name,
+                &build,
+            ));
             Ok(None)
         },
         Preflight::New => Ok(Some(LineageOverride::Refuse)),
@@ -620,9 +677,14 @@ impl Publish {
             let build_repo_meta = &publish_provider.env_metadata.build_repo_meta;
             let requested_source =
                 display_source(build_repo_meta.url.as_str(), Some(&build_repo_meta.ref_));
-            match run_preflight(&flox.floxhub_client, query, &requested_source)
-                .await
-                .map_err(publish_failure)?
+            match run_preflight(
+                &flox.floxhub_client,
+                query,
+                &requested_source,
+                flox.floxhub.base_url(),
+            )
+            .await
+            .map_err(publish_failure)?
             {
                 Some(confirmed) => lineage_override = confirmed,
                 None => return Ok(()),
@@ -693,8 +755,21 @@ impl Publish {
             },
         )
         .await?;
+        let summary = published_build_summary(
+            flox.floxhub.base_url(),
+            &catalog_name,
+            publish_provider.package_metadata.package.name().as_ref(),
+            build_metadata.version.as_deref(),
+            &outcome.build_coordinate,
+            outcome.source_is_base_catalog,
+        );
+        // Re-publishes are checked during the preflight. Two identical
+        // publishes racing past it are idempotent and are both reported as
+        // success.
         message::updated(formatdoc! {"
             Package published successfully.
+
+            {summary}
 
             Use 'flox install {catalog_name}/{package}' to install it.
             ", package = &publish_provider.package_metadata.package,});
@@ -713,6 +788,90 @@ mod tests {
     use super::*;
     use crate::utils::catalog_lock::test_helpers::build_lock_guard_from_parts;
 
+    fn coordinate() -> BuildCoordinate {
+        BuildCoordinate {
+            src_rev_count: 42,
+            catalog_inputs_index: 2,
+            base_rev_count: 1078696,
+        }
+    }
+
+    fn outcome_without_warnings() -> PublishOutcome {
+        PublishOutcome {
+            needs_publisher_wait: false,
+            warnings: Vec::new(),
+            build_coordinate: coordinate(),
+            source_is_base_catalog: false,
+        }
+    }
+
+    fn floxhub_url() -> Url {
+        Url::parse("https://hub.flox.dev").unwrap()
+    }
+
+    /// The line names the build by its short label, and the link by the full
+    /// coordinate whatever the label shows. A base URL that cannot carry a
+    /// path leaves the line alone.
+    #[test]
+    fn published_build_summary_names_the_build_and_links_to_it() {
+        let on_prem = Url::parse("https://floxhub.example.com/hub/").unwrap();
+        let no_path = Url::parse("mailto:hub@example.com").unwrap();
+        let summaries = [
+            (&floxhub_url(), Some("2.4.0"), false),
+            (&on_prem, Some("2.4.0"), true),
+            (&floxhub_url(), None, false),
+            (&no_path, Some("2.4.0"), false),
+        ]
+        .map(|(base_url, version, source_is_base_catalog)| {
+            published_build_summary(
+                base_url,
+                "myorg",
+                "libfoo",
+                version,
+                &coordinate(),
+                source_is_base_catalog,
+            )
+        });
+        assert_eq!(summaries, [
+            "myorg/libfoo@2.4.0 (build 42.2.1078696)\n\
+             https://hub.flox.dev/packages/myorg/libfoo/build/42.2.1078696",
+            "myorg/libfoo@2.4.0 (build 1078696)\n\
+             https://floxhub.example.com/hub/packages/myorg/libfoo/build/42.2.1078696",
+            "myorg/libfoo (build 42.2.1078696)\n\
+             https://hub.flox.dev/packages/myorg/libfoo/build/42.2.1078696",
+            "myorg/libfoo@2.4.0 (build 42.2.1078696)",
+        ]);
+    }
+
+    #[test]
+    fn already_published_message_names_the_build_and_its_provenance() {
+        let build = AlreadyPublishedBuild::try_from(make_hit()).unwrap();
+        assert_eq!(
+            already_published_message(&floxhub_url(), "myorg", "libfoo", &build),
+            indoc! {"
+                Package already published.
+
+                myorg/libfoo@2.4.0 (build 42.2.1078696)
+                https://hub.flox.dev/packages/myorg/libfoo/build/42.2.1078696
+                Published 2024-01-01 00:00:00 UTC from deadbeef
+            "}
+        );
+    }
+
+    /// A hit always names its build, so one that does not is refused
+    /// rather than printed with gaps.
+    #[test]
+    fn preflight_refuses_a_hit_without_its_build() {
+        let hit = CheckBuildResponse {
+            build_coordinate: None,
+            ..make_hit()
+        };
+        assert!(matches!(
+            preflight(hit),
+            Err(FloxhubClientError::IncompleteAlreadyPublished)
+        ));
+    }
+
     #[test]
     fn accepted_publish_displays_advisory_input_warning() {
         let outcome = PublishOutcome {
@@ -722,6 +881,7 @@ mod tests {
                 input: "dependency".to_owned(),
                 message: "dependency moved to a newer source lineage".to_owned(),
             }],
+            ..outcome_without_warnings()
         };
         let mut displayed = Vec::new();
         emit_publish_warnings(&outcome, |message| displayed.push(message.to_owned()));
@@ -739,6 +899,7 @@ mod tests {
                 input: "dependency".to_owned(),
                 message: "dependency moved to a newer source lineage".to_owned(),
             }],
+            ..outcome_without_warnings()
         };
         let mut displayed = Vec::new();
         let err = finish_accepted_publish(
@@ -937,6 +1098,21 @@ mod tests {
             registered_source,
             source_rev: None,
             source_rev_date: None,
+            build_coordinate: None,
+            source_is_base_catalog: None,
+            version: None,
+        }
+    }
+
+    /// A check-build hit with every field the server sets on one.
+    fn make_hit() -> CheckBuildResponse {
+        CheckBuildResponse {
+            build_coordinate: Some(coordinate()),
+            source_is_base_catalog: Some(false),
+            version: Some("2.4.0".to_string()),
+            source_rev: Some("deadbeef".to_string()),
+            published_at: Some("2024-01-01T00:00:00Z".parse().unwrap()),
+            ..make_check_response(true, None, false)
         }
     }
 
@@ -973,11 +1149,7 @@ mod tests {
                 serde_json::to_value(make_check_response(false, None, true)).unwrap(),
                 Ok(Some(LineageOverride::Refuse)),
             ),
-            (
-                200,
-                serde_json::to_value(make_check_response(true, None, false)).unwrap(),
-                Ok(None),
-            ),
+            (200, serde_json::to_value(make_hit()).unwrap(), Ok(None)),
             (
                 200,
                 serde_json::to_value(make_check_response(false, None, false)).unwrap(),
@@ -1010,7 +1182,7 @@ mod tests {
                 dot_flox_dir: ".flox",
             };
 
-            let result = run_preflight(&client, query, requested_source)
+            let result = run_preflight(&client, query, requested_source, &floxhub_url())
                 .await
                 .map_err(|err| match err {
                     PublishError::CatalogError(FloxhubClientError::SourceLineageChange(change)) => {
