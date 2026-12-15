@@ -29,30 +29,28 @@
     {
       "attr_path": "clang",
       "broken": false,
-      "derivation": "/nix/store/zaj66mn84wm198yq1xhvq2fikd8s62c1-clang-wrapper-21.1.8.drv",
+      "derivation": "/nix/store/m6r9fc9xrz5q0bw8bcnk3v30gz8xh0xb-clang-wrapper-21.1.8.drv",
       "description": "C language family frontend for LLVM (wrapper script)",
       "install_id": "clang",
       "license": "[ NCSA, [ Apache-2.0 LLVM-exception ] ]",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
       "name": "clang-wrapper-21.1.8",
       "pname": "clang",
-      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
-      "rev_count": 1133805,
-      "rev_date": "2026-12-01T01:18:00Z",
-      "scrape_date": "2026-12-03T05:47:49.934073Z",
+      "rev": "39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
+      "rev_count": 1142255,
+      "rev_date": "2026-12-13T19:11:57Z",
+      "scrape_date": "2026-12-16T05:53:39.384142Z",
       "stabilities": [
-        "staging",
         "unstable"
       ],
       "unfree": false,
       "version": "21.1.8",
       "outputs_to_install": [
         "out",
-        "out",
         "out"
       ],
       "outputs": {
-        "out": "/nix/store/vca87x7l8ga68dl6zh8ig6y1s84hlgdq-clang-wrapper-21.1.8"
+        "out": "/nix/store/d5z60i2kw1m1ma3ky1n8vd2gvv1bkaxw-clang-wrapper-21.1.8"
       },
       "system": "aarch64-darwin",
       "group": "toplevel",
@@ -61,19 +59,18 @@
     {
       "attr_path": "gcc",
       "broken": false,
-      "derivation": "/nix/store/9qimvp62lrrwhcqmi5lwwqaqrqk4a4wa-gcc-wrapper-16.2.0.drv",
+      "derivation": "/nix/store/kscs9zdjmc4gb69fcc44b83lpbc5gjyq-gcc-wrapper-16.2.0.drv",
       "description": "GNU Compiler Collection, version 16.2.0 (wrapper script)",
       "install_id": "gcc",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
       "name": "gcc-wrapper-16.2.0",
       "pname": "gcc",
-      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
-      "rev_count": 1133805,
-      "rev_date": "2026-12-01T01:18:00Z",
-      "scrape_date": "2026-12-03T06:15:07.196285Z",
+      "rev": "39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
+      "rev_count": 1142255,
+      "rev_date": "2026-12-13T19:11:57Z",
+      "scrape_date": "2026-12-16T06:22:01.748738Z",
       "stabilities": [
-        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -81,13 +78,12 @@
       "outputs_to_install": [
         "man",
         "out",
-        "out",
         "out"
       ],
       "outputs": {
-        "info": "/nix/store/a90hkk0w50kvbmjm2m6c6287j739q917-gcc-wrapper-16.2.0-info",
-        "man": "/nix/store/m0simpc0fis8v8clz4xlv76q1gh71mzd-gcc-wrapper-16.2.0-man",
-        "out": "/nix/store/2ga8y6mc459zx4n7khd21r2yazlrxzzx-gcc-wrapper-16.2.0"
+        "info": "/nix/store/j3dz31r7y3iar94l9wb335yc00sdmf26-gcc-wrapper-16.2.0-info",
+        "man": "/nix/store/dyy7sx6v2f1cq5cda7f0c09p61k2cnh4-gcc-wrapper-16.2.0-man",
+        "out": "/nix/store/wks7h8mxdjc96avlgcl0vp1ydd2sib8r-gcc-wrapper-16.2.0"
       },
       "system": "aarch64-linux",
       "group": "toplevel",
@@ -96,35 +92,31 @@
     {
       "attr_path": "gcc",
       "broken": false,
-      "derivation": "/nix/store/8psyrzl22i7faxz8bpi112wmxg3658ny-gcc-wrapper-16.2.0.drv",
+      "derivation": "/nix/store/nb0rr1kxdhjsjmalnj5sabzqkwk6fiq9-gcc-wrapper-16.2.0.drv",
       "description": "GNU Compiler Collection, version 16.2.0 (wrapper script)",
       "install_id": "gcc",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
       "name": "gcc-wrapper-16.2.0",
       "pname": "gcc",
-      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
-      "rev_count": 1133805,
-      "rev_date": "2026-12-01T01:18:00Z",
-      "scrape_date": "2026-12-03T06:43:40.134930Z",
+      "rev": "39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
+      "rev_count": 1142255,
+      "rev_date": "2026-12-13T19:11:57Z",
+      "scrape_date": "2026-12-16T06:52:50.557320Z",
       "stabilities": [
-        "staging",
         "unstable"
       ],
       "unfree": false,
       "version": "16.2.0",
       "outputs_to_install": [
         "man",
-        "man",
-        "out",
-        "out",
         "out",
         "out"
       ],
       "outputs": {
-        "info": "/nix/store/09w1fss40pfwzfpdjir0nci7nrfn3wd0-gcc-wrapper-16.2.0-info",
-        "man": "/nix/store/1lp3a9dq527nmn1qn6msbjxhf5fpflsv-gcc-wrapper-16.2.0-man",
-        "out": "/nix/store/ifybrwbk9v444cbc1nw2w40l7dfkxpjd-gcc-wrapper-16.2.0"
+        "info": "/nix/store/qgjn12ns6ijaa6235yswn94j9spjpnq9-gcc-wrapper-16.2.0-info",
+        "man": "/nix/store/9ajaryv0602cskpgsa061l9kgzyrkl1r-gcc-wrapper-16.2.0-man",
+        "out": "/nix/store/2kc8y3acq22x2s36q52haxkagvvkj8ag-gcc-wrapper-16.2.0"
       },
       "system": "x86_64-linux",
       "group": "toplevel",
@@ -133,19 +125,18 @@
     {
       "attr_path": "go",
       "broken": false,
-      "derivation": "/nix/store/fjig3i50qxzcivd4np9dp24q835nck18-go-1.27.4.drv",
+      "derivation": "/nix/store/a37fysvp4qp6xig4yw18fr2gb62hg7d3-go-1.27.4.drv",
       "description": "Go Programming language",
       "install_id": "go",
       "license": "BSD-3-Clause",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
       "name": "go-1.27.4",
       "pname": "go",
-      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
-      "rev_count": 1133805,
-      "rev_date": "2026-12-01T01:18:00Z",
-      "scrape_date": "2026-12-03T05:47:49.953688Z",
+      "rev": "39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
+      "rev_count": 1142255,
+      "rev_date": "2026-12-13T19:11:57Z",
+      "scrape_date": "2026-12-16T05:53:39.402944Z",
       "stabilities": [
-        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -154,7 +145,7 @@
         "out"
       ],
       "outputs": {
-        "out": "/nix/store/qrmxnhas12vyy551rv07zcwi6w91jykx-go-1.27.4"
+        "out": "/nix/store/kv03fz2kv2wg3g3829mqrihds313qysg-go-1.27.4"
       },
       "system": "aarch64-darwin",
       "group": "toplevel",
@@ -163,19 +154,18 @@
     {
       "attr_path": "go",
       "broken": false,
-      "derivation": "/nix/store/7flnsf55lyi93w9dg16qfq6ydhi84f4m-go-1.27.4.drv",
+      "derivation": "/nix/store/54gj5i0b7dyh85brgsdg0gns5ix23f7z-go-1.27.4.drv",
       "description": "Go Programming language",
       "install_id": "go",
       "license": "BSD-3-Clause",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
       "name": "go-1.27.4",
       "pname": "go",
-      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
-      "rev_count": 1133805,
-      "rev_date": "2026-12-01T01:18:00Z",
-      "scrape_date": "2026-12-03T06:15:07.206215Z",
+      "rev": "39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
+      "rev_count": 1142255,
+      "rev_date": "2026-12-13T19:11:57Z",
+      "scrape_date": "2026-12-16T06:22:01.758302Z",
       "stabilities": [
-        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -184,7 +174,7 @@
         "out"
       ],
       "outputs": {
-        "out": "/nix/store/aaa80c8sj82cqbjr0k185w3d793fk97z-go-1.27.4"
+        "out": "/nix/store/cq4aapfqc2accv4q3s3y0cpx9bkn09as-go-1.27.4"
       },
       "system": "aarch64-linux",
       "group": "toplevel",
@@ -193,19 +183,18 @@
     {
       "attr_path": "go",
       "broken": false,
-      "derivation": "/nix/store/rb6hcqm73yj8pcas875517gc3mbb8g2p-go-1.27.4.drv",
+      "derivation": "/nix/store/9xyhwcjk7sgn9wprdvyb3703399wlms6-go-1.27.4.drv",
       "description": "Go Programming language",
       "install_id": "go",
       "license": "BSD-3-Clause",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
       "name": "go-1.27.4",
       "pname": "go",
-      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
-      "rev_count": 1133805,
-      "rev_date": "2026-12-01T01:18:00Z",
-      "scrape_date": "2026-12-03T06:43:40.144210Z",
+      "rev": "39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
+      "rev_count": 1142255,
+      "rev_date": "2026-12-13T19:11:57Z",
+      "scrape_date": "2026-12-16T06:52:50.567843Z",
       "stabilities": [
-        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -214,7 +203,7 @@
         "out"
       ],
       "outputs": {
-        "out": "/nix/store/94mdpmz6bvm0mib9db3b2shbf4dlzlzf-go-1.27.4"
+        "out": "/nix/store/92zssd8lndv5r3p3yils8iyl19wy51vy-go-1.27.4"
       },
       "system": "x86_64-linux",
       "group": "toplevel",
