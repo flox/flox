@@ -5,10 +5,9 @@ use flox_core::floxhub::{Floxhub, FloxhubError};
 use thiserror::Error;
 use tracing::instrument;
 use url::Url;
-use uuid::Uuid;
 
 use super::environment::ManagedPointer;
-use crate::flox::{AuthContext, Flox};
+use crate::flox::Flox;
 use crate::models::environment::floxmeta_branch::remote_branch_name;
 use crate::providers::git::{
     GitCommandBranchHashError,
@@ -19,7 +18,7 @@ use crate::providers::git::{
     GitProvider,
     GitRemoteCommandError,
 };
-use crate::providers::git_auth::GitCommandOptionsExt;
+use crate::providers::git_auth::{GitAuthError, GitCommandOptionsExt};
 use crate::utils::{HEADER_DEVICE_UUID, HEADER_INVOCATION_SOURCE, INVOCATION_SOURCES};
 
 pub const FLOXMETA_DIR_NAME: &str = "meta";
@@ -51,6 +50,8 @@ pub enum FloxMetaError {
 
     #[error(transparent)]
     FloxhubError(FloxhubError),
+    #[error(transparent)]
+    GitAuth(GitAuthError),
 }
 
 impl FloxMeta {
@@ -76,12 +77,8 @@ impl FloxMeta {
 
         let git_url = floxhub.git_url();
 
-        let git_options = floxmeta_git_options(
-            git_url,
-            &pointer.owner,
-            &flox.auth_context,
-            flox.metrics_device_uuid.as_ref(),
-        );
+        let git_options =
+            floxmeta_git_options(flox, git_url, &pointer.owner).map_err(FloxMetaError::GitAuth)?;
         let branch = remote_branch_name(pointer);
 
         let git = GitCommandProvider::clone_branch_with(
@@ -126,7 +123,16 @@ impl FloxMeta {
         flox: &Flox,
         pointer: &ManagedPointer,
     ) -> Result<Self, FloxMetaError> {
-        let git = Self::open_git(user_floxmeta_dir, flox, pointer)?;
+        let floxhub = Floxhub::new(
+            pointer.floxhub_base_url.to_owned(),
+            None,
+            pointer.floxhub_git_url_override.clone(),
+        )
+        .map_err(FloxMetaError::FloxhubError)?;
+        let git_options = floxmeta_git_options(flox, floxhub.git_url(), &pointer.owner)
+            .map_err(FloxMetaError::GitAuth)?;
+
+        let git = Self::open_git(user_floxmeta_dir, git_options, pointer)?;
         let branch: String = remote_branch_name(pointer);
         if !git
             .has_branch(&branch)
@@ -145,25 +151,9 @@ impl FloxMeta {
     /// branch exists for the environment identified by `pointer`.
     fn open_git(
         user_floxmeta_dir: impl AsRef<Path>,
-        flox: &Flox,
+        git_options: GitCommandOptions,
         pointer: &ManagedPointer,
     ) -> Result<GitCommandProvider, FloxMetaError> {
-        let floxhub = Floxhub::new(
-            pointer.floxhub_base_url.to_owned(),
-            None,
-            pointer.floxhub_git_url_override.clone(),
-        )
-        .map_err(FloxMetaError::FloxhubError)?;
-
-        let git_url = floxhub.git_url();
-
-        let git_options = floxmeta_git_options(
-            git_url,
-            &pointer.owner,
-            &flox.auth_context,
-            flox.metrics_device_uuid.as_ref(),
-        );
-
         if !user_floxmeta_dir.as_ref().exists() {
             Err(FloxMetaError::NotFound(pointer.owner.to_string()))?
         }
@@ -187,7 +177,10 @@ impl FloxMeta {
     /// local state, such as pruning branches during garbage collection.
     pub fn open_local(flox: &Flox, pointer: &ManagedPointer) -> Result<Self, FloxMetaError> {
         let user_floxmeta_dir = floxmeta_dir(flox, &pointer.owner);
-        let git = Self::open_git(user_floxmeta_dir, flox, pointer)?;
+        // Pruning contacts no remote and has to work for an environment from
+        // any FloxHub, so it does not use `floxmeta_git_options`, which is
+        // specific to the environment's FloxHub.
+        let git = Self::open_git(user_floxmeta_dir, floxmeta_local_git_options(), pointer)?;
         Ok(FloxMeta { git })
     }
 
@@ -205,12 +198,8 @@ impl FloxMeta {
 
         let git_url = floxhub.git_url();
 
-        let git_options = floxmeta_git_options(
-            git_url,
-            &pointer.owner,
-            &flox.auth_context,
-            flox.metrics_device_uuid.as_ref(),
-        );
+        let git_options =
+            floxmeta_git_options(flox, git_url, &pointer.owner).map_err(FloxMetaError::GitAuth)?;
 
         let git = GitCommandProvider::init_with(git_options, user_floxmeta_dir, false).unwrap();
         git.rename_branch(&remote_branch_name(pointer)).unwrap();
@@ -219,22 +208,13 @@ impl FloxMeta {
     }
 }
 
-/// Returns the git options for interacting with floxmeta repositories
+/// Returns the git options for operating on a local floxmeta repository
+/// without contacting FloxHub
 ///
 /// * Disable global and system config
 ///   to avoid user config interfering with flox operations
 /// * Set required user config (name and email)
-/// * Configure a dynamic origin for the FloxHub repository
-///   to allow cloning and fetching from different FloxHub hosts per user.
-///   The FloxHub host is derived from the FloxHub url in the environment pointer.
-/// * Set authentication with the FloxHub token using an inline credential helper
-///   if a token is provided.
-pub fn floxmeta_git_options(
-    floxhub_git_url: &Url,
-    floxhub_owner: &str,
-    auth_context: &AuthContext,
-    metrics_device_uuid: Option<&Uuid>,
-) -> GitCommandOptions {
+fn floxmeta_local_git_options() -> GitCommandOptions {
     let mut options = GitCommandOptions::default();
 
     // set the user config
@@ -245,6 +225,26 @@ pub fn floxmeta_git_options(
     // unset the global and system config
     options.add_env_var("GIT_CONFIG_GLOBAL", "/dev/null");
     options.add_env_var("GIT_CONFIG_SYSTEM", "/dev/null");
+
+    options
+}
+
+/// Returns the git options for interacting with floxmeta repositories
+/// on the FloxHub whose git endpoint is `floxhub_git_url`
+///
+/// * Everything that [floxmeta_local_git_options] sets
+/// * Configure a dynamic origin for the FloxHub repository
+///   to allow cloning and fetching from different FloxHub hosts per user.
+///   The FloxHub host is derived from the FloxHub url in the environment pointer.
+/// * Set authentication with the credential of `flox`,
+///   which fails for a `floxhub_git_url`
+///   that [GitCommandOptionsExt::authenticate] refuses.
+pub fn floxmeta_git_options(
+    flox: &Flox,
+    floxhub_git_url: &Url,
+    floxhub_owner: &str,
+) -> Result<GitCommandOptions, GitAuthError> {
+    let mut options = floxmeta_local_git_options();
 
     // provides a "dynamic" remote "dynamicorigin".
     //
@@ -259,10 +259,9 @@ pub fn floxmeta_git_options(
         format!("{floxhub_git_url}/{floxhub_owner}/floxmeta"),
     );
 
-    // Delegate authentication to the auth context
-    options.authenticate(auth_context, floxhub_git_url);
+    options.authenticate(flox, floxhub_git_url)?;
 
-    if let Some(uuid) = metrics_device_uuid {
+    if let Some(uuid) = flox.metrics_device_uuid.as_ref() {
         options.add_http_header(HEADER_DEVICE_UUID, &uuid.to_string());
     }
 
@@ -270,7 +269,7 @@ pub fn floxmeta_git_options(
         options.add_http_header(HEADER_INVOCATION_SOURCE, &INVOCATION_SOURCES.join(","));
     }
 
-    options
+    Ok(options)
 }
 
 pub(super) fn floxmeta_dir(flox: &Flox, owner: &EnvironmentOwner) -> PathBuf {
@@ -282,11 +281,23 @@ pub(super) fn floxmeta_dir(flox: &Flox, owner: &EnvironmentOwner) -> PathBuf {
 #[cfg(test)]
 mod header_tests {
     use httpmock::MockServer;
+    use tempfile::TempDir;
     use url::Url;
     use uuid::Uuid;
 
     use super::*;
     use crate::flox::FLOX_VERSION;
+    use crate::flox::test_helpers::flox_instance;
+
+    /// A logged-out [Flox] configured for a FloxHub whose git endpoint is
+    /// `git_url`.
+    fn flox_configured_for(git_url: &Url, metrics_device_uuid: Option<Uuid>) -> (Flox, TempDir) {
+        let (mut flox, tempdir) = flox_instance();
+        flox.floxhub =
+            Floxhub::new(flox.floxhub.base_url().clone(), None, Some(git_url.clone())).unwrap();
+        flox.metrics_device_uuid = metrics_device_uuid;
+        (flox, tempdir)
+    }
 
     /// Issue a git clone against the mock server using the given options.
     /// The mock returns 403, so git stops after one request. We assert the
@@ -321,12 +332,8 @@ mod header_tests {
 
             let owner = "testowner";
             let server_url = Url::parse(&server.base_url()).unwrap();
-            let options = floxmeta_git_options(
-                &server_url,
-                owner,
-                &AuthContext::from_auth0_token(None),
-                Some(&uuid),
-            );
+            let (flox, _tempdir) = flox_configured_for(&server_url, Some(uuid));
+            let options = floxmeta_git_options(&flox, &server_url, owner).unwrap();
             clone_against_mock(&server, owner, options);
             mock.assert();
         });
@@ -337,7 +344,6 @@ mod header_tests {
         let source = "test.mock-source";
         temp_env::with_var("FLOX_INVOCATION_SOURCE", Some(source), || {
             let server = MockServer::start();
-            let uuid = None;
 
             let mock = server.mock(|when, then| {
                 when.header_missing(HEADER_DEVICE_UUID)
@@ -348,12 +354,8 @@ mod header_tests {
 
             let owner = "testowner";
             let server_url = Url::parse(&server.base_url()).unwrap();
-            let options = floxmeta_git_options(
-                &server_url,
-                owner,
-                &AuthContext::from_auth0_token(None),
-                uuid,
-            );
+            let (flox, _tempdir) = flox_configured_for(&server_url, None);
+            let options = floxmeta_git_options(&flox, &server_url, owner).unwrap();
             clone_against_mock(&server, owner, options);
             mock.assert();
         });
@@ -406,10 +408,10 @@ mod tests {
     /// and opened from an existing clone.
     #[test]
     fn clone_repo() {
-        let (flox, tempdir) = flox_instance();
+        let (mut flox, tempdir) = flox_instance();
         let source_path = tempdir.path().join("source");
 
-        let floxhub = Floxhub::new(
+        flox.floxhub = Floxhub::new(
             DEFAULT_FLOXHUB_URL.clone(),
             None,
             Some(Url::from_directory_path(&source_path).unwrap()),
@@ -419,7 +421,7 @@ mod tests {
         let pointer = ManagedPointer::new(
             "floxtest".parse().unwrap(),
             "test".parse().unwrap(),
-            &floxhub,
+            &flox.floxhub,
         );
 
         create_fake_floxmeta(&source_path, &flox, &pointer);

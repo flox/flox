@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::io::{BufWriter, Write, stdout};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -8,7 +9,12 @@ use anyhow::{Context, Result, anyhow, bail};
 use bpaf::Bpaf;
 use crossterm::tty::IsTty;
 use flox_activations::hook::{bash_hook, fish_hook, tcsh_hook, zsh_hook};
-use flox_config::{AutoActivationPreference, Config, EnvironmentPromptConfig};
+use flox_config::{
+    AutoActivationPreference,
+    Config,
+    EnvironmentPromptConfig,
+    contains_glob_character,
+};
 use flox_core::activate::context::{
     ActivateCtx,
     ActivateMode,
@@ -22,6 +28,7 @@ use flox_core::data::System;
 use flox_core::data::environment_ref::DEFAULT_NAME;
 use flox_core::hook_actions::{PROMPT_HOOK_VERSION_ENV, prompt_hook_version_mismatched};
 use flox_core::traceable_path;
+use flox_core::util::message::escape_control_chars;
 use flox_events::{CliEnvironmentActivatePayload, EventKind, EventsHub};
 use flox_manifest::interfaces::{AsLatestSchema, AsWritableManifest, WriteManifest};
 use flox_manifest::lockfile::Lockfile;
@@ -1243,11 +1250,43 @@ fn set_auto_activation_preference(
 /// discovers. Subcommand callers get this from
 /// [`Environment::parent_path`] (a popped `CanonicalPath`); the prompt hook
 /// passes the already-canonical discovered directory.
+///
+/// Refuses a directory whose path contains a glob character and writes
+/// nothing. Lookup reads every key as a glob pattern, so such a key would also
+/// apply to every other directory it matches, and escaping the key instead
+/// would make it differ from the path that a hand-written key is compared to.
 pub fn write_auto_activation_preference(
     config_dir: &Path,
     env_path: &Path,
     preference: AutoActivationPreference,
 ) -> Result<()> {
+    if contains_glob_character(env_path) {
+        let verb = match preference {
+            AutoActivationPreference::Allow => "allow",
+            AutoActivationPreference::Deny => "deny",
+        };
+        // The command quotes `'`, `"` and `\` itself, so only other characters
+        // that `escape_control_chars` would escape make the path unprintable.
+        let path = env_path.to_string_lossy();
+        let without_quotes: String = path
+            .chars()
+            .filter(|c| !matches!(c, '\'' | '"' | '\\'))
+            .collect();
+        let quoted_dir = if escape_control_chars(&without_quotes) == without_quotes {
+            path.replace('\\', "\\\\").replace('"', "\\\"")
+        } else {
+            "<PATH>".to_string()
+        };
+        let key = format!("auto_activate_environments.\"{quoted_dir}\"");
+        let key = shell_escape::escape(Cow::Owned(key));
+        bail!(
+            "Can't store an auto-activation answer for '{}' because its path contains a glob character ('*', '?', '[' or ']').\n\
+             A key for this path is read as a glob pattern, so it would also apply to every other directory that the pattern matches.\n\
+             To store the answer for every directory that the pattern matches, run:\n  \
+             $ flox config --set {key} {verb}",
+            escape_control_chars(env_path.display()),
+        );
+    }
     let query = [
         Key::new("auto_activate_environments"),
         Key::new(env_path.to_string_lossy().into_owned()),
@@ -1360,6 +1399,89 @@ mod tests {
     fn test_conflicting_service_flags_are_rejected() {
         let options = activate_options_with_flags(true, true);
         assert!(options.validate_service_flags().is_err());
+    }
+
+    #[test]
+    fn write_refuses_directory_with_glob_character_and_writes_no_config() {
+        let config_dir = tempfile::tempdir().unwrap();
+        let err = write_auto_activation_preference(
+            config_dir.path(),
+            Path::new("/w/test-*"),
+            AutoActivationPreference::Allow,
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), indoc! {r#"
+            Can't store an auto-activation answer for '/w/test-*' because its path contains a glob character ('*', '?', '[' or ']').
+            A key for this path is read as a glob pattern, so it would also apply to every other directory that the pattern matches.
+            To store the answer for every directory that the pattern matches, run:
+              $ flox config --set 'auto_activate_environments."/w/test-*"' allow"#});
+        assert!(!config_dir.path().join("flox.toml").exists());
+    }
+
+    #[test]
+    fn write_refusal_for_deny_names_deny_and_escapes_quoting() {
+        let config_dir = tempfile::tempdir().unwrap();
+        let err = write_auto_activation_preference(
+            config_dir.path(),
+            Path::new("/w/it's [1]"),
+            AutoActivationPreference::Deny,
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), indoc! {r#"
+            Can't store an auto-activation answer for '/w/it\'s [1]' because its path contains a glob character ('*', '?', '[' or ']').
+            A key for this path is read as a glob pattern, so it would also apply to every other directory that the pattern matches.
+            To store the answer for every directory that the pattern matches, run:
+              $ flox config --set 'auto_activate_environments."/w/it'\''s [1]"' deny"#});
+    }
+
+    #[test]
+    fn write_refusal_escapes_escape_character_and_prints_placeholder_command() {
+        let config_dir = tempfile::tempdir().unwrap();
+        let err = write_auto_activation_preference(
+            config_dir.path(),
+            Path::new("/w/evil\u{1b}[2Kfake-*"),
+            AutoActivationPreference::Allow,
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), indoc! {r#"
+            Can't store an auto-activation answer for '/w/evil\u{1b}[2Kfake-*' because its path contains a glob character ('*', '?', '[' or ']').
+            A key for this path is read as a glob pattern, so it would also apply to every other directory that the pattern matches.
+            To store the answer for every directory that the pattern matches, run:
+              $ flox config --set 'auto_activate_environments."<PATH>"' allow"#});
+    }
+
+    #[test]
+    fn write_refusal_escapes_right_to_left_override_and_prints_placeholder_command() {
+        let config_dir = tempfile::tempdir().unwrap();
+        let err = write_auto_activation_preference(
+            config_dir.path(),
+            Path::new("/w/gpj\u{202e}test-*"),
+            AutoActivationPreference::Deny,
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), indoc! {r#"
+            Can't store an auto-activation answer for '/w/gpj\u{202e}test-*' because its path contains a glob character ('*', '?', '[' or ']').
+            A key for this path is read as a glob pattern, so it would also apply to every other directory that the pattern matches.
+            To store the answer for every directory that the pattern matches, run:
+              $ flox config --set 'auto_activate_environments."<PATH>"' deny"#});
+    }
+
+    #[test]
+    fn write_stores_plain_directory_keyed_by_its_path() {
+        let config_dir = tempfile::tempdir().unwrap();
+        write_auto_activation_preference(
+            config_dir.path(),
+            Path::new("/w/test-a"),
+            AutoActivationPreference::Allow,
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(config_dir.path().join("flox.toml")).unwrap(),
+            indoc! {r#"
+                [auto_activate_environments]
+                "/w/test-a" = "allow"
+            "#}
+        );
     }
 }
 

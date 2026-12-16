@@ -1580,7 +1580,7 @@ mod license_tests {
 #[cfg(test)]
 mod tests {
     use std::fs::{self, File};
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::os::unix::process::ExitStatusExt;
 
     use anyhow::Context;
@@ -2154,6 +2154,50 @@ mod tests {
 
         let dir = result_dir(&env_path, &package_name);
         assert!(!dir.exists());
+    }
+
+    /// A pure build reads its source only through the tarball's contents, so
+    /// the path of the tarball under `$TMPDIR` must stay out of the
+    /// derivation. The build cache is off because a new cache is stamped
+    /// with the time it was created and would change the path on its own.
+    #[test]
+    fn build_sandbox_pure_store_path_is_independent_of_tmpdir() {
+        let package_name = String::from("foo");
+
+        let manifest = formatdoc! {r#"
+            version = 1
+
+            [build.{package_name}]
+            sandbox = "pure"
+            command = '''
+                mkdir -p $out/bin
+                echo hello > $out/bin/foo
+            '''
+        "#};
+
+        let (flox, _temp_dir_handle) = flox_instance();
+        let mut env = new_path_environment(&flox, &manifest);
+        let env_path = env.parent_path().unwrap();
+
+        let _git = GitCommandProvider::init(&env_path, false).unwrap();
+
+        let tmpdir_a = flox.temp_dir.join("tmpdir-a");
+        let tmpdir_b = flox.temp_dir.join("tmpdir-b");
+        fs::create_dir(&tmpdir_a).unwrap();
+        fs::create_dir(&tmpdir_b).unwrap();
+
+        temp_env::with_var("TMPDIR", Some(&tmpdir_a), || {
+            assert_build_status(&flox, &mut env, &package_name, Some(false), true)
+        });
+        let store_path_a = result_dir(&env_path, &package_name).read_link().unwrap();
+        fs::remove_file(result_dir(&env_path, &package_name)).unwrap();
+
+        temp_env::with_var("TMPDIR", Some(&tmpdir_b), || {
+            assert_build_status(&flox, &mut env, &package_name, Some(false), true)
+        });
+        let store_path_b = result_dir(&env_path, &package_name).read_link().unwrap();
+
+        assert_eq!(store_path_a, store_path_b);
     }
 
     #[test]
@@ -3598,6 +3642,90 @@ mod tests {
 
         let out_content = fs::read_to_string(out_path).unwrap();
         assert_eq!(out_content, "Hello, World!\n");
+    }
+
+    /// The directory is in `/tmp`, which every account can write to, and
+    /// what the build leaves in `$out` becomes the package. The length
+    /// matters because the package builder replaces the `$out` path with the
+    /// store path inside compiled files.
+    #[test]
+    fn local_build_out_is_in_private_dir_and_as_long_as_store_path() {
+        let package_name = String::from("foo");
+
+        let manifest = formatdoc! {r#"
+            version = 1
+
+            [build.{package_name}]
+            sandbox = "off"
+            command = '''
+                mkdir -p $out/bin
+                echo "$out" > out-path
+            '''
+        "#};
+
+        let (flox, _temp_dir_handle) = flox_instance();
+        let mut env = new_path_environment(&flox, &manifest);
+        let env_path = env.parent_path().unwrap();
+
+        assert_build_status(&flox, &mut env, &package_name, None, true);
+        let out_path = fs::read_to_string(env_path.join("out-path")).unwrap();
+        let out_path = PathBuf::from(out_path.trim_end());
+        let out_dir = fs::symlink_metadata(out_path.parent().unwrap()).unwrap();
+        let store_path = result_dir(&env_path, &package_name).read_link().unwrap();
+        let current_uid = fs::metadata(&flox.temp_dir).unwrap().uid();
+
+        assert_eq!(
+            (
+                out_dir.is_dir(),
+                out_dir.uid(),
+                out_dir.mode() & 0o777,
+                out_path.as_os_str().len(),
+            ),
+            (true, current_uid, 0o700, store_path.as_os_str().len()),
+            "$out was {out_path:?}"
+        );
+    }
+
+    /// The builder keeps the build script it runs in this directory, so a
+    /// symlink there would let whoever made it choose where the script is
+    /// read from.
+    #[test]
+    fn build_refuses_temp_dir_that_is_a_symlink() {
+        let package_name = String::from("foo");
+
+        let manifest = formatdoc! {r#"
+            version = 1
+
+            [build.{package_name}]
+            sandbox = "off"
+            command = "mkdir -p $out/bin"
+        "#};
+
+        let (flox, _temp_dir_handle) = flox_instance();
+        let mut env = new_path_environment(&flox, &manifest);
+
+        let tmpdir = flox.temp_dir.join("tmpdir");
+        let symlink_target = flox.temp_dir.join("symlink-target");
+        fs::create_dir(&tmpdir).unwrap();
+        fs::create_dir(&symlink_target).unwrap();
+        fs::set_permissions(&symlink_target, fs::Permissions::from_mode(0o700)).unwrap();
+        let current_uid = fs::metadata(&tmpdir).unwrap().uid();
+        let user_tmpdir = tmpdir.join(format!("flox-{current_uid}"));
+        std::os::unix::fs::symlink(&symlink_target, &user_tmpdir).unwrap();
+
+        let output = temp_env::with_var("TMPDIR", Some(&tmpdir), || {
+            assert_build_status(&flox, &mut env, &package_name, None, false)
+        });
+
+        let expected_output = format!(
+            "Could not use '{}' to hold build files.",
+            user_tmpdir.display()
+        );
+        assert!(
+            output.stderr.contains(&expected_output),
+            "{}",
+            output.stderr
+        );
     }
 
     fn build_script_persisted(mode: &str, succeed: bool) {

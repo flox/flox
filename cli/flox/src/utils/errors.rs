@@ -2,6 +2,7 @@ use std::error::Error as _;
 use std::ops::Deref;
 
 use flox_core::data::environment_ref::RemoteEnvironmentRef;
+use flox_core::floxhub::PUBLIC_FLOXHUB;
 use flox_rust_sdk::data::CanonicalizeError;
 use flox_rust_sdk::models::environment::floxmeta_branch::FloxmetaBranchError;
 use flox_rust_sdk::models::environment::generations::{
@@ -21,8 +22,10 @@ use flox_rust_sdk::models::environment::{
     EnvironmentError,
     UpgradeError,
 };
+use flox_rust_sdk::models::floxmeta::FloxMetaError;
 use flox_rust_sdk::providers::buildenv::BuildEnvError;
 use flox_rust_sdk::providers::git::GitRemoteCommandError;
+use flox_rust_sdk::providers::git_auth::GitAuthError;
 use flox_rust_sdk::providers::lock_manifest::ResolveError;
 use flox_rust_sdk::providers::services::process_compose::{LoggedError, ServiceError};
 use flox_rust_sdk::utils::invoked_by_agent;
@@ -508,6 +511,27 @@ pub fn format_floxmeta_branch_error(err: &FloxmetaBranchError) -> String {
         "},
 
         FloxmetaBranchError::LockFloxmeta(_) => display_chain(err),
+
+        FloxmetaBranchError::OpenFloxmeta(FloxMetaError::GitAuth(
+            GitAuthError::NotConfiguredFloxhub {
+                requested_git_url,
+                configured_floxhub_url,
+                configured_git_url,
+            },
+        )) => formatdoc! {"
+            The environment is hosted on a FloxHub other than the configured FloxHub.
+
+            Environment's git endpoint: {requested_git_url}
+            Configured FloxHub:         {configured_floxhub_url}
+            Configured git endpoint:    {configured_git_url}
+
+            A command opens environments only from the configured FloxHub
+            and from the public FloxHub ({public_floxhub_url}),
+            so the environment's FloxHub was not contacted.
+            If you use the environment's FloxHub, rerun the command as
+            'flox --floxhub-url <URL> <COMMAND>', where <URL> is the 'floxhub_url'
+            in the environment's '.flox/env.json'.
+        ", public_floxhub_url = PUBLIC_FLOXHUB.base_url()},
 
         FloxmetaBranchError::OpenFloxmeta(floxmeta_err) => formatdoc! {"
             Failed to open environment metadata: {floxmeta_err}

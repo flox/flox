@@ -385,7 +385,7 @@ pub fn substitute_store_paths(
             cmd.arg("--no-link");
         },
     }
-    cmd.args(paths);
+    cmd.arg("--").args(paths);
 
     debug!(cmd=%cmd.display(), "trying to fetch store paths");
 
@@ -598,6 +598,7 @@ pub fn copy_from_custom_catalog_locations(
             }
         }
         copy_command.arg("--from").arg(location_url);
+        copy_command.arg("--");
         for sp in store_paths {
             copy_command.arg(sp);
         }
@@ -897,6 +898,7 @@ where
         cmd.arg("build")
             .arg("--no-link")
             .arg("--keep-going")
+            .arg("--")
             .args(&missing);
 
         // Acquire one semaphore slot for the batch subprocess, consistent with
@@ -1047,6 +1049,7 @@ where
         nix_build_command.arg("--no-update-lock-file");
         nix_build_command.args(["--option", "pure-eval", "true"]);
         nix_build_command.arg("--no-link");
+        nix_build_command.arg("--");
         nix_build_command.arg(&installable);
 
         debug!(%installable, cmd=%nix_build_command.display(), "building flake package:");
@@ -1303,7 +1306,10 @@ fn nix_path_info_null_paths(paths: &[String]) -> Result<Vec<String>, std::io::Er
     }
     let mut cmd = nix_base_command();
     apply_nix_store_url(&mut cmd);
-    let output = cmd.args(["path-info", "--json"]).args(paths).output()?;
+    let output = cmd
+        .args(["path-info", "--json", "--"])
+        .args(paths)
+        .output()?;
     if !output.status.success() {
         return Err(std::io::Error::other(format!(
             "nix path-info exited {}: {}",
@@ -1501,6 +1507,7 @@ pub fn materialise_with_retry<T>(
                                 .arg("build")
                                 .arg("--no-link")
                                 .arg("--keep-going")
+                                .arg("--")
                                 .args(&null_paths)
                                 .output()
                                 .map_err(BuildEnvError::CallNixBuild)?;
