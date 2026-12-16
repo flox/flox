@@ -179,7 +179,8 @@ The committed `.flox/catalog.lock` is not changed.
 
 ## Building a simple pure package
 
-1. Add build instructions to the manifest:
+1. Run `flox edit` to open the manifest and add build instructions.
+   Every key under `[build]` is prefixed with the package name (`hello`):
 
 ```toml
 # file: .flox/env/manifest.toml
@@ -191,8 +192,8 @@ hello.command = '''
 mkdir -p $out
 echo "hello world" >> $out/hello.txt
 '''
-description = "Produces a file containing 'hello world'"
-version = "0.0.0"
+hello.description = "Produces a file containing 'hello world'"
+hello.version = "0.0.0"
 ```
 
 2. Build the package and verify its contents:
@@ -204,6 +205,9 @@ hello.txt
 $ cat ./result-hello/hello.txt
 hello world
 ```
+
+Flox warns that no executables were found in `$out/bin` because this build
+produces a file rather than a program; the build still succeeds.
 
 ## Building a simple multi-stage app
 
