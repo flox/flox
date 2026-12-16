@@ -4630,6 +4630,202 @@ mod tests {
 }
 
 #[cfg(test)]
+mod version_tests {
+    use std::fs;
+
+    use indoc::{formatdoc, indoc};
+
+    use crate::flox::test_helpers::flox_instance;
+    use crate::models::environment::Environment;
+    use crate::models::environment::path_environment::test_helpers::new_path_environment;
+    use crate::providers::build::test_helpers::{
+        assert_build_status,
+        assert_build_status_with_nix_expr,
+        prepare_nix_expressions_in,
+    };
+    use crate::providers::git::{GitCommandProvider, GitProvider};
+
+    #[test]
+    fn building_a_nix_expression_does_not_run_manifest_version_commands() {
+        let pname = "foo".to_string();
+        let (flox, tempdir) = flox_instance();
+        let marker = tempdir.path().join("version-command-ran");
+
+        let manifest = formatdoc! {r#"
+            version = 1
+
+            [build.bar]
+            command = """
+                echo bar > $out
+            """
+            version.command = "touch {}; echo 1.0.0"
+        "#, marker.display()};
+        let mut env = new_path_environment(&flox, &manifest);
+        let expressions_ref = prepare_nix_expressions_in(&tempdir, &[(&[&pname], indoc! {r#"
+            {runCommand}: runCommand "foo" {} "touch $out"
+            "#})]);
+
+        assert_build_status_with_nix_expr(
+            &flox,
+            &mut env,
+            &expressions_ref,
+            &pname,
+            None,
+            None,
+            true,
+        );
+
+        assert!(
+            !marker.exists(),
+            "building a Nix expression ran another build's version.command"
+        );
+    }
+
+    #[test]
+    fn building_a_manifest_build_does_not_run_other_version_commands() {
+        let (flox, tempdir) = flox_instance();
+        let marker = tempdir.path().join("version-command-ran");
+
+        let manifest = formatdoc! {r#"
+            version = 1
+
+            [build.foo]
+            command = """
+                echo foo > $out
+            """
+            version.command = "echo 2.0.0"
+
+            [build.bar]
+            command = """
+                echo bar > $out
+            """
+            version.command = "touch {}; echo 1.0.0"
+        "#, marker.display()};
+        let mut env = new_path_environment(&flox, &manifest);
+
+        let collected = assert_build_status(&flox, &mut env, "foo", None, true);
+
+        // The build being built still gets its version from its command.
+        assert_eq!(collected.build_results.unwrap()[0].version, "2.0.0");
+        assert!(
+            !marker.exists(),
+            "building one manifest build ran another's version.command"
+        );
+    }
+
+    #[test]
+    fn building_a_manifest_build_runs_version_commands_of_builds_it_references() {
+        let (flox, tempdir) = flox_instance();
+        let marker = tempdir.path().join("version-command-ran");
+
+        let manifest = formatdoc! {r#"
+            version = 1
+
+            [build.foo]
+            command = """
+                cat ${{bar}} > $out
+            """
+
+            [build.bar]
+            command = """
+                echo bar > $out
+            """
+            version.command = "touch {}; echo 1.0.0"
+        "#, marker.display()};
+        let mut env = new_path_environment(&flox, &manifest);
+
+        assert_build_status(&flox, &mut env, "foo", None, true);
+
+        // `bar` is built as a prerequisite of `foo`, so it needs its version.
+        assert!(
+            marker.exists(),
+            "a referenced build did not get its version"
+        );
+    }
+
+    #[test]
+    fn version_file_is_read_as_a_path_not_run_as_a_shell_command() {
+        let (flox, _tempdir) = flox_instance();
+        // Run by a shell, this would create `marker` in the environment's
+        // directory. Read as a path, it names the file written below.
+        let version_file = "VERSION; touch marker";
+
+        let manifest = formatdoc! {r#"
+            version = 1
+
+            [build.foo]
+            command = """
+                echo foo > $out
+            """
+            version.file = "{version_file}"
+        "#};
+        let mut env = new_path_environment(&flox, &manifest);
+        let env_path = env.parent_path().unwrap();
+        // A real file whose name is literally `VERSION; touch marker`.
+        fs::write(env_path.join(version_file), "3.1.4").unwrap();
+
+        let collected = assert_build_status(&flox, &mut env, "foo", None, true);
+
+        assert!(
+            !env_path.join("marker").exists(),
+            "version.file was run as a shell command"
+        );
+        assert_eq!(collected.build_results.unwrap()[0].version, "3.1.4");
+    }
+
+    /// Build `foo` with the given sandbox mode and return how many times its
+    /// `version.command` ran. The command appends a line to a log on every
+    /// run, where a `touch`ed marker could not tell one run from several.
+    fn version_command_runs(sandbox: &str) -> usize {
+        let (flox, tempdir) = flox_instance();
+        let runs = tempdir.path().join("version-command-runs");
+
+        // `warn` and `enforce` are v1.13.0 sandbox values; `off` and `pure`
+        // are valid there too.
+        let manifest = formatdoc! {r#"
+            schema-version = "1.13.0"
+
+            [build.foo]
+            sandbox = "{sandbox}"
+            command = """
+                echo foo > $out
+            """
+            version.command = "echo ran >> {runs}; echo 1.0.0"
+        "#, runs = runs.display()};
+        let mut env = new_path_environment(&flox, &manifest);
+        // A `pure` build takes its source from the git repository.
+        let _git = GitCommandProvider::init(env.parent_path().unwrap(), false).unwrap();
+
+        let collected = assert_build_status(&flox, &mut env, "foo", None, true);
+
+        assert_eq!(collected.build_results.unwrap()[0].version, "1.0.0");
+        fs::read_to_string(&runs)
+            .map(|log| log.lines().count())
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn building_a_local_manifest_build_runs_its_version_command_once() {
+        for sandbox in ["off", "warn", "enforce"] {
+            assert_eq!(
+                version_command_runs(sandbox),
+                1,
+                "version.command run count for sandbox = \"{sandbox}\""
+            );
+        }
+    }
+
+    #[test]
+    fn building_a_nix_sandbox_manifest_build_runs_its_version_command_once() {
+        assert_eq!(
+            version_command_runs("pure"),
+            1,
+            "version.command run count for sandbox = \"pure\""
+        );
+    }
+}
+
+#[cfg(test)]
 mod nef_tests {
     use std::collections::HashMap;
     use std::fs;

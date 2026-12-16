@@ -29,35 +29,50 @@ pub struct UpgradeInformation {
     /// The last time the upgrade check was performed
     #[serde(with = "time::serde::iso8601")]
     pub last_checked: OffsetDateTime,
-    /// The result of the last upgrade check
-    pub upgrade_result: UpgradeResult,
-    /// Whether the last upgrade check failed.
-    ///
-    /// A failed check is still recorded so that the check is not retried
-    /// until `last_checked` has aged out.
-    /// Its `upgrade_result` is the current lockfile upgraded to itself,
-    /// so that it reports no upgrades.
-    /// CLI versions that predate this field ignore it and read the record as
-    /// a successful check that found no upgrades.
-    /// The field is omitted when `false`,
-    /// so that successful checks are written exactly as those versions write them.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub check_failed: bool,
+    /// The outcome of the last upgrade check
+    #[serde(flatten)]
+    pub outcome: UpgradeCheckOutcome,
 }
 
 impl UpgradeInformation {
-    /// Record a failed upgrade check of `lockfile`, checked now.
-    pub fn failed_check(lockfile: Lockfile) -> Self {
-        UpgradeInformation {
-            last_checked: OffsetDateTime::now_utc(),
-            upgrade_result: UpgradeResult {
-                old_lockfile: Some(lockfile.clone()),
-                new_lockfile: lockfile,
-                store_path: None,
-            },
-            check_failed: true,
+    /// The lockfile that the check upgraded or failed to upgrade.
+    pub fn checked_lockfile(&self) -> Option<&Lockfile> {
+        match &self.outcome {
+            UpgradeCheckOutcome::Succeeded(upgrade_result) => upgrade_result.old_lockfile.as_ref(),
+            UpgradeCheckOutcome::Failed(failed_check) => Some(&failed_check.lockfile),
         }
     }
+
+    /// The result of the check, if it succeeded.
+    pub fn upgrade_result(&self) -> Option<&UpgradeResult> {
+        match &self.outcome {
+            UpgradeCheckOutcome::Succeeded(upgrade_result) => Some(upgrade_result),
+            UpgradeCheckOutcome::Failed(_) => None,
+        }
+    }
+}
+
+/// The outcome of an upgrade check.
+///
+/// Each variant is written under its own key. A successful check keeps the
+/// `upgrade_result` key, so its record is unchanged from older CLI versions.
+/// Those versions fail to parse a failed check's record, discard it, and
+/// check again.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[allow(clippy::large_enum_variant)] // a guard holds a single record
+pub enum UpgradeCheckOutcome {
+    #[serde(rename = "upgrade_result")]
+    Succeeded(UpgradeResult),
+    #[serde(rename = "failed_check")]
+    Failed(FailedUpgradeCheck),
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct FailedUpgradeCheck {
+    /// The lockfile that the check failed to upgrade
+    pub lockfile: Lockfile,
+    /// Why the check failed, as it would be shown to the user
+    pub error: String,
 }
 
 /// A guard for a file containing upgrade information,
@@ -310,12 +325,11 @@ mod tests {
 
         *locked.info_mut() = Some(UpgradeInformation {
             last_checked: OffsetDateTime::now_utc().replace_millisecond(0).unwrap(),
-            upgrade_result: UpgradeResult {
+            outcome: UpgradeCheckOutcome::Succeeded(UpgradeResult {
                 old_lockfile: None,
                 new_lockfile: Lockfile::default(),
                 store_path: None,
-            },
-            check_failed: false,
+            }),
         });
 
         drop(locked);
@@ -332,12 +346,11 @@ mod tests {
         let mut locked = guard.lock_if_unlocked().unwrap().unwrap();
         let info = UpgradeInformation {
             last_checked: OffsetDateTime::now_utc().replace_millisecond(0).unwrap(),
-            upgrade_result: UpgradeResult {
+            outcome: UpgradeCheckOutcome::Succeeded(UpgradeResult {
                 old_lockfile: None,
                 new_lockfile: Lockfile::default(),
                 store_path: None,
-            },
-            check_failed: false,
+            }),
         };
         let _ = locked.info_mut().insert(info.clone());
         locked.commit().unwrap();
@@ -348,8 +361,7 @@ mod tests {
         assert_eq!(guard.info(), &Some(info));
     }
 
-    /// A record of a successful check as every CLI version writes it, and as
-    /// versions without `check_failed` expect to read it.
+    /// A record of a successful check as every CLI version writes it.
     fn successful_check_record(lockfile: &serde_json::Value) -> serde_json::Value {
         serde_json::json!({
             "last_checked": "+001970-01-01T00:00:00.000000000Z",
@@ -364,17 +376,16 @@ mod tests {
     fn successful_check(lockfile: Lockfile) -> UpgradeInformation {
         UpgradeInformation {
             last_checked: OffsetDateTime::UNIX_EPOCH,
-            upgrade_result: UpgradeResult {
+            outcome: UpgradeCheckOutcome::Succeeded(UpgradeResult {
                 old_lockfile: Some(lockfile.clone()),
                 new_lockfile: lockfile,
                 store_path: None,
-            },
-            check_failed: false,
+            }),
         }
     }
 
     #[test]
-    fn reads_record_without_check_failed_as_successful_check() {
+    fn reads_successful_check_as_older_versions_write_it() {
         let lockfile = serde_json::to_value(Lockfile::default()).unwrap();
 
         let info: UpgradeInformation =
@@ -384,7 +395,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_successful_check_without_check_failed() {
+    fn writes_successful_check_as_older_versions_read_it() {
         let lockfile = serde_json::to_value(Lockfile::default()).unwrap();
 
         let written = serde_json::to_value(successful_check(Lockfile::default())).unwrap();
@@ -392,24 +403,43 @@ mod tests {
         assert_eq!(written, successful_check_record(&lockfile));
     }
 
+    /// Flox 1.21.1 records a failed check as the lockfile upgraded to itself,
+    /// plus `"check_failed": true`. Reading that as a check that found no
+    /// upgrades keeps the cooldown until the record ages out.
     #[test]
-    fn reads_record_with_check_failed_as_failed_check() {
+    fn reads_failed_check_from_1_21_1_as_check_without_upgrades() {
         let lockfile = serde_json::to_value(Lockfile::default()).unwrap();
-        let record = serde_json::json!({
-            "last_checked": "+001970-01-01T00:00:00.000000000Z",
-            "upgrade_result": {
-                "old_lockfile": lockfile,
-                "new_lockfile": lockfile,
-                "store_path": null,
-            },
-            "check_failed": true,
-        });
+        let mut record = successful_check_record(&lockfile);
+        record["check_failed"] = serde_json::Value::Bool(true);
 
         let info: UpgradeInformation = serde_json::from_value(record).unwrap();
 
-        assert_eq!(info, UpgradeInformation {
+        assert_eq!(info, successful_check(Lockfile::default()));
+    }
+
+    /// A failed check records only the lockfile it checked and the error.
+    #[test]
+    fn writes_failed_check_without_upgrade_result() {
+        let lockfile = serde_json::to_value(Lockfile::default()).unwrap();
+        let info = UpgradeInformation {
             last_checked: OffsetDateTime::UNIX_EPOCH,
-            ..UpgradeInformation::failed_check(Lockfile::default())
-        });
+            outcome: UpgradeCheckOutcome::Failed(FailedUpgradeCheck {
+                lockfile: Lockfile::default(),
+                error: "Log in to FloxHub.".to_string(),
+            }),
+        };
+
+        let written = serde_json::to_value(&info).unwrap();
+
+        assert_eq!(
+            written,
+            serde_json::json!({
+                "last_checked": "+001970-01-01T00:00:00.000000000Z",
+                "failed_check": {
+                    "lockfile": lockfile,
+                    "error": "Log in to FloxHub.",
+                },
+            })
+        );
     }
 }

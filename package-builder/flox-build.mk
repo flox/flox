@@ -349,6 +349,11 @@ define COMMON_BUILD_VARS_template =
   # rebuilds when necessary.
   $(eval $(_pvarname)_buildScript = $($(_pvarname)_tmpBasename)/build.bash)
 
+  # For manifest builds only, we need to invoke the version command once and
+  # save the results of that command in a temporary file unique to the build.
+  $(eval $(_pvarname)_versionCommandScript = $($(_pvarname)_tmpBasename)/version-command)
+  $(eval $(_pvarname)_versionFile = $($(_pvarname)_tmpBasename)/version)
+
   # Perform post-build checks common to all build modes.
   .INTERMEDIATE: $(_pvarname)_CHECK_RESULT_LINKS
   $(_pvarname)_CHECK_RESULT_LINKS: $($(_pvarname)_buildJSON)
@@ -467,11 +472,6 @@ QUOTED_ENV_DISALLOW_ARGS = \
 define BUILD_local_template =
   $(eval _virtualSandbox = $(filter-out null off,$(_sandbox)))
 
-  # Set temp outpath of same strlen as eventual package storePath using the
-  # 32-char hash previously derived from the package name, current working
-  # directory and FLOX_ENV.
-  $(eval $(_pvarname)_out = $(BUILD_OUT_DIR)/$($(_pvarname)_hash)-$(_name))
-
   # Our aim in performing a manifest build is to replicate as closely as
   # possible the experience of running those same build script commands
   # from within an interactive `flox activate -m dev` shell (i.e. using
@@ -501,30 +501,39 @@ define BUILD_local_template =
   # files. An ordinary multi-target rule would run the recipe once per
   # target, which the .PHONY marking would otherwise turn into two
   # executions per invocation.
-  .PHONY: $($(_pvarname)_out) $($(_pvarname)_logfile)
-  $($(_pvarname)_out) $($(_pvarname)_logfile) &: $($(_pvarname)_buildScript)
+  .PHONY: $(_pvarname)_out $($(_pvarname)_logfile)
+  $(_pvarname)_out $($(_pvarname)_logfile) &: $($(_pvarname)_buildScript) $($(_pvarname)_versionFile)
 	@# $(if $(FLOX_INTERPRETER),,$$(error FLOX_INTERPRETER not defined))
 	@#
 	@# Create a copy of the "develop" environment at a storepath with the
 	@# same length as the "build-wrapper". N.B.: the "build-wrapper"
 	@# environment bears the name "environment-build-$(_pname)" and
 	@# strlen("environment") == strlen("developcopy").
-	@#
 	$$(eval $(_pvarname)_develop_copy_env = \
 	  $$(shell $$(_nix) store add --name "developcopy-build-$(_pname)" $(FLOX_ENV)))
 	@#
 	@# Throw error if the temporary build wrapper env path is empty.
-	@#
 	$$(if $$($(_pvarname)_develop_copy_env),, \
 	  $$(error could not create copy of develop environment in store))
 	@#
+	@# Read the version file to compute the temporary outpath for
+	@# the build, which is based on the package name and version.
+	$$(eval $(_pvarname)_version = $$(file < $($(_pvarname)_versionFile)))
+	$$(eval $(_pvarname)_name = $(_pname)-$$($(_pvarname)_version))
+	@#
+	@# The hash length accounts for BUILD_OUT_DIR so the temporary path
+	@# and the final store path have the same length.
+	$$(eval $(_pvarname)_tmp_out = $(BUILD_OUT_DIR)/$($(_pvarname)_hash)-$$($(_pvarname)_name))
+	@#
 	@# Actually perform the build using the temporary build wrapper.
 	@#
-	@echo "Building $(_name) in local mode"
-	$(_VV_) if [ -e "$($(_pvarname)_out)" ]; then \
-	  $(_find) $($(_pvarname)_out) -type d -exec $(_chmod) +w {} \; && \
-	  $(_rm) -rf $($(_pvarname)_out); \
+	@# Start by cleaning up after any previous build attempts.
+	@echo "Building $$($(_pvarname)_name) in local mode"
+	$(_VV_) if [ -e "$$($(_pvarname)_tmp_out)" ]; then \
+	  $(_find) $$($(_pvarname)_tmp_out) -type d -exec $(_chmod) +w {} \; && \
+	  $(_rm) -rf $$($(_pvarname)_tmp_out); \
 	fi
+	@#
 	@# The virtual-sandbox preload is injected here, immediately before the
 	@# build script's bash, rather than on the front `env`. If it were set on
 	@# the front `env` it would be inherited by `activate` and the `t3` trace
@@ -559,7 +568,7 @@ define BUILD_local_template =
 	@# --env-cache is provided by the CLI so that the interpreter's
 	@# profile.d scripts write generated state (e.g. pip.ini) to this
 	@# build's environment cache.
-	$(_V_) $(_env) $$(QUOTED_ENV_DISALLOW_ARGS) out=$($(_pvarname)_out) \
+	$(_V_) $(_env) $$(QUOTED_ENV_DISALLOW_ARGS) out=$$($(_pvarname)_tmp_out) \
 	  $(FLOX_INTERPRETER)/activate --env $$($(_pvarname)_develop_copy_env) \
 	    --env-cache $(FLOX_ENV_CACHE) \
 	    --mode build --skip-hook-on-activate --env-project $(PWD) -- \
@@ -571,30 +580,30 @@ define BUILD_local_template =
 	@# making sure to return the substituted output to the same location
 	@# in which it was built.
 	@#
-	$(_VV_) if [ -d "$($(_pvarname)_out)" ]; then \
-	  $(_mkdir) -p $($(_pvarname)_out).new && \
+	$(_VV_) if [ -d "$$($(_pvarname)_tmp_out)" ]; then \
+	  $(_mkdir) -p $$($(_pvarname)_tmp_out).new && \
 	  set -o pipefail && \
-	    ( cd $($(_pvarname)_out) && $(_find) . -print0 | \
+	    ( cd $$($(_pvarname)_tmp_out) && $(_find) . -print0 | \
 	      $(_cpio) --null --create --format newc ) | \
 	    $(_sed) --binary "s%$$($(_pvarname)_develop_copy_env)%$$($(_pvarname)_build_wrapper_env)%g" | \
-	    ( cd $($(_pvarname)_out).new && $(_cpio) --extract --make-directories --preserve-modification-time \
+	    ( cd $$($(_pvarname)_tmp_out).new && $(_cpio) --extract --make-directories --preserve-modification-time \
 	      --unconditional --no-absolute-filenames --quiet && $(_chmod) -R u+w . ) && \
-	  $(_find) $($(_pvarname)_out) -type d -exec $(_chmod) +w {} \; && \
-	  $(_rm) -rf $($(_pvarname)_out) && \
-	  $(_mv) $($(_pvarname)_out).new $($(_pvarname)_out); \
+	  $(_find) $$($(_pvarname)_tmp_out) -type d -exec $(_chmod) +w {} \; && \
+	  $(_rm) -rf $$($(_pvarname)_tmp_out) && \
+	  $(_mv) $$($(_pvarname)_tmp_out).new $$($(_pvarname)_tmp_out); \
 	fi
 
-  # Having built the package to $($(_pvarname)_out) outside of Nix, call
+  # Having built the package to $$($(_pvarname)_tmp_out) outside of Nix, call
   # build-manifest.nix to turn it into a Nix package.
   .PHONY: $($(_pvarname)_buildJSON)
-  $($(_pvarname)_buildJSON): $($(_pvarname)_out)
+  $($(_pvarname)_buildJSON): $(_pvarname)_out
 	$(_V_) $$(_nix) build -L --file $(_libexec_dir)/build-manifest.nix \
 	  --argstr pname "$(_pname)" \
-	  --argstr version "$(_version)" \
+	  --argstr version "$$($(_pvarname)_version)" \
 	  --argstr flox-env "$(FLOX_ENV)" \
 	  --argstr nixpkgs-url '$(BUILDTIME_NIXPKGS_URL)' \
 	  --argstr build-wrapper-env "$$($(_pvarname)_build_wrapper_env)" \
-	  --argstr install-prefix "$($(_pvarname)_out)" \
+	  --argstr install-prefix "$$($(_pvarname)_tmp_out)" \
 	  $$(if $$($(_pvarname)_buildDeps),--arg buildDeps '[$$($(_pvarname)_buildDeps)]') \
 	  --out-link "result-$(_pname)" \
 	  --json '^*' > $$@
@@ -609,15 +618,15 @@ define BUILD_local_template =
   # Assemble the final build metadata.
   $($(_pvarname)_buildMetaJSON): $($(_pvarname)_buildJSON) $($(_pvarname)_result)-log $(_pvarname)_CHECK_BUILD
 	$(_V_) $(_jq) \
-	  --arg name "$(_name)" \
+	  --arg name "$$($(_pvarname)_name)" \
 	  --arg pname "$(_pname)" \
-	  --arg version "$(_version)" \
+	  --arg version "$$($(_pvarname)_version)" \
 	  --arg system "$(NIX_SYSTEM)" \
 	  --slurpfile manifest "$(MANIFEST_LOCK)" \
 	  --arg log "$(shell $(_readlink) $($(_pvarname)_result)-log)" \
 	  --argjson resultLinks '$$($(_pvarname)_resultLinks_json)' \
 	  '($$$$manifest[0].manifest.build."$(_pname)" | with_entries(select(.key == "description" or .key == "license"))) * { "outputsToInstall":["out"] } as $$$$meta | .[0] * { name:$$$$name, pname:$$$$pname, system:$$$$system, version:$$$$version, log:$$$$log, resultLinks:$$$$resultLinks, meta:$$$$meta }' $$< > $$@
-	@echo "Completed build of $(_name) in local mode" && echo ""
+	@echo "Completed build of $$($(_pvarname)_name) in local mode" && echo ""
 
 endef
 
@@ -678,9 +687,13 @@ define BUILD_nix_sandbox_template =
 
   # Perform the build, creating the JSON output as a result.
   .PHONY: $($(_pvarname)_buildJSON)
-  $($(_pvarname)_buildJSON): $($(_pvarname)_buildScript) $($(_pvarname)_src_tar) \
+  $($(_pvarname)_buildJSON): $($(_pvarname)_buildScript) $($(_pvarname)_versionFile) $($(_pvarname)_src_tar) \
     $(if $(_do_buildCache),$($(_pvarname)_buildCache))
-	@echo "Building $(_name) in Nix sandbox (pure) mode"
+	@# Read the version file to compute the temporary outpath for
+	@# the build, which is based on the package name and version.
+	$$(eval $(_pvarname)_version = $$(file < $($(_pvarname)_versionFile)))
+	$$(eval $(_pvarname)_name = $(_pname)-$$($(_pvarname)_version))
+	@echo "Building $$($(_pvarname)_name) in Nix sandbox (pure) mode"
 	@# If a previous buildCache exists then move it out of the way
 	@# so that we can detect later if it has been updated.
 	$(_VV_) if [ -n "$(_do_buildCache)" ] && [ -f "$($(_pvarname)_result)-buildCache" ]; then \
@@ -689,7 +702,7 @@ define BUILD_nix_sandbox_template =
 	fi
 	$(_V_) $$(_nix) build -L --file $(_libexec_dir)/build-manifest.nix \
 	  --argstr pname "$(_pname)" \
-	  --argstr version "$(_version)" \
+	  --argstr version "$$($(_pvarname)_version)" \
 	  --argstr srcTarball "$($(_pvarname)_src_tar)" \
 	  --argstr flox-env "$(FLOX_ENV)" \
 	  --argstr nixpkgs-url '$(BUILDTIME_NIXPKGS_URL)' \
@@ -705,14 +718,14 @@ define BUILD_nix_sandbox_template =
 
   $($(_pvarname)_buildMetaJSON): $($(_pvarname)_buildJSON) $(_pvarname)_CHECK_BUILD
 	$(_V_) $(_jq) \
-	  --arg name "$(_name)" \
+	  --arg name "$$($(_pvarname)_name)" \
 	  --arg pname "$(_pname)" \
-	  --arg version "$(_version)" \
+	  --arg version "$$($(_pvarname)_version)" \
 	  --arg system "$(NIX_SYSTEM)" \
 	  --slurpfile manifest "$(MANIFEST_LOCK)" \
 	  --argjson resultLinks '$$($(_pvarname)_resultLinks_json)' \
 	  '($$$$manifest[0].manifest.build."$(_pname)" | with_entries(select(.key == "description" or .key == "license"))) * { "outputsToInstall":["out"] } as $$$$meta | .[0] * { name:$$$$name, pname:$$$$pname, system:$$$$system, version:$$$$version, log:.[0].outputs.log, resultLinks:$$$$resultLinks, meta:$$$$meta }' $$< > $$@
-	@echo "Completed build of $(_name) in Nix sandbox mode" && echo ""
+	@echo "Completed build of $$($(_pvarname)_name) in Nix sandbox mode" && echo ""
 	@# Check to see if a new buildCache has been created, and if so then go
 	@# ahead and run 'nix store delete' on the previous cache, keeping in
 	@# mind that the symlink will remain unchanged in the event of an
@@ -744,17 +757,46 @@ define JSON_OUTPUTS_TO_SED_ARGS_jq =
   )[]
 endef
 
+# The following jq script parses the JSON representation of the version
+# string and converts it to a command that can be immediately evaluated
+# by the shell prior to being represented as a Makefile variable. This is
+# particularly relevant in the case that people attempt to set a version
+# using a command like "echo $(whoami)", and you want the shell to invoke
+# the command before make gets a chance of attempting to evaluate it as an
+# [undefined] variable.
+#
+# The JSON version variable can take the form of a string like "1.2.3",
+# or it can be a single-element object like {"file": "VERSION"} or
+# {"command": "echo $(whoami)"}. This script converts these to strings
+# "echo 1.2.3", "cat VERSION" and "echo $(whoami)", respectively so
+# that the shell can then evaluate any variable expansions immediately
+# as it invokes the commands.
+#
+define JSON_VERSION_TO_COMMAND_jq =
+  (.manifest.build."\($$pname)".version // "0.0.0") | (
+    if type == "object" then (
+      to_entries[] | \
+      if .key == "file" then "$(_cat) -- \(.value | @sh)" else (
+        if .key == "command" then (
+          "$(FLOX_ENV)/activate --mode build --skip-hook-on-activate --env $(FLOX_ENV) -c \(.value | @sh)"
+        ) else (
+          "unknown version type: \(.key)" | halt_error(1)
+        ) end
+      ) end
+    ) else "echo \(. | @sh)" end
+  )
+endef
+
 # The following template selects between the local and nix_sandbox
 # modes for rendering manifest build targets.
 define MANIFEST_BUILD_template =
   # build mode passed as $(1)
   $(eval _build_mode = $(1))
+
   # We want to create build-specific variables, and variable names cannot
   # have "-" in them so we create a version of the build "pname" replacing
   # this with "_" for use in variable names.
   $(eval _pvarname = $(call mkVarname,$(_pname)))
-  # Calculate name.
-  $(eval _name = $(_pname)-$(_version))
 
   # The `eval` goal resolves a Nix expression build to a derivation path; a
   # manifest build has no derivation to resolve, so it refuses by name
@@ -762,7 +804,6 @@ define MANIFEST_BUILD_template =
   # is named.
   $($(_pvarname)_evalResultJSON): $(PROJECT_TMPDIR)/check-build-prerequisites
 	$(_VV_) echo "ERROR: '$(_pname)' is a manifest build; the eval goal resolves Nix expression builds only" 1>&2; exit 1
-
 
   # By the time this rule will be evaluated all of its package dependencies
   # will have been added to the set of rule prerequisites in $^, using their
@@ -796,6 +837,19 @@ define MANIFEST_BUILD_template =
 	  $$(eval _sed_args += $$(shell $(_jq) -r '$$(JSON_OUTPUTS_TO_SED_ARGS_jq)' $$(_buildMetaJSON))))
 	$$(if $$(_sed_args),$(_V_) $(_sed) -i $$(strip $$(_sed_args)) $$@.new)
 	$(_V_) $(_mv) -f $$@.new $$@
+
+  # Capture the output of the version command to a file as a Makefile target
+  # so that it will run exactly once per target, and only if that target is
+  # required for the build. Declare the target as .PHONY so that it will always
+  # be rebuilt if required.
+  .PHONY: $($(_pvarname)_versionCommandScript)
+  $($(_pvarname)_versionCommandScript):
+	-$(_rm) -f $$@
+	$(_V_) $(_jq) -r --arg pname "$(_pname)" '$$(strip $$(JSON_VERSION_TO_COMMAND_jq))' $$(MANIFEST_LOCK) > $$@
+
+  $($(_pvarname)_versionFile): $($(_pvarname)_versionCommandScript)
+	-$(_rm) -f $$@
+	$(_V_) source $$< > $$@
 
   # Insert mode-specific template.
   $(call BUILD_$(_build_mode)_template)
@@ -846,35 +900,6 @@ endef
 
 # Glean various values from locked manifest as we call the template.
 
-# The following jq script parses the JSON representation of the version
-# string and converts it to a command that can be immediately evaluated
-# by the shell prior to being represented as a Makefile variable. This is
-# particularly relevant in the case that people attempt to set a version
-# using a command like "echo $(whoami)", and you want the shell to invoke
-# the command before make gets a chance of attempting to evaluate it as an
-# [undefined] variable.
-#
-# The JSON version variable can take the form of a string like "1.2.3",
-# or it can be a single-element object like {"file": "VERSION"} or
-# {"command": "echo $(whoami)"}. This script converts these to strings
-# "echo 1.2.3", "cat VERSION" and "echo $(whoami)", respectively so
-# that the shell can then evaluate any variable expansions immediately
-# as it invokes the commands.
-#
-define JSON_VERSION_TO_COMMAND_jq =
-  (.manifest.build."\($$pname)".version // "0.0.0") | (
-    if type == "object" then (
-      to_entries[] | \
-      if .key == "file" then "$(_cat) \(.value)" else (
-        if .key == "command" then (
-          "$(FLOX_ENV)/activate --mode build --skip-hook-on-activate --env $(FLOX_ENV) -- \(.value)"
-        ) else (
-          "unknown version type: \(.key)" | halt_error(1)
-        ) end
-      ) end
-    ) else "echo \(. | @sh)" end
-  )
-endef
 # Select the build mode based on the manifest's "sandbox" setting:
 #
 #   pure                 -> nix_sandbox : the build runs inside the real Nix
@@ -900,8 +925,6 @@ $(foreach build,$(MANIFEST_BUILDS), \
     $(_jq) -r '.manifest.build."$(_pname)".sandbox' $(MANIFEST_LOCK))) \
   $(eval _sandbox_allow = $(shell \
     $(_jq) -r '(.manifest.build."$(_pname)"."sandbox-allow" // []) | join(" ") | @sh' $(MANIFEST_LOCK))) \
-  $(eval _version = $(shell $(shell \
-    $(_jq) -r --arg pname "$(_pname)" '$(strip $(JSON_VERSION_TO_COMMAND_jq))' $(MANIFEST_LOCK)))) \
   $(if $(filter pure,$(_sandbox)), \
     $(eval $(call MANIFEST_BUILD_template,nix_sandbox)), \
     $(eval $(call MANIFEST_BUILD_template,local))))
