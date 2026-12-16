@@ -1,8 +1,6 @@
-use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
-use std::process::ExitCode;
 
-use bpaf::{Args, Bpaf, Parser};
+use bpaf::Bpaf;
 use chrono::{DateTime, Utc};
 use flox_rust_sdk::providers::nix_auth::CatalogAuth;
 use flox_rust_sdk::providers::publish::upload_credentials::{
@@ -21,10 +19,11 @@ use crate::utils::init::init_floxhub_client;
 /// Serve S3 upload credentials to `nix copy` during 'flox publish'.
 ///
 /// Runs as the `credential_process` of the AWS profile 'flox publish' writes,
-/// once per S3 request, so it runs before the usual startup (telemetry,
-/// keyring, update checks) and answers from the cache when it can.
+/// once per S3 request, and answers from the cache when it can. It is
+/// program-invoked, so the startup skips the keyring and advisory messages;
+/// see `FloxArgs::is_program_invoked`.
 /// The FloxHub token, if any, comes from [TOKEN_ENV_VAR].
-#[derive(Debug, Clone, Bpaf)]
+#[derive(Debug, Clone, PartialEq, Bpaf)]
 pub struct PublishCredentials {
     /// The upload credential directory 'flox publish' prepared
     #[bpaf(long("dir"), argument("DIR"))]
@@ -39,8 +38,8 @@ pub struct PublishCredentials {
     package: String,
 
     /// The FloxHub API to renew from
-    #[bpaf(long("floxhub-url"), argument("URL"))]
-    floxhub_url: Url,
+    #[bpaf(long("floxhub-api-url"), argument("URL"))]
+    floxhub_api_url: Url,
 
     /// Renew with a Kerberos ticket rather than a FloxHub token
     #[bpaf(long("kerberos"), switch)]
@@ -48,43 +47,29 @@ pub struct PublishCredentials {
 }
 
 impl PublishCredentials {
-    /// The helper's arguments, when `args` invoke it.
-    ///
-    /// The helper is not one of flox's commands: `main` parses its
-    /// arguments on their own and runs it before anything else in startup
-    /// can fail and exit non-zero.
-    pub fn from_args(args: Args) -> Option<Self> {
-        publish_credentials()
-            .to_options()
-            .command("publish-credentials")
-            .to_options()
-            .run_inner(args)
-            .ok()
-    }
-
     /// Print one credential set as `credential_process` JSON.
     ///
-    /// Always exits successfully, with placeholder credentials when anything
-    /// fails, a panic included; the failure is recorded in the directory for
-    /// 'flox publish' to report. See `upload_credentials`.
-    pub fn run(&self) -> ExitCode {
+    /// Once running, it prints placeholder credentials instead of failing,
+    /// a panic included, and records the failure in the directory for
+    /// 'flox publish' to report. Failures in the startup before this runs
+    /// are not covered. See `upload_credentials`.
+    pub async fn handle(self) {
         let now = Utc::now();
-        let served = std::panic::catch_unwind(AssertUnwindSafe(|| self.serve(now)))
+        // A spawned task turns a panic into a `JoinError` instead of
+        // unwinding through the command dispatch.
+        let dir = self.dir.clone();
+        let served = tokio::spawn(async move { self.serve(now).await })
+            .await
             .unwrap_or_else(|_| Err("the credential helper panicked".to_string()));
         let json = served.unwrap_or_else(|reason| {
-            record_failure(&self.dir, &RenewalFailure::Failed(reason));
+            record_failure(&dir, &RenewalFailure::Failed(reason));
             ProcessCredentials::placeholder_json(now)
         });
         println!("{json}");
-        ExitCode::SUCCESS
     }
 
-    fn serve(&self, now: DateTime<Utc>) -> Result<String, String> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|err| format!("could not start the credential helper: {err}"))?;
-        let credentials = runtime.block_on(serve(&self.dir, now, async || self.renew().await));
+    async fn serve(&self, now: DateTime<Utc>) -> Result<String, String> {
+        let credentials = serve(&self.dir, now, async || self.renew().await).await;
         serde_json::to_string(&credentials)
             .map_err(|err| format!("could not serialize upload credentials: {err}"))
     }
@@ -101,7 +86,10 @@ impl PublishCredentials {
             AuthContext::new_from_token(token.as_deref())
         };
         let client = init_floxhub_client(
-            self.floxhub_url.as_str().trim_end_matches('/').to_string(),
+            self.floxhub_api_url
+                .as_str()
+                .trim_end_matches('/')
+                .to_string(),
             auth_context,
             None,
             Uuid::new_v4(),
@@ -129,5 +117,92 @@ fn renewal_failure(err: FloxhubClientError) -> RenewalFailure {
             RenewalFailure::LoginRejected(err.to_string())
         },
         _ => RenewalFailure::Failed(err.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use bpaf::Args;
+    use flox_rust_sdk::providers::publish::upload_credentials::{
+        RenewalCredential,
+        SessionRenewal,
+        UploadRenewal,
+        credential_process_words,
+    };
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+    use crate::commands::{Commands, FloxCli, InternalCommands, flox_cli};
+
+    /// The main parser has a global `--floxhub-url` that captures a
+    /// same-named flag of a subcommand, even after the subcommand, so the
+    /// helper's flag is `--floxhub-api-url`. Parsing what the SDK writes
+    /// fails if either side renames a flag.
+    #[test]
+    fn main_parser_accepts_the_words_the_sdk_writes_for_a_token() {
+        let session = SessionRenewal {
+            renewal: UploadRenewal {
+                flox_bin: PathBuf::from("/opt/flox dir/bin/flox"),
+                floxhub_api_url: Url::parse("https://api.flox.dev").unwrap(),
+                credential: RenewalCredential::Token("floxhub-token".to_string()),
+                runtime_dir: PathBuf::from("/run/user/1000/flox"),
+            },
+            catalog: "myorg".to_string(),
+            package: "model".to_string(),
+            issued_at: Utc::now(),
+        };
+        let words = credential_process_words(&session, Path::new("/run/user/1000/flox/dir"));
+        let parsed = flox_cli().run_inner(Args::from(
+            &words[1..].iter().map(String::as_str).collect::<Vec<_>>()[..],
+        ));
+        let Ok(FloxCli(args)) = parsed else {
+            panic!("the main parser rejected {words:?}");
+        };
+        let Some(Commands::Internal(InternalCommands::PublishCredentials(helper))) = args.command
+        else {
+            panic!("{words:?} did not parse as publish-credentials");
+        };
+        assert_eq!(helper, PublishCredentials {
+            dir: PathBuf::from("/run/user/1000/flox/dir"),
+            catalog: "myorg".to_string(),
+            package: "model".to_string(),
+            floxhub_api_url: Url::parse("https://api.flox.dev/").unwrap(),
+            kerberos: false,
+        });
+    }
+
+    #[test]
+    fn main_parser_accepts_the_words_the_sdk_writes_for_kerberos() {
+        let session = SessionRenewal {
+            renewal: UploadRenewal {
+                flox_bin: PathBuf::from("/opt/flox dir/bin/flox"),
+                floxhub_api_url: Url::parse("https://api.flox.dev").unwrap(),
+                credential: RenewalCredential::Kerberos,
+                runtime_dir: PathBuf::from("/run/user/1000/flox"),
+            },
+            catalog: "myorg".to_string(),
+            package: "model".to_string(),
+            issued_at: Utc::now(),
+        };
+        let words = credential_process_words(&session, Path::new("/run/user/1000/flox/dir"));
+        let parsed = flox_cli().run_inner(Args::from(
+            &words[1..].iter().map(String::as_str).collect::<Vec<_>>()[..],
+        ));
+        let Ok(FloxCli(args)) = parsed else {
+            panic!("the main parser rejected {words:?}");
+        };
+        let Some(Commands::Internal(InternalCommands::PublishCredentials(helper))) = args.command
+        else {
+            panic!("{words:?} did not parse as publish-credentials");
+        };
+        assert_eq!(helper, PublishCredentials {
+            dir: PathBuf::from("/run/user/1000/flox/dir"),
+            catalog: "myorg".to_string(),
+            package: "model".to_string(),
+            floxhub_api_url: Url::parse("https://api.flox.dev/").unwrap(),
+            kerberos: true,
+        });
     }
 }

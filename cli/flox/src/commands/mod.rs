@@ -22,7 +22,7 @@ mod install;
 mod list;
 mod lock_manifest;
 mod publish;
-pub mod publish_credentials;
+mod publish_credentials;
 mod pull;
 mod push;
 mod run;
@@ -376,7 +376,7 @@ impl FloxArgs {
 
         // Explicit git-endpoint override, for testing against a local FloxHub.
         let git_url_override = if let Ok(env_set_host) = std::env::var("_FLOX_FLOXHUB_GIT_URL") {
-            if !self.is_prompt_hook_flow() {
+            if !self.is_program_invoked() {
                 message::warning(formatdoc! {"
                     Using {env_set_host} as the FloxHub git endpoint.
                     '$_FLOX_FLOXHUB_GIT_URL' overrides the git endpoint and is intended for testing only.
@@ -390,8 +390,8 @@ impl FloxArgs {
         let floxhub = Floxhub::new(floxhub_url, api_url_override, git_url_override)?;
 
         // Share one auth context across warnings, requests, and telemetry.
-        // Prompt hooks must never access the keyring, and Kerberos must not
-        // migrate an unrelated token left in configuration.
+        // Program-invoked commands must never access the keyring, and
+        // Kerberos must not migrate an unrelated token left in configuration.
         let stores = CredentialStores::new(
             floxhub.base_url(),
             &config.flox.config_dir,
@@ -399,7 +399,7 @@ impl FloxArgs {
         );
         let authn_mode = config.effective_authn_mode(&floxhub);
         let uses_token_auth = matches!(authn_mode, flox_config::AuthnMode::Token);
-        let should_store_credentials = uses_token_auth && !self.is_prompt_hook_flow();
+        let should_store_credentials = uses_token_auth && !self.is_program_invoked();
         let credential = if should_store_credentials {
             let resolved = stores.resolve(&config);
             match resolved.migration {
@@ -432,10 +432,10 @@ impl FloxArgs {
             invocation_id,
         )?;
 
-        // Prompt hooks must not gain a telemetry-only network dependency.
-        // Their credential type still reflects an explicitly configured
-        // token, but opaque-token subjects remain absent in this flow.
-        let events_floxhub_client = (!self.is_prompt_hook_flow()).then_some(&floxhub_client);
+        // Program-invoked commands must not gain a telemetry-only network
+        // dependency. Their credential type still reflects an explicitly
+        // configured token, but opaque-token subjects remain absent.
+        let events_floxhub_client = (!self.is_program_invoked()).then_some(&floxhub_client);
         if let Some(events_client) =
             build_events_client(&config, invocation_id, &credential, events_floxhub_client).await
         {
@@ -590,35 +590,42 @@ impl FloxArgs {
         result
     }
 
-    /// Whether this invocation is part of the prompt-hook flow:
-    /// `flox hook-env`, which the shell prompt hook runs on every prompt
-    /// inside a command substitution that captures only stdout, or
-    /// `flox deactivate`, which hands the deactivation off to that hook
-    /// (and in `--print-script` mode is itself invoked by the emitted
-    /// script). Anything the preamble prints to stderr appears above every
-    /// prompt for `hook-env` and once more on the way out for `deactivate`,
-    /// so advisory messages are suppressed for these commands and left for
-    /// the next user-invoked command to surface.
-    fn is_prompt_hook_flow(&self) -> bool {
+    /// Whether another program, not a user at a terminal, runs this
+    /// invocation, and reads only its stdout and exit status. Such a command
+    /// does no keyring access, prints no advisory messages, and adds no
+    /// telemetry-only network dependency; the next user-invoked command
+    /// surfaces what was skipped.
+    ///
+    /// - `flox hook-env`: the shell prompt hook runs it on every prompt
+    ///   inside a command substitution that captures only stdout, so anything
+    ///   the preamble printed to stderr would appear above every prompt.
+    /// - `flox deactivate`: it hands the deactivation off to that hook, and
+    ///   in `--print-script` mode the emitted script invokes it, so the same
+    ///   messages would appear once more on the way out.
+    /// - `flox publish-credentials`: `nix copy` runs it as an AWS
+    ///   `credential_process` once per S3 request, so a keyring prompt or a
+    ///   telemetry request would delay every upload request.
+    fn is_program_invoked(&self) -> bool {
         matches!(
             self.command,
             Some(Commands::Internal(InternalCommands::HookEnv(_)))
                 | Some(Commands::Use(UseCommands::Deactivate(_)))
+                | Some(Commands::Internal(InternalCommands::PublishCredentials(_)))
         )
     }
 
     /// Remind a user who is not logged in — no credential, or one whose `exp`
     /// claim has passed — to run 'flox auth login'. The reminder is suppressed
-    /// for `flox auth`, `push`, and `publish` subcommands, the prompt-hook
-    /// flow, activations the prompt hook launches, invocations nested inside
-    /// an activation, and when the `auth_notifications` config key is set to
-    /// `false`.
+    /// for `flox auth`, `push`, and `publish` subcommands, program-invoked
+    /// commands (see [Self::is_program_invoked]), activations the prompt hook
+    /// launches, invocations nested inside an activation, and when the
+    /// `auth_notifications` config key is set to `false`.
     ///
     /// The credential is not consumed when the configured authn mode does not
     /// use it (e.g. Kerberos), so warning about its state never happens there.
     ///
-    /// For `flox hook-env` the state is reported by the next user-invoked
-    /// command instead; see [Self::is_prompt_hook_flow].
+    /// For program-invoked commands the state is reported by the next
+    /// user-invoked command instead.
     ///
     /// No credential can be rejected locally: a `flox_pat_` token is opaque by
     /// design, and any other string may be an issuer's opaque access token, so
@@ -661,7 +668,7 @@ impl FloxArgs {
             );
             let quieted = !config.flox.auth_notifications.unwrap_or(true);
             if !reports_auth
-                && !self.is_prompt_hook_flow()
+                && !self.is_program_invoked()
                 && !nested
                 && !launched_by_hook
                 && !quieted
@@ -1191,6 +1198,13 @@ enum InternalCommands {
     /// Flush buffered telemetry (invoked as a detached background child)
     #[bpaf(command("send-telemetry"), hide)]
     SendTelemetry(#[bpaf(external(send_telemetry::send_telemetry))] send_telemetry::SendTelemetry),
+
+    /// Serve S3 upload credentials to 'nix copy' during 'flox publish'
+    #[bpaf(command("publish-credentials"), hide)]
+    PublishCredentials(
+        #[bpaf(external(publish_credentials::publish_credentials))]
+        publish_credentials::PublishCredentials,
+    ),
 }
 
 impl InternalCommands {
@@ -1203,6 +1217,7 @@ impl InternalCommands {
             InternalCommands::ServicesSocket(args) => args.handle(flox).await?,
             InternalCommands::HookEnv(args) => args.handle(config, flox).await?,
             InternalCommands::SendTelemetry(args) => args.handle(config, flox).await?,
+            InternalCommands::PublishCredentials(args) => args.handle().await,
         }
         Ok(())
     }
@@ -1226,6 +1241,7 @@ impl InternalCommands {
             InternalCommands::ServicesSocket(_) => "services-socket",
             InternalCommands::HookEnv(_) => "hook-env",
             InternalCommands::SendTelemetry(_) => "send-telemetry",
+            InternalCommands::PublishCredentials(_) => "publish-credentials",
         }
     }
 }

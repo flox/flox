@@ -7,13 +7,16 @@
 //! directory and asks FloxHub for a fresh one only when fewer than
 //! [RENEWAL_MARGIN] remain.
 //!
-//! The helper never fails the process. When the credential process of a
-//! named profile fails, Nix 2.35 (aws-c-auth) falls through to EC2 instance
-//! metadata and, on an EC2 runner, signs the upload with the instance role.
-//! Instead the helper records why it failed in `<dir>/renewal-error` and
-//! hands out placeholder credentials that S3 rejects, and `flox publish`
-//! reports the recorded reason. Nix 2.31 discards the already-expired
-//! placeholder and sends the request unsigned, which S3 rejects as well.
+//! Once the helper's handler runs, it never fails the process. A failure in
+//! the startup every `flox` command shares (an unwritable cache directory,
+//! no `$USER`) exits non-zero before the handler, and nothing here guards
+//! against it. A failing credential process of a named profile makes Nix
+//! 2.35 (aws-c-auth) fall through to EC2 instance metadata and, on an EC2
+//! runner, sign the upload with the instance role. Instead the handler
+//! records why it failed in `<dir>/renewal-error` and hands out placeholder
+//! credentials that S3 rejects, and `flox publish` reports the recorded
+//! reason. Nix 2.31 discards the already-expired placeholder and sends the
+//! request unsigned, which S3 rejects as well.
 
 use std::fmt;
 use std::fs::File;
@@ -213,10 +216,7 @@ impl UploadCredentials {
     /// the user, in a new directory under the runtime directory.
     pub fn prepare(initial: &CatalogAuth, session: &SessionRenewal) -> Result<Self, PublishError> {
         let SessionRenewal {
-            renewal,
-            catalog,
-            package,
-            issued_at,
+            renewal, issued_at, ..
         } = session;
         let io_err = |e: std::io::Error| {
             PublishError::Catchall(format!("failed to prepare upload credentials: {e}"))
@@ -230,21 +230,7 @@ impl UploadCredentials {
             .tempdir_in(&renewal.runtime_dir)
             .map_err(io_err)?;
 
-        let mut words = vec![
-            renewal.flox_bin.to_string_lossy().into_owned(),
-            "publish-credentials".to_string(),
-            "--dir".to_string(),
-            dir.path().to_string_lossy().into_owned(),
-            "--catalog".to_string(),
-            catalog.clone(),
-            "--package".to_string(),
-            package.clone(),
-            "--floxhub-url".to_string(),
-            renewal.floxhub_api_url.to_string(),
-        ];
-        if renewal.credential == RenewalCredential::Kerberos {
-            words.push("--kerberos".to_string());
-        }
+        let words = credential_process_words(session, dir.path());
         let command = words
             .iter()
             .map(|word| quote(word))
@@ -295,6 +281,34 @@ impl UploadCredentials {
     pub fn renewal_failure(&self) -> Option<RenewalFailure> {
         read_json(&self.dir().join(RENEWAL_ERROR_FILE_NAME))
     }
+}
+
+/// The words of the `credential_process` command: the `flox` binary and
+/// the arguments of its `publish-credentials` command, which the CLI parses
+/// into the same fields.
+pub fn credential_process_words(session: &SessionRenewal, dir: &Path) -> Vec<String> {
+    let SessionRenewal {
+        renewal,
+        catalog,
+        package,
+        issued_at: _,
+    } = session;
+    let mut words = vec![
+        renewal.flox_bin.to_string_lossy().into_owned(),
+        "publish-credentials".to_string(),
+        "--dir".to_string(),
+        dir.to_string_lossy().into_owned(),
+        "--catalog".to_string(),
+        catalog.clone(),
+        "--package".to_string(),
+        package.clone(),
+        "--floxhub-api-url".to_string(),
+        renewal.floxhub_api_url.to_string(),
+    ];
+    if renewal.credential == RenewalCredential::Kerberos {
+        words.push("--kerberos".to_string());
+    }
+    words
 }
 
 /// Answer one `credential_process` call from `dir`: the cached set while
@@ -515,7 +529,7 @@ mod tests {
             (
                 runtime_dir.path().join("flox"),
                 format!(
-                    "[profile flox-publish]\ncredential_process = \"/opt/flox dir/bin/flox\" \"publish-credentials\" \"--dir\" \"{}\" \"--catalog\" \"myorg\" \"--package\" \"model\" \"--floxhub-url\" \"https://api.flox.dev/\"\n",
+                    "[profile flox-publish]\ncredential_process = \"/opt/flox dir/bin/flox\" \"publish-credentials\" \"--dir\" \"{}\" \"--catalog\" \"myorg\" \"--package\" \"model\" \"--floxhub-api-url\" \"https://api.flox.dev/\"\n",
                     creds.dir().display()
                 ),
                 vec![0o600, 0o600],
