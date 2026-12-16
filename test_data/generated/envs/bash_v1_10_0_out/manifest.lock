@@ -16,19 +16,18 @@
     {
       "attr_path": "bashNonInteractive",
       "broken": false,
-      "derivation": "/nix/store/v8pw76dff91gsjp5cqnl0dhp97gl1xz0-bash-5.3p20.drv",
+      "derivation": "/nix/store/19mpf2z9vfxjw7p8clsd17q960hiccy7-bash-5.3p20.drv",
       "description": "GNU Bourne-Again Shell, the de facto standard shell on Linux",
       "install_id": "bash",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
       "name": "bash-5.3p20",
       "pname": "bashNonInteractive",
-      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
-      "rev_count": 1133805,
-      "rev_date": "2026-12-01T01:18:00Z",
-      "scrape_date": "2026-12-03T05:47:49.910267Z",
+      "rev": "39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
+      "rev_count": 1142255,
+      "rev_date": "2026-12-13T19:11:57Z",
+      "scrape_date": "2026-12-16T05:53:39.353603Z",
       "stabilities": [
-        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -36,15 +35,14 @@
       "outputs_to_install": [
         "man",
         "out",
-        "out",
         "out"
       ],
       "outputs": {
-        "dev": "/nix/store/8ybygqdaj97n02vmf19ssv7va9yc85yl-bash-5.3p20-dev",
-        "doc": "/nix/store/vmr9qab8fraz920q4pmwc9jjmprj30pq-bash-5.3p20-doc",
-        "info": "/nix/store/1yx0sc33dbqjlgjqjh2gl5lyc0c8fx8v-bash-5.3p20-info",
-        "man": "/nix/store/ishcv3aq9bw7zppm1rk86k3yvq8rwl18-bash-5.3p20-man",
-        "out": "/nix/store/glmhn7dgp82whw0zb942w653g6di3p6j-bash-5.3p20"
+        "dev": "/nix/store/9sfk3c2vmh9jdcam13n6vh12k6jayycm-bash-5.3p20-dev",
+        "doc": "/nix/store/ww73lr5d8azmb8fq59mzr1vx2c745jc5-bash-5.3p20-doc",
+        "info": "/nix/store/y0dv9gw5768ymfb4mz8xcvqzvazh5249-bash-5.3p20-info",
+        "man": "/nix/store/r80yz5rpbgipjc0wvnflridqvccq9rn7-bash-5.3p20-man",
+        "out": "/nix/store/qw8q0vrdpqj277k12qpv3miiwlz938an-bash-5.3p20"
       },
       "system": "aarch64-darwin",
       "group": "toplevel",
@@ -53,19 +51,18 @@
     {
       "attr_path": "bashNonInteractive",
       "broken": false,
-      "derivation": "/nix/store/ni7sj66fs0d7553r1g9jv48ikfhchbyc-bash-5.3p20.drv",
+      "derivation": "/nix/store/wd9qxh4vqcjy0i5bpjkgbv4mh48211if-bash-5.3p20.drv",
       "description": "GNU Bourne-Again Shell, the de facto standard shell on Linux",
       "install_id": "bash",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
       "name": "bash-5.3p20",
       "pname": "bashNonInteractive",
-      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
-      "rev_count": 1133805,
-      "rev_date": "2026-12-01T01:18:00Z",
-      "scrape_date": "2026-12-03T06:15:07.110198Z",
+      "rev": "39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
+      "rev_count": 1142255,
+      "rev_date": "2026-12-13T19:11:57Z",
+      "scrape_date": "2026-12-16T06:22:01.699218Z",
       "stabilities": [
-        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -77,12 +74,12 @@
         "out"
       ],
       "outputs": {
-        "debug": "/nix/store/7rvqfp1j3hw9yi2ikrhxbn2723bgs8pj-bash-5.3p20-debug",
-        "dev": "/nix/store/d2kw9l7xrb9vwbrh32s66rpcvz84pyd0-bash-5.3p20-dev",
-        "doc": "/nix/store/ri96zbnhblgbpxsc8bzl68yd3g42g19i-bash-5.3p20-doc",
-        "info": "/nix/store/92j43pbgal8vlbb4yqbgjqfjq8igbmcr-bash-5.3p20-info",
-        "man": "/nix/store/gfqfsqcpy6bpf7r06613nis4bd0s4qhw-bash-5.3p20-man",
-        "out": "/nix/store/sk3qm046hqqliagrn2kc5zyikrjg2fnm-bash-5.3p20"
+        "debug": "/nix/store/qw65wfbc9ifa1r2fvic84w6xn9f9z4bp-bash-5.3p20-debug",
+        "dev": "/nix/store/nrwxwficayrf5dh7csww0ylbn8rfzzqj-bash-5.3p20-dev",
+        "doc": "/nix/store/kv4yf6wdydbfa171a1c96wwr6p3fnw32-bash-5.3p20-doc",
+        "info": "/nix/store/4dfqp90k2bpf3q0vl6nsm5jgr654hcwi-bash-5.3p20-info",
+        "man": "/nix/store/bdp0w4whpzm7yljax2qd267ky2cipv2a-bash-5.3p20-man",
+        "out": "/nix/store/jqs61fdb9mwq6bxh4q48la40yv66s0yh-bash-5.3p20"
       },
       "system": "aarch64-linux",
       "group": "toplevel",
@@ -91,19 +88,18 @@
     {
       "attr_path": "bashNonInteractive",
       "broken": false,
-      "derivation": "/nix/store/y4y6sfl3xlq6rwy04zmn47ljgjlgjm2b-bash-5.3p20.drv",
+      "derivation": "/nix/store/jhrzjjj77iys0dk34qds20w8zqp02vnv-bash-5.3p20.drv",
       "description": "GNU Bourne-Again Shell, the de facto standard shell on Linux",
       "install_id": "bash",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
       "name": "bash-5.3p20",
       "pname": "bashNonInteractive",
-      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
-      "rev_count": 1133805,
-      "rev_date": "2026-12-01T01:18:00Z",
-      "scrape_date": "2026-12-03T06:43:40.092074Z",
+      "rev": "39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
+      "rev_count": 1142255,
+      "rev_date": "2026-12-13T19:11:57Z",
+      "scrape_date": "2026-12-16T06:52:50.500594Z",
       "stabilities": [
-        "staging",
         "unstable"
       ],
       "unfree": false,
@@ -112,18 +108,15 @@
         "man",
         "out",
         "out",
-        "out",
-        "out",
-        "out",
         "out"
       ],
       "outputs": {
-        "debug": "/nix/store/yqm9jgb2isc7cjkyhxy1r1grkj2jibhs-bash-5.3p20-debug",
-        "dev": "/nix/store/jwwiyn4p7lzpsj536x9j6jf27h7gpjhj-bash-5.3p20-dev",
-        "doc": "/nix/store/bgrfqlznj20nqgf5i6w853pad1vj1xrw-bash-5.3p20-doc",
-        "info": "/nix/store/89rhaqqa402xqzdsvip8nxdlqsdxyaqk-bash-5.3p20-info",
-        "man": "/nix/store/nnf7cwxrdpnq9113jxbgxvk4ny5amavq-bash-5.3p20-man",
-        "out": "/nix/store/1cyiaq51190ixf0i9zs3rk4wqrfcxsvl-bash-5.3p20"
+        "debug": "/nix/store/n1mw31d4h7a31339qnbc8nsra4klg8w8-bash-5.3p20-debug",
+        "dev": "/nix/store/2yc7qcbgfbb9jma3h6wvffi0q10pbb4p-bash-5.3p20-dev",
+        "doc": "/nix/store/5yqiwkcsjfpf0iikz1s7y8ga6705c122-bash-5.3p20-doc",
+        "info": "/nix/store/j4m9xsbcrhij4xhyis2akw8k1a6wl0j1-bash-5.3p20-info",
+        "man": "/nix/store/dqxnh7a6lb6mq2y1vj52s4i1h5v7kd4q-bash-5.3p20-man",
+        "out": "/nix/store/0pyz2yqh3dicxn8sgiqgbvp052rxm42h-bash-5.3p20"
       },
       "system": "x86_64-linux",
       "group": "toplevel",

@@ -2867,6 +2867,11 @@
             {
               "attr_path": "curl",
               "broken": false,
+              "build_coordinate": {
+                "base_rev_count": 12345,
+                "catalog_inputs_index": 0,
+                "src_rev_count": 12345
+              },
               "catalog": "nixpkgs",
               "derivation": "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-curl-8.5.0.drv",
               "description": "A command line tool for transferring files with URL syntax",
@@ -2896,6 +2901,7 @@
               "rev_count": 12345,
               "rev_date": "2024-01-15T00:00:00Z",
               "scrape_date": "2024-01-15T00:00:00Z",
+              "source_is_base_catalog": true,
               "stabilities": [
                 "stable"
               ],
@@ -3818,10 +3824,6 @@
             "type": "string",
             "title": "Rev"
           },
-          "rev_count": {
-            "type": "integer",
-            "title": "Rev Count"
-          },
           "rev_date": {
             "type": "string",
             "format": "date-time",
@@ -3857,6 +3859,10 @@
                 "$ref": "#/components/schemas/BuildType"
               }
             ]
+          },
+          "rev_count": {
+            "type": "integer",
+            "title": "Rev Count"
           },
           "allow_lineage_change": {
             "type": "boolean",
@@ -3930,10 +3936,10 @@
         "required": [
           "url",
           "rev",
-          "rev_count",
           "rev_date",
           "locked_base_catalog_url",
-          "derivation"
+          "derivation",
+          "rev_count"
         ],
         "title": "PackageBuildWithNarInfo",
         "description": "The publish request body. Undeclared fields are ignored.",
@@ -3980,10 +3986,6 @@
             "type": "string",
             "title": "Rev"
           },
-          "rev_count": {
-            "type": "integer",
-            "title": "Rev Count"
-          },
           "rev_date": {
             "type": "string",
             "format": "date-time",
@@ -4025,11 +4027,6 @@
             "format": "date-time",
             "title": "Base Catalog Rev Date"
           },
-          "base_catalog_rev_count": {
-            "title": "Base Catalog Rev Count",
-            "nullable": true,
-            "type": "integer"
-          },
           "build_coordinate": {
             "$ref": "#/components/schemas/BuildCoordinate"
           },
@@ -4051,7 +4048,6 @@
         "required": [
           "url",
           "rev",
-          "rev_count",
           "rev_date",
           "locked_base_catalog_url",
           "derivation",
@@ -4061,7 +4057,6 @@
         ],
         "title": "PackageBuildWithSizes",
         "example": {
-          "base_catalog_rev_count": 1078696,
           "base_catalog_rev_date": "2021-08-15T00:00:00Z",
           "build_coordinate": {
             "base_rev_count": 1078696,
@@ -4095,7 +4090,6 @@
           },
           "locked_base_catalog_url": "https://github.com/flox/nixpkgs?rev=99dc8785f6a0adac95f5e2ab05cc2e1bf666d172",
           "rev": "99dc8785f6a0adac95f5e2ab05cc2e1bf666d172",
-          "rev_count": 12345,
           "rev_date": "2021-09-01T00:00:00Z",
           "source_is_base_catalog": false,
           "url": "https://github.com/org/example"
@@ -4110,10 +4104,6 @@
           "rev": {
             "type": "string",
             "title": "Rev"
-          },
-          "rev_count": {
-            "type": "integer",
-            "title": "Rev Count"
           },
           "rev_date": {
             "type": "string",
@@ -4156,11 +4146,6 @@
             "format": "date-time",
             "title": "Base Catalog Rev Date"
           },
-          "base_catalog_rev_count": {
-            "title": "Base Catalog Rev Count",
-            "nullable": true,
-            "type": "integer"
-          },
           "build_coordinate": {
             "$ref": "#/components/schemas/BuildCoordinate"
           },
@@ -4182,7 +4167,6 @@
         "required": [
           "url",
           "rev",
-          "rev_count",
           "rev_date",
           "locked_base_catalog_url",
           "derivation",
@@ -4193,7 +4177,6 @@
         "title": "PackageBuildWithStabilities",
         "description": "A build as the builds endpoints return it, with its stabilities.",
         "example": {
-          "base_catalog_rev_count": 1078696,
           "base_catalog_rev_date": "2021-08-15T00:00:00Z",
           "build_coordinate": {
             "base_rev_count": 1078696,
@@ -4227,7 +4210,6 @@
           },
           "locked_base_catalog_url": "https://github.com/flox/nixpkgs?rev=99dc8785f6a0adac95f5e2ab05cc2e1bf666d172",
           "rev": "99dc8785f6a0adac95f5e2ab05cc2e1bf666d172",
-          "rev_count": 12345,
           "rev_date": "2021-09-01T00:00:00Z",
           "source_is_base_catalog": false,
           "url": "https://github.com/org/example"
@@ -4977,6 +4959,14 @@
             "nullable": true,
             "type": "string"
           },
+          "build_coordinate": {
+            "$ref": "#/components/schemas/BuildCoordinate"
+          },
+          "source_is_base_catalog": {
+            "type": "boolean",
+            "title": "Source Is Base Catalog",
+            "description": "Whether the build's source revision is its base catalog revision, as for nixpkgs builds and variants such as `flox-cuda`. Clients that show a coordinate to people show only its base part for such a build."
+          },
           "available_stabilities": {
             "title": "Available Stabilities",
             "description": "Every stability with a build of this version for this system, strictest first. `stabilities` names only the stabilities of the page this item's build comes from.",
@@ -5009,7 +4999,9 @@
           "unfree",
           "missing_builds",
           "stabilities",
-          "scrape_date"
+          "scrape_date",
+          "build_coordinate",
+          "source_is_base_catalog"
         ],
         "title": "PackageVersionInfo",
         "description": "One version of a package for one system, as `/packages` lists it."
@@ -5415,6 +5407,14 @@
             "nullable": true,
             "type": "string"
           },
+          "build_coordinate": {
+            "$ref": "#/components/schemas/BuildCoordinate"
+          },
+          "source_is_base_catalog": {
+            "type": "boolean",
+            "title": "Source Is Base Catalog",
+            "description": "Whether the build's source revision is its base catalog revision, as for nixpkgs builds and variants such as `flox-cuda`. Clients that show a coordinate to people show only its base part for such a build."
+          },
           "install_id": {
             "type": "string",
             "title": "Install Id"
@@ -5443,6 +5443,8 @@
           "missing_builds",
           "stabilities",
           "scrape_date",
+          "build_coordinate",
+          "source_is_base_catalog",
           "install_id"
         ],
         "title": "ResolvedPackageDescriptor"
@@ -5494,6 +5496,11 @@
               {
                 "attr_path": "curl",
                 "broken": false,
+                "build_coordinate": {
+                  "base_rev_count": 12345,
+                  "catalog_inputs_index": 0,
+                  "src_rev_count": 12345
+                },
                 "catalog": "nixpkgs",
                 "derivation": "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-curl-8.5.0.drv",
                 "description": "A command line tool for transferring files with URL syntax",
@@ -5523,6 +5530,7 @@
                 "rev_count": 12345,
                 "rev_date": "2024-01-15T00:00:00Z",
                 "scrape_date": "2024-01-15T00:00:00Z",
+                "source_is_base_catalog": true,
                 "stabilities": [
                   "stable"
                 ],

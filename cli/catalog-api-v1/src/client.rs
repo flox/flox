@@ -596,6 +596,11 @@ manifest packages were built via the traditional flox manifest workflow.*/
     ///        {
     ///          "attr_path": "curl",
     ///          "broken": false,
+    ///          "build_coordinate": {
+    ///            "base_rev_count": 12345,
+    ///            "catalog_inputs_index": 0,
+    ///            "src_rev_count": 12345
+    ///          },
     ///          "catalog": "nixpkgs",
     ///          "derivation": "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-curl-8.5.0.drv",
     ///          "description": "A command line tool for transferring files with URL syntax",
@@ -625,6 +630,7 @@ manifest packages were built via the traditional flox manifest workflow.*/
     ///          "rev_count": 12345,
     ///          "rev_date": "2024-01-15T00:00:00Z",
     ///          "scrape_date": "2024-01-15T00:00:00Z",
+    ///          "source_is_base_catalog": true,
     ///          "stabilities": [
     ///            "stable"
     ///          ],
@@ -3110,7 +3116,6 @@ Examples: `owner.package`, `owner.*` for the whole catalog, and
     ///  "title": "PackageBuildWithSizes",
     ///  "examples": [
     ///    {
-    ///      "base_catalog_rev_count": 1078696,
     ///      "base_catalog_rev_date": "2021-08-15T00:00:00Z",
     ///      "build_coordinate": {
     ///        "base_rev_count": 1078696,
@@ -3144,7 +3149,6 @@ Examples: `owner.package`, `owner.*` for the whole catalog, and
     ///      },
     ///      "locked_base_catalog_url": "https://github.com/flox/nixpkgs?rev=99dc8785f6a0adac95f5e2ab05cc2e1bf666d172",
     ///      "rev": "99dc8785f6a0adac95f5e2ab05cc2e1bf666d172",
-    ///      "rev_count": 12345,
     ///      "rev_date": "2021-09-01T00:00:00Z",
     ///      "source_is_base_catalog": false,
     ///      "url": "https://github.com/org/example"
@@ -3157,19 +3161,11 @@ Examples: `owner.package`, `owner.*` for the whole catalog, and
     ///    "derivation",
     ///    "locked_base_catalog_url",
     ///    "rev",
-    ///    "rev_count",
     ///    "rev_date",
     ///    "source_is_base_catalog",
     ///    "url"
     ///  ],
     ///  "properties": {
-    ///    "base_catalog_rev_count": {
-    ///      "title": "Base Catalog Rev Count",
-    ///      "type": [
-    ///        "integer",
-    ///        "null"
-    ///      ]
-    ///    },
     ///    "base_catalog_rev_date": {
     ///      "title": "Base Catalog Rev Date",
     ///      "type": "string",
@@ -3223,10 +3219,6 @@ Examples: `owner.package`, `owner.*` for the whole catalog, and
     ///      "title": "Rev",
     ///      "type": "string"
     ///    },
-    ///    "rev_count": {
-    ///      "title": "Rev Count",
-    ///      "type": "integer"
-    ///    },
     ///    "rev_date": {
     ///      "title": "Rev Date",
     ///      "type": "string",
@@ -3255,8 +3247,6 @@ Examples: `owner.package`, `owner.*` for the whole catalog, and
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
     pub struct PackageBuildWithSizes {
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub base_catalog_rev_count: ::std::option::Option<i64>,
         pub base_catalog_rev_date: ::chrono::DateTime<::chrono::offset::Utc>,
         pub build_coordinate: BuildCoordinate,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -3274,7 +3264,6 @@ Examples: `owner.package`, `owner.*` for the whole catalog, and
         )]
         pub ref_: ::std::option::Option<::std::string::String>,
         pub rev: ::std::string::String,
-        pub rev_count: i64,
         pub rev_date: ::chrono::DateTime<::chrono::offset::Utc>,
         ///Whether the build's source revision is its base catalog revision, as for nixpkgs builds and variants such as `flox-cuda`. Clients that show a coordinate to people show only its base part for such a build.
         pub source_is_base_catalog: bool,
@@ -3298,7 +3287,6 @@ Examples: `owner.package`, `owner.*` for the whole catalog, and
     ///  "description": "A build as the builds endpoints return it, with its stabilities.",
     ///  "examples": [
     ///    {
-    ///      "base_catalog_rev_count": 1078696,
     ///      "base_catalog_rev_date": "2021-08-15T00:00:00Z",
     ///      "build_coordinate": {
     ///        "base_rev_count": 1078696,
@@ -3332,7 +3320,6 @@ Examples: `owner.package`, `owner.*` for the whole catalog, and
     ///      },
     ///      "locked_base_catalog_url": "https://github.com/flox/nixpkgs?rev=99dc8785f6a0adac95f5e2ab05cc2e1bf666d172",
     ///      "rev": "99dc8785f6a0adac95f5e2ab05cc2e1bf666d172",
-    ///      "rev_count": 12345,
     ///      "rev_date": "2021-09-01T00:00:00Z",
     ///      "source_is_base_catalog": false,
     ///      "url": "https://github.com/org/example"
@@ -3345,19 +3332,11 @@ Examples: `owner.package`, `owner.*` for the whole catalog, and
     ///    "derivation",
     ///    "locked_base_catalog_url",
     ///    "rev",
-    ///    "rev_count",
     ///    "rev_date",
     ///    "source_is_base_catalog",
     ///    "url"
     ///  ],
     ///  "properties": {
-    ///    "base_catalog_rev_count": {
-    ///      "title": "Base Catalog Rev Count",
-    ///      "type": [
-    ///        "integer",
-    ///        "null"
-    ///      ]
-    ///    },
     ///    "base_catalog_rev_date": {
     ///      "title": "Base Catalog Rev Date",
     ///      "type": "string",
@@ -3411,10 +3390,6 @@ Examples: `owner.package`, `owner.*` for the whole catalog, and
     ///      "title": "Rev",
     ///      "type": "string"
     ///    },
-    ///    "rev_count": {
-    ///      "title": "Rev Count",
-    ///      "type": "integer"
-    ///    },
     ///    "rev_date": {
     ///      "title": "Rev Date",
     ///      "type": "string",
@@ -3443,8 +3418,6 @@ Examples: `owner.package`, `owner.*` for the whole catalog, and
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
     pub struct PackageBuildWithStabilities {
-        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-        pub base_catalog_rev_count: ::std::option::Option<i64>,
         pub base_catalog_rev_date: ::chrono::DateTime<::chrono::offset::Utc>,
         pub build_coordinate: BuildCoordinate,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -3462,7 +3435,6 @@ Examples: `owner.package`, `owner.*` for the whole catalog, and
         )]
         pub ref_: ::std::option::Option<::std::string::String>,
         pub rev: ::std::string::String,
-        pub rev_count: i64,
         pub rev_date: ::chrono::DateTime<::chrono::offset::Utc>,
         ///Whether the build's source revision is its base catalog revision, as for nixpkgs builds and variants such as `flox-cuda`. Clients that show a coordinate to people show only its base part for such a build.
         pub source_is_base_catalog: bool,
@@ -4721,6 +4693,7 @@ state implies. Absent (null) means ordinary circulation.*/
     ///  "required": [
     ///    "attr_path",
     ///    "broken",
+    ///    "build_coordinate",
     ///    "derivation",
     ///    "description",
     ///    "insecure",
@@ -4736,6 +4709,7 @@ state implies. Absent (null) means ordinary circulation.*/
     ///    "rev_count",
     ///    "rev_date",
     ///    "scrape_date",
+    ///    "source_is_base_catalog",
     ///    "stabilities",
     ///    "system",
     ///    "unfree",
@@ -4763,6 +4737,9 @@ state implies. Absent (null) means ordinary circulation.*/
     ///        "boolean",
     ///        "null"
     ///      ]
+    ///    },
+    ///    "build_coordinate": {
+    ///      "$ref": "#/components/schemas/BuildCoordinate"
     ///    },
     ///    "cache_uri": {
     ///      "title": "Cache Uri",
@@ -4860,6 +4837,11 @@ state implies. Absent (null) means ordinary circulation.*/
     ///      ],
     ///      "format": "date-time"
     ///    },
+    ///    "source_is_base_catalog": {
+    ///      "title": "Source Is Base Catalog",
+    ///      "description": "Whether the build's source revision is its base catalog revision, as for nixpkgs builds and variants such as `flox-cuda`. Clients that show a coordinate to people show only its base part for such a build.",
+    ///      "type": "boolean"
+    ///    },
     ///    "stabilities": {
     ///      "title": "Stabilities",
     ///      "type": [
@@ -4897,6 +4879,7 @@ state implies. Absent (null) means ordinary circulation.*/
             ::std::vec::Vec<::std::string::String>,
         >,
         pub broken: ::std::option::Option<bool>,
+        pub build_coordinate: BuildCoordinate,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub cache_uri: ::std::option::Option<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -4920,6 +4903,8 @@ state implies. Absent (null) means ordinary circulation.*/
         pub scrape_date: ::std::option::Option<
             ::chrono::DateTime<::chrono::offset::Utc>,
         >,
+        ///Whether the build's source revision is its base catalog revision, as for nixpkgs builds and variants such as `flox-cuda`. Clients that show a coordinate to people show only its base part for such a build.
+        pub source_is_base_catalog: bool,
         pub stabilities: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
         pub system: PackageSystem,
         pub unfree: ::std::option::Option<bool>,
@@ -5752,6 +5737,7 @@ state implies. Absent (null) means ordinary circulation.*/
     ///  "required": [
     ///    "attr_path",
     ///    "broken",
+    ///    "build_coordinate",
     ///    "derivation",
     ///    "description",
     ///    "insecure",
@@ -5768,6 +5754,7 @@ state implies. Absent (null) means ordinary circulation.*/
     ///    "rev_count",
     ///    "rev_date",
     ///    "scrape_date",
+    ///    "source_is_base_catalog",
     ///    "stabilities",
     ///    "system",
     ///    "unfree",
@@ -5784,6 +5771,9 @@ state implies. Absent (null) means ordinary circulation.*/
     ///        "boolean",
     ///        "null"
     ///      ]
+    ///    },
+    ///    "build_coordinate": {
+    ///      "$ref": "#/components/schemas/BuildCoordinate"
     ///    },
     ///    "cache_uri": {
     ///      "title": "Cache Uri",
@@ -5885,6 +5875,11 @@ state implies. Absent (null) means ordinary circulation.*/
     ///      ],
     ///      "format": "date-time"
     ///    },
+    ///    "source_is_base_catalog": {
+    ///      "title": "Source Is Base Catalog",
+    ///      "description": "Whether the build's source revision is its base catalog revision, as for nixpkgs builds and variants such as `flox-cuda`. Clients that show a coordinate to people show only its base part for such a build.",
+    ///      "type": "boolean"
+    ///    },
     ///    "stabilities": {
     ///      "title": "Stabilities",
     ///      "type": [
@@ -5917,6 +5912,7 @@ state implies. Absent (null) means ordinary circulation.*/
     pub struct ResolvedPackageDescriptor {
         pub attr_path: ::std::string::String,
         pub broken: ::std::option::Option<bool>,
+        pub build_coordinate: BuildCoordinate,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub cache_uri: ::std::option::Option<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -5941,6 +5937,8 @@ state implies. Absent (null) means ordinary circulation.*/
         pub scrape_date: ::std::option::Option<
             ::chrono::DateTime<::chrono::offset::Utc>,
         >,
+        ///Whether the build's source revision is its base catalog revision, as for nixpkgs builds and variants such as `flox-cuda`. Clients that show a coordinate to people show only its base part for such a build.
+        pub source_is_base_catalog: bool,
         pub stabilities: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
         pub system: PackageSystem,
         pub unfree: ::std::option::Option<bool>,
@@ -5970,6 +5968,11 @@ state implies. Absent (null) means ordinary circulation.*/
     ///          {
     ///            "attr_path": "curl",
     ///            "broken": false,
+    ///            "build_coordinate": {
+    ///              "base_rev_count": 12345,
+    ///              "catalog_inputs_index": 0,
+    ///              "src_rev_count": 12345
+    ///            },
     ///            "catalog": "nixpkgs",
     ///            "derivation": "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-curl-8.5.0.drv",
     ///            "description": "A command line tool for transferring files with URL syntax",
@@ -5999,6 +6002,7 @@ state implies. Absent (null) means ordinary circulation.*/
     ///            "rev_count": 12345,
     ///            "rev_date": "2024-01-15T00:00:00Z",
     ///            "scrape_date": "2024-01-15T00:00:00Z",
+    ///            "source_is_base_catalog": true,
     ///            "stabilities": [
     ///              "stable"
     ///            ],

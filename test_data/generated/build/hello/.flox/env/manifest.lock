@@ -1,10 +1,11 @@
 {
   "lockfile-version": 1,
   "manifest": {
-    "version": 1,
+    "schema-version": "1.19.0",
     "install": {
       "gcc": {
-        "pkg-path": "gcc"
+        "pkg-path": "gcc",
+        "outputs": "all"
       }
     },
     "options": {
@@ -20,30 +21,30 @@
     {
       "attr_path": "gcc",
       "broken": false,
-      "derivation": "/nix/store/i3p4rxmll5m30vqd5v8f6ild0yqcyp6j-gcc-wrapper-14.3.0.drv",
-      "description": "GNU Compiler Collection, version 14.3.0 (wrapper script)",
+      "derivation": "/nix/store/r14kgaaix0zss4dhff0c0scv4vqwk29g-gcc-wrapper-16.2.0.drv",
+      "description": "GNU Compiler Collection, version 16.2.0 (wrapper script)",
       "install_id": "gcc",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=1306659b587dc277866c7b69eb97e5f07864d8c4",
-      "name": "gcc-wrapper-14.3.0",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
+      "name": "gcc-wrapper-16.2.0",
       "pname": "gcc",
-      "rev": "1306659b587dc277866c7b69eb97e5f07864d8c4",
-      "rev_count": 912002,
-      "rev_date": "2025-12-15T06:20:37Z",
-      "scrape_date": "2025-12-16T03:01:32.505254Z",
+      "rev": "39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
+      "rev_count": 1142255,
+      "rev_date": "2026-12-13T19:11:57Z",
+      "scrape_date": "2026-12-16T05:53:39.399887Z",
       "stabilities": [
         "unstable"
       ],
       "unfree": false,
-      "version": "14.3.0",
+      "version": "16.2.0",
       "outputs_to_install": [
         "man",
         "out"
       ],
       "outputs": {
-        "info": "/nix/store/1lar3wzxglw0zhwzc7vly24xx36bl4ha-gcc-wrapper-14.3.0-info",
-        "man": "/nix/store/hhaqbbgq8za9kglfsfj46q21r4zad67r-gcc-wrapper-14.3.0-man",
-        "out": "/nix/store/8v1nfyjmlaw8a51dhrjapzipxyrhzxyp-gcc-wrapper-14.3.0"
+        "info": "/nix/store/7dpfgccvbrbzyv5iyamgaac5iqnry8d3-gcc-wrapper-16.2.0-info",
+        "man": "/nix/store/b75a147agpmd1i9bdjplk0n5z3hqg4xj-gcc-wrapper-16.2.0-man",
+        "out": "/nix/store/0xj0g388jnlnpn4fxs2wrrkb037n95p9-gcc-wrapper-16.2.0"
       },
       "system": "aarch64-darwin",
       "group": "toplevel",
@@ -52,30 +53,31 @@
     {
       "attr_path": "gcc",
       "broken": false,
-      "derivation": "/nix/store/mkfdpq06yl2cc7pglhg9xp9ss0sdq041-gcc-wrapper-14.3.0.drv",
-      "description": "GNU Compiler Collection, version 14.3.0 (wrapper script)",
+      "derivation": "/nix/store/kscs9zdjmc4gb69fcc44b83lpbc5gjyq-gcc-wrapper-16.2.0.drv",
+      "description": "GNU Compiler Collection, version 16.2.0 (wrapper script)",
       "install_id": "gcc",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=1306659b587dc277866c7b69eb97e5f07864d8c4",
-      "name": "gcc-wrapper-14.3.0",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
+      "name": "gcc-wrapper-16.2.0",
       "pname": "gcc",
-      "rev": "1306659b587dc277866c7b69eb97e5f07864d8c4",
-      "rev_count": 912002,
-      "rev_date": "2025-12-15T06:20:37Z",
-      "scrape_date": "2025-12-16T03:17:36.109541Z",
+      "rev": "39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
+      "rev_count": 1142255,
+      "rev_date": "2026-12-13T19:11:57Z",
+      "scrape_date": "2026-12-16T06:22:01.748738Z",
       "stabilities": [
         "unstable"
       ],
       "unfree": false,
-      "version": "14.3.0",
+      "version": "16.2.0",
       "outputs_to_install": [
         "man",
+        "out",
         "out"
       ],
       "outputs": {
-        "info": "/nix/store/ibhizkj7d278admccd3b6d3cab5ny147-gcc-wrapper-14.3.0-info",
-        "man": "/nix/store/2f2wsf8vcd02j3lzjmvp21cw8gx1aj4m-gcc-wrapper-14.3.0-man",
-        "out": "/nix/store/48ywmq5vl4jld47z5f1p662vwi0anw6y-gcc-wrapper-14.3.0"
+        "info": "/nix/store/j3dz31r7y3iar94l9wb335yc00sdmf26-gcc-wrapper-16.2.0-info",
+        "man": "/nix/store/dyy7sx6v2f1cq5cda7f0c09p61k2cnh4-gcc-wrapper-16.2.0-man",
+        "out": "/nix/store/wks7h8mxdjc96avlgcl0vp1ydd2sib8r-gcc-wrapper-16.2.0"
       },
       "system": "aarch64-linux",
       "group": "toplevel",
@@ -84,62 +86,31 @@
     {
       "attr_path": "gcc",
       "broken": false,
-      "derivation": "/nix/store/b679xrx1w84qin4pfy98b0plnclz81xm-gcc-wrapper-14.3.0.drv",
-      "description": "GNU Compiler Collection, version 14.3.0 (wrapper script)",
+      "derivation": "/nix/store/nb0rr1kxdhjsjmalnj5sabzqkwk6fiq9-gcc-wrapper-16.2.0.drv",
+      "description": "GNU Compiler Collection, version 16.2.0 (wrapper script)",
       "install_id": "gcc",
       "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=1306659b587dc277866c7b69eb97e5f07864d8c4",
-      "name": "gcc-wrapper-14.3.0",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
+      "name": "gcc-wrapper-16.2.0",
       "pname": "gcc",
-      "rev": "1306659b587dc277866c7b69eb97e5f07864d8c4",
-      "rev_count": 912002,
-      "rev_date": "2025-12-15T06:20:37Z",
-      "scrape_date": "2025-12-16T03:33:49.329635Z",
+      "rev": "39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
+      "rev_count": 1142255,
+      "rev_date": "2026-12-13T19:11:57Z",
+      "scrape_date": "2026-12-16T06:52:50.557320Z",
       "stabilities": [
         "unstable"
       ],
       "unfree": false,
-      "version": "14.3.0",
+      "version": "16.2.0",
       "outputs_to_install": [
         "man",
+        "out",
         "out"
       ],
       "outputs": {
-        "info": "/nix/store/yw6b0v6ck58rhflv2fl729p4d4kc7am2-gcc-wrapper-14.3.0-info",
-        "man": "/nix/store/r2j5jn249yfy4mi8r3mc8qfpxvhcc5b6-gcc-wrapper-14.3.0-man",
-        "out": "/nix/store/rx0314wlamy1kqwq1ya539ng8njwbznz-gcc-wrapper-14.3.0"
-      },
-      "system": "x86_64-darwin",
-      "group": "toplevel",
-      "priority": 5
-    },
-    {
-      "attr_path": "gcc",
-      "broken": false,
-      "derivation": "/nix/store/xd09z9hp96djzb97y37k6pfmd12w3509-gcc-wrapper-14.3.0.drv",
-      "description": "GNU Compiler Collection, version 14.3.0 (wrapper script)",
-      "install_id": "gcc",
-      "license": "GPL-3.0-or-later",
-      "locked_url": "https://github.com/flox/nixpkgs?rev=1306659b587dc277866c7b69eb97e5f07864d8c4",
-      "name": "gcc-wrapper-14.3.0",
-      "pname": "gcc",
-      "rev": "1306659b587dc277866c7b69eb97e5f07864d8c4",
-      "rev_count": 912002,
-      "rev_date": "2025-12-15T06:20:37Z",
-      "scrape_date": "2025-12-16T03:49:55.666498Z",
-      "stabilities": [
-        "unstable"
-      ],
-      "unfree": false,
-      "version": "14.3.0",
-      "outputs_to_install": [
-        "man",
-        "out"
-      ],
-      "outputs": {
-        "info": "/nix/store/3rfwb68rg2nna0b4cj222wyz5iwkgkww-gcc-wrapper-14.3.0-info",
-        "man": "/nix/store/bb8rnwrvpa8z5x3yxr9sndqs31zl11bc-gcc-wrapper-14.3.0-man",
-        "out": "/nix/store/vr15iyyykg9zai6fpgvhcgyw7gckl78w-gcc-wrapper-14.3.0"
+        "info": "/nix/store/qgjn12ns6ijaa6235yswn94j9spjpnq9-gcc-wrapper-16.2.0-info",
+        "man": "/nix/store/9ajaryv0602cskpgsa061l9kgzyrkl1r-gcc-wrapper-16.2.0-man",
+        "out": "/nix/store/2kc8y3acq22x2s36q52haxkagvvkj8ag-gcc-wrapper-16.2.0"
       },
       "system": "x86_64-linux",
       "group": "toplevel",
