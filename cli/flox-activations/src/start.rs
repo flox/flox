@@ -241,9 +241,10 @@ fn signal_new_process_compose(
             error!(%err, "failed to stop process-compose");
         }
         if !wait_for_manager_to_stop(socket_path, activation_timeout) {
-            bail!(
-                "Failed to restart services: the previous service manager did not stop within {activation_timeout:.1?}."
-            );
+            bail!(formatdoc! {"
+                Failed to restart services: the previous service manager did not stop within {activation_timeout:.1?}.
+                It may still be shutting down.
+                Check with 'flox services status'."});
         }
     }
 
