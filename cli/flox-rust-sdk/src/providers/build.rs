@@ -272,6 +272,21 @@ pub enum NixyLicense {
     String(String),
     /// Multiple licenses as a list of maps or strings
     ComplexList(Vec<NixyLicense>),
+    /// An `OR` or `AND` of licenses, from nixpkgs' `lib.licenses.OR` and
+    /// `lib.licenses.AND` (`licenseType = "compound"`)
+    Compound {
+        operator: String,
+        licenses: Vec<NixyLicense>,
+    },
+    /// A license with an exception, from nixpkgs' `lib.licenses.WITH`
+    /// (`licenseType = "exception"`)
+    Exception {
+        license: Box<NixyLicense>,
+        exception: Box<NixyLicense>,
+    },
+    /// A license or any later version, from nixpkgs' `lib.licenses.PLUS`
+    /// (`licenseType = "plus"`)
+    Plus { license: Box<NixyLicense> },
     /// License information as a map (e.g., license names to booleans or strings)
     Map {
         #[serde(rename = "spdxId")]
@@ -309,6 +324,9 @@ impl NixyLicense {
     /// These rules are a port from the existing scraping logic for consistency.
     /// - String: Returns the string as-is
     /// - ComplexList: Recursively converts each element and returns a comma-separated string
+    /// - Compound: Joins the licenses with " OR " or " AND ", in parentheses when nested
+    /// - Exception: Returns "<license> WITH <exception>"
+    /// - Plus: Returns "<license>+"
     /// - Map: Returns the first available key in order of preference: "spdxId", "fullName", "shortName", "url"
     pub fn to_catalog_license(&self) -> Result<String, ManifestBuilderError> {
         match self {
@@ -320,12 +338,34 @@ impl NixyLicense {
                     .collect();
                 Ok(format!("[ {} ]", license_strings?.join(", ")))
             },
+            NixyLicense::Compound { operator, licenses } => {
+                let license_strings = licenses
+                    .iter()
+                    .map(|license| license.to_catalog_operand())
+                    .collect::<Result<Vec<String>, ManifestBuilderError>>()?;
+                Ok(license_strings.join(&format!(" {operator} ")))
+            },
+            NixyLicense::Exception { license, exception } => Ok(format!(
+                "{} WITH {}",
+                license.to_catalog_operand()?,
+                exception.to_catalog_license()?
+            )),
+            NixyLicense::Plus { license } => Ok(format!("{}+", license.to_catalog_operand()?)),
             NixyLicense::Map {
                 spdx_id,
                 full_name,
                 short_name,
                 url,
             } => NixyLicense::license_map_to_string(spdx_id, full_name, short_name, url),
+        }
+    }
+
+    /// Like [`NixyLicense::to_catalog_license`], with a compound license in
+    /// parentheses, so it reads as one operand of an enclosing expression.
+    fn to_catalog_operand(&self) -> Result<String, ManifestBuilderError> {
+        match self {
+            NixyLicense::Compound { .. } => Ok(format!("({})", self.to_catalog_license()?)),
+            _ => self.to_catalog_license(),
         }
     }
 }
@@ -1569,6 +1609,110 @@ mod license_tests {
         assert_eq!(
             license.to_catalog_license().unwrap(),
             "[ GPL-2.0-or-later, Unfree ]"
+        );
+    }
+
+    /// `meta.license` of nixpkgs' `cudaPackages.nvtx`, built with
+    /// `lib.licenses.WITH`.
+    #[test]
+    fn test_deserialize_nixpkgs_with_exception() {
+        let json = r#"{
+            "exception": {
+                "deprecated": false,
+                "free": true,
+                "fullName": "LLVM Exception",
+                "licenseType": "simple",
+                "redistributable": true,
+                "shortName": "llvm-exception",
+                "spdxId": "LLVM-exception",
+                "url": "https://spdx.org/licenses/LLVM-exception.html"
+            },
+            "license": {
+                "deprecated": false,
+                "free": true,
+                "fullName": "Apache License 2.0",
+                "licenseType": "simple",
+                "redistributable": true,
+                "shortName": "asl20",
+                "spdxId": "Apache-2.0",
+                "url": "https://spdx.org/licenses/Apache-2.0.html"
+            },
+            "licenseType": "exception",
+            "operator": "WITH"
+        }"#;
+        let license: NixyLicense = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            license.to_catalog_license().unwrap(),
+            "Apache-2.0 WITH LLVM-exception"
+        );
+    }
+
+    #[test]
+    fn test_deserialize_nixpkgs_compound_or() {
+        let json = r#"{
+            "licenseType": "compound",
+            "operator": "OR",
+            "licenses": [
+                { "licenseType": "simple", "spdxId": "MIT", "fullName": "MIT License" },
+                { "licenseType": "simple", "spdxId": "Apache-2.0", "fullName": "Apache License 2.0" }
+            ]
+        }"#;
+        let license: NixyLicense = serde_json::from_str(json).unwrap();
+        assert_eq!(license.to_catalog_license().unwrap(), "MIT OR Apache-2.0");
+    }
+
+    #[test]
+    fn test_deserialize_nixpkgs_plus() {
+        let json = r#"{
+            "licenseType": "plus",
+            "operator": "+",
+            "license": { "licenseType": "simple", "spdxId": "EUPL-1.1", "fullName": "European Union Public License 1.1" }
+        }"#;
+        let license: NixyLicense = serde_json::from_str(json).unwrap();
+        assert_eq!(license.to_catalog_license().unwrap(), "EUPL-1.1+");
+    }
+
+    #[test]
+    fn test_deserialize_nixpkgs_nested_operators() {
+        let json = r#"{
+            "licenseType": "compound",
+            "operator": "AND",
+            "licenses": [
+                {
+                    "licenseType": "compound",
+                    "operator": "OR",
+                    "licenses": [ { "spdxId": "MIT" }, { "spdxId": "Apache-2.0" } ]
+                },
+                {
+                    "licenseType": "exception",
+                    "operator": "WITH",
+                    "license": { "spdxId": "GPL-2.0-only" },
+                    "exception": { "spdxId": "Classpath-exception-2.0" }
+                }
+            ]
+        }"#;
+        let license: NixyLicense = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            license.to_catalog_license().unwrap(),
+            "(MIT OR Apache-2.0) AND GPL-2.0-only WITH Classpath-exception-2.0"
+        );
+    }
+
+    #[test]
+    fn test_deserialize_nixpkgs_operators_in_list() {
+        let json = r#"[
+            { "spdxId": "BSD-3-Clause" },
+            {
+                "licenseType": "exception",
+                "operator": "WITH",
+                "license": { "spdxId": "Apache-2.0" },
+                "exception": { "spdxId": "LLVM-exception" }
+            }
+        ]"#;
+        let license: NixyLicense = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            license.to_catalog_license().unwrap(),
+            "[ BSD-3-Clause, Apache-2.0 WITH LLVM-exception ]"
         );
     }
 }
