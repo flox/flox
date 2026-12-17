@@ -4791,7 +4791,8 @@ Setting PATH from ${rc_file}"
   # Pre-fetch, separately from the activation timeout below.
   # Skip the test if we're running a release
   # Right after the tag is pushed, the release may not be in the binary cache
-  # yet, and building it from source can outlast the CI job. Skip instead.
+  # yet, and building it from source can outlast the CI job. Fail fast with a
+  # clear message instead; a rerun passes once the release is cached.
   prefetch_status=0
   OUTPUT=$(timeout 300 nix build \
     --extra-experimental-features 'nix-command flakes' \
@@ -4800,7 +4801,8 @@ Setting PATH from ${rc_file}"
     if [[ "$OUTPUT" == *"No commit found for SHA: v${FLOX_LATEST_VERSION}"* ]]; then
       skip "skipping compatibility check for what is likely a release commit"
     elif [ "$prefetch_status" -eq 124 ]; then
-      skip "v${FLOX_LATEST_VERSION} did not build within 300s; likely not in the binary cache yet"
+      echo "v${FLOX_LATEST_VERSION} did not build within 300s; it is likely not in the binary cache yet. Rerun once it is."
+      exit 1
     else
       echo "$OUTPUT"
       exit 1
