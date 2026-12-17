@@ -263,14 +263,16 @@ fn already_published_message(
 ///
 /// Returns `None` when this exact build was already published, after
 /// printing its provenance, and otherwise the lineage override the publish
-/// carries. A lineage change is confirmed here, bound to the registration
-/// the server reported, or refused when no prompt is possible. A failed
-/// check stops the publish: the publish request goes to the same server
-/// after the build and would most likely fail the same way.
+/// carries. A lineage change is allowed by `allow_lineage_change` or
+/// confirmed here, either way bound to the registration the server
+/// reported, and refused when neither is possible. A failed check stops the
+/// publish: the publish request goes to the same server after the build and
+/// would most likely fail the same way.
 async fn run_preflight(
     client: &impl CatalogClientTrait,
     query: CheckBuildQuery<'_>,
     requested_source: &str,
+    allow_lineage_change: bool,
     floxhub_base_url: &Url,
 ) -> Result<Option<LineageOverride>, PublishError> {
     let (catalog_name, package_name) = (query.catalog_name, query.package_name);
@@ -281,6 +283,12 @@ async fn run_preflight(
     match preflight(response).map_err(PublishError::CatalogError)? {
         Preflight::LineageChanged(registered) => {
             let registered_display = display_source(&registered.url, registered.ref_.as_deref());
+            if allow_lineage_change {
+                message::info(format!(
+                    "Replacing the registered source {registered_display} with {requested_source}."
+                ));
+                return Ok(Some(LineageOverride::Expected(registered)));
+            }
             if !Dialog::can_prompt() {
                 return Err(PublishError::CatalogError(
                     FloxhubClientError::SourceLineageChange(SourceLineageChange {
@@ -633,47 +641,39 @@ impl Publish {
         // publish makes.
         let factory_run_token = factory_run_token_from_env();
 
-        let mut lineage_override = if publish_config.allow_lineage_change {
-            LineageOverride::Unbound
-        } else {
-            LineageOverride::Refuse
+        // Check the target's own identity; dependency metadata cannot stand in.
+        let dot_flox_dir = publish_provider
+            .env_metadata
+            .rel_expression_build_base_dir
+            .to_string_lossy();
+        let query = CheckBuildQuery {
+            catalog_name: &catalog_name,
+            package_name: publish_provider.package_metadata.package.name().as_ref(),
+            source_url: &publish_provider.env_metadata.build_repo_meta.url,
+            source_rev: &publish_provider.env_metadata.build_repo_meta.rev,
+            nixpkgs_rev,
+            system,
+            locked_inputs: &closure.locked_inputs,
+            factory_run_token: factory_run_token.as_deref(),
+            direct_inputs: &closure.direct_inputs,
+            source_ref: &publish_provider.env_metadata.build_repo_meta.ref_,
+            dot_flox_dir: &dot_flox_dir,
         };
-        // Explicit source replacement must reach publish even for an existing build.
-        if !publish_config.allow_lineage_change {
-            // Check the target's own identity; dependency metadata cannot stand in.
-            let dot_flox_dir = publish_provider
-                .env_metadata
-                .rel_expression_build_base_dir
-                .to_string_lossy();
-            let query = CheckBuildQuery {
-                catalog_name: &catalog_name,
-                package_name: publish_provider.package_metadata.package.name().as_ref(),
-                source_url: &publish_provider.env_metadata.build_repo_meta.url,
-                source_rev: &publish_provider.env_metadata.build_repo_meta.rev,
-                nixpkgs_rev,
-                system,
-                locked_inputs: &closure.locked_inputs,
-                factory_run_token: factory_run_token.as_deref(),
-                direct_inputs: &closure.direct_inputs,
-                source_ref: &publish_provider.env_metadata.build_repo_meta.ref_,
-                dot_flox_dir: &dot_flox_dir,
-            };
-            let build_repo_meta = &publish_provider.env_metadata.build_repo_meta;
-            let requested_source =
-                display_source(build_repo_meta.url.as_str(), Some(&build_repo_meta.ref_));
-            match run_preflight(
-                &flox.floxhub_client,
-                query,
-                &requested_source,
-                flox.floxhub.base_url(),
-            )
-            .await
-            .map_err(publish_failure)?
-            {
-                Some(confirmed) => lineage_override = confirmed,
-                None => return Ok(()),
-            }
-        }
+        let build_repo_meta = &publish_provider.env_metadata.build_repo_meta;
+        let requested_source =
+            display_source(build_repo_meta.url.as_str(), Some(&build_repo_meta.ref_));
+        let Some(lineage_override) = run_preflight(
+            &flox.floxhub_client,
+            query,
+            &requested_source,
+            publish_config.allow_lineage_change,
+            flox.floxhub.base_url(),
+        )
+        .await
+        .map_err(publish_failure)?
+        else {
+            return Ok(());
+        };
 
         let build_metadata = check_build_metadata(
             &flox,
@@ -1092,7 +1092,8 @@ mod tests {
     }
 
     /// Tests cannot prompt, so a lineage change stops the publish before
-    /// the build. A failed check stops it too.
+    /// the build unless `--allow-lineage-change` binds it to the reported
+    /// registration. A failed check stops the publish too.
     #[tokio::test]
     async fn run_preflight_acts_on_the_check_build_answer() {
         use std::collections::BTreeMap;
@@ -1112,25 +1113,42 @@ mod tests {
         };
         let source_url = url::Url::parse("https://github.com/org/fork").unwrap();
         let locked_inputs = BTreeMap::new();
-        for (status, body, expected) in [
+        let lineage_changed =
+            serde_json::to_value(make_check_response(true, Some(registered.clone()), true))
+                .unwrap();
+        for (allow_lineage_change, status, body, expected) in [
             (
+                false,
                 200,
-                serde_json::to_value(make_check_response(true, Some(registered.clone()), true))
-                    .unwrap(),
+                lineage_changed.clone(),
                 Err(Some(lineage_change)),
             ),
             (
+                true,
+                200,
+                lineage_changed,
+                Ok(Some(LineageOverride::Expected(registered.clone()))),
+            ),
+            (
+                false,
                 200,
                 serde_json::to_value(make_check_response(false, None, true)).unwrap(),
                 Ok(Some(LineageOverride::Refuse)),
             ),
-            (200, serde_json::to_value(make_hit()).unwrap(), Ok(None)),
             (
+                true,
+                200,
+                serde_json::to_value(make_hit()).unwrap(),
+                Ok(None),
+            ),
+            (
+                true,
                 200,
                 serde_json::to_value(make_check_response(false, None, false)).unwrap(),
                 Ok(Some(LineageOverride::Refuse)),
             ),
             (
+                false,
                 500,
                 serde_json::json!({"detail": "Internal Server Error"}),
                 Err(None),
@@ -1157,18 +1175,27 @@ mod tests {
                 dot_flox_dir: ".flox",
             };
 
-            let result = run_preflight(&client, query, requested_source, &floxhub_url())
-                .await
-                .map_err(|err| match err {
-                    PublishError::CatalogError(FloxhubClientError::SourceLineageChange(change)) => {
-                        Some(change)
-                    },
-                    PublishError::CatalogError(_) => None,
-                    err => panic!("unexpected error: {err}"),
-                });
+            let result = run_preflight(
+                &client,
+                query,
+                requested_source,
+                allow_lineage_change,
+                &floxhub_url(),
+            )
+            .await
+            .map_err(|err| match err {
+                PublishError::CatalogError(FloxhubClientError::SourceLineageChange(change)) => {
+                    Some(change)
+                },
+                PublishError::CatalogError(_) => None,
+                err => panic!("unexpected error: {err}"),
+            });
 
             mock.assert();
-            assert_eq!(result, expected, "{status} {body}");
+            assert_eq!(
+                result, expected,
+                "allow_lineage_change={allow_lineage_change} {status} {body}"
+            );
         }
     }
 
