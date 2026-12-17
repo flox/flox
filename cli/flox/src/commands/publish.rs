@@ -615,8 +615,7 @@ impl Publish {
         // Dedup: ask the catalog server if this exact build has already been
         // published before paying for the upload — and, when the closure
         // identity is knowable without a build, before paying for the build
-        // too. An unparsable system is left for the build to report; the
-        // check is skipped rather than failed.
+        // too.
         let nixpkgs_rev = publish_provider.package_metadata.base_catalog_ref.rev();
         let nixpkgs_rev = nixpkgs_rev.as_deref().unwrap_or_else(|| {
             warn!(
@@ -626,18 +625,16 @@ impl Publish {
             );
             ""
         });
-        // An explicit `--system` the catalog cannot represent would
-        // otherwise silently skip the dedup check, pay for a full build, and
-        // fail later with a generic error; reject it by name up front. The
-        // native system always parses, so its fallible parse only guards
-        // against the impossible.
-        let dedup_system = match system_override_inner.as_deref() {
-            Some(value) => Some(PackageSystem::from_str(value).map_err(|_| {
+        // An explicit `--system` the catalog cannot represent is rejected by
+        // name before the build.
+        let system = match system_override_inner.as_deref() {
+            Some(value) => PackageSystem::from_str(value).map_err(|_| {
                 anyhow!(
                     "'{value}' is not a system Flox can build for; expected 'aarch64-darwin', 'aarch64-linux', 'x86_64-darwin' or 'x86_64-linux'."
                 )
-            })?),
-            None => PackageSystem::from_str(&flox.system).ok(),
+            })?,
+            None => PackageSystem::from_str(&flox.system)
+                .expect("the native system is not a system the catalog supports"),
         };
         // Read once and forwarded, unread, on every catalog-server call this
         // publish makes.
@@ -649,9 +646,7 @@ impl Publish {
             LineageOverride::Refuse
         };
         // Explicit source replacement must reach publish even for an existing build.
-        if let Some(system) = dedup_system
-            && !publish_config.allow_lineage_change
-        {
+        if !publish_config.allow_lineage_change {
             // Check the target's own identity; dependency metadata cannot stand in.
             let dot_flox_dir = publish_provider
                 .env_metadata
