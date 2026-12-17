@@ -123,9 +123,12 @@ impl IncludeFetcher {
                     .map_err(ManagedEnvironmentError::Generations)?;
                 Lockfile::from_str(&lockfile_content)?
             },
-            None => environment
-                .existing_lockfile(flox)?
-                .expect("remote environments should always be locked"),
+            None => environment.existing_lockfile(flox)?.ok_or_else(|| {
+                EnvironmentError::IncludedRemoteNotLocked {
+                    owner: remote.owner().to_string(),
+                    name: remote.name().to_string(),
+                }
+            })?,
         };
         let manifest = lockfile.manifest;
         let name = name
