@@ -7971,30 +7971,36 @@ Sends a `POST` request to `/api/v1/catalog/catalogs/{catalog_name}/packages/{pac
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
-    /**Get a package's builds at one revision count
+    /**Get a package's builds at one revision count, or one build
 
-Get a package's builds at one revision count, with each output's
-recorded sizes. Builds against the newest base catalog come first. Within
-a base catalog, builds are ordered as the resolver prefers them.
+Get a package's builds at one revision count, or the build at one
+coordinate, with each output's recorded sizes. Builds against the newest
+base catalog come first. Within a base catalog, builds are in the order
+the resolver ranks them. For a coordinate, only the first of its builds
+on each system is returned.
 
 Path Parameters:
 - **catalog_name**: The name of the catalog
 - **package_name**: The name of the package
-- **rev_count**: The source revision count of the builds
+- **build**: A source revision count, or a build coordinate
 
 Returns:
 - **PackageRevisionBuilds**
 
-Sends a `GET` request to `/api/v1/catalog/catalogs/{catalog_name}/packages/{package_name}/builds/{rev_count}`
+Sends a `GET` request to `/api/v1/catalog/catalogs/{catalog_name}/packages/{package_name}/builds/{build}`
 
+Arguments:
+- `catalog_name`
+- `package_name`
+- `build`: A source revision count, such as `42`, or a build coordinate, such as `42.1.1078696`
 */
-    pub async fn get_package_revision_builds_api_v1_catalog_catalogs_catalog_name_packages_package_name_builds_rev_count_get<
+    pub async fn get_package_revision_builds_api_v1_catalog_catalogs_catalog_name_packages_package_name_builds_build_get<
         'a,
     >(
         &'a self,
         catalog_name: &'a types::CatalogName,
         package_name: &'a types::PackageName,
-        rev_count: i64,
+        build: &'a str,
     ) -> Result<
         ResponseValue<types::PackageRevisionBuilds>,
         Error<types::ErrorResponse>,
@@ -8004,7 +8010,7 @@ Sends a `GET` request to `/api/v1/catalog/catalogs/{catalog_name}/packages/{pack
             self.baseurl,
             encode_path(&catalog_name.to_string()),
             encode_path(&package_name.to_string()),
-            encode_path(&rev_count.to_string()),
+            encode_path(&build.to_string()),
         );
         let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
         header_map
@@ -8023,7 +8029,7 @@ Sends a `GET` request to `/api/v1/catalog/catalogs/{catalog_name}/packages/{pack
             .headers(header_map)
             .build()?;
         let info = OperationInfo {
-            operation_id: "get_package_revision_builds_api_v1_catalog_catalogs_catalog_name_packages_package_name_builds_rev_count_get",
+            operation_id: "get_package_revision_builds_api_v1_catalog_catalogs_catalog_name_packages_package_name_builds_build_get",
         };
         self.pre(&mut request, &info).await?;
         let result = self.exec(request, &info).await;

@@ -1666,14 +1666,14 @@
         }
       }
     },
-    "/api/v1/catalog/catalogs/{catalog_name}/packages/{package_name}/builds/{rev_count}": {
+    "/api/v1/catalog/catalogs/{catalog_name}/packages/{package_name}/builds/{build}": {
       "get": {
         "tags": [
           "catalogs"
         ],
-        "summary": "Get a package's builds at one revision count",
-        "description": "Get a package's builds at one revision count, with each output's\nrecorded sizes. Builds against the newest base catalog come first. Within\na base catalog, builds are ordered as the resolver prefers them.\n\nPath Parameters:\n- **catalog_name**: The name of the catalog\n- **package_name**: The name of the package\n- **rev_count**: The source revision count of the builds\n\nReturns:\n- **PackageRevisionBuilds**",
-        "operationId": "get_package_revision_builds_api_v1_catalog_catalogs__catalog_name__packages__package_name__builds__rev_count__get",
+        "summary": "Get a package's builds at one revision count, or one build",
+        "description": "Get a package's builds at one revision count, or the build at one\ncoordinate, with each output's recorded sizes. Builds against the newest\nbase catalog come first. Within a base catalog, builds are in the order\nthe resolver ranks them. For a coordinate, only the first of its builds\non each system is returned.\n\nPath Parameters:\n- **catalog_name**: The name of the catalog\n- **package_name**: The name of the package\n- **build**: A source revision count, or a build coordinate\n\nReturns:\n- **PackageRevisionBuilds**",
+        "operationId": "get_package_revision_builds_api_v1_catalog_catalogs__catalog_name__packages__package_name__builds__build__get",
         "security": [
           {
             "HTTPBearer": []
@@ -1683,17 +1683,6 @@
           }
         ],
         "parameters": [
-          {
-            "name": "rev_count",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "maximum": 2147483647,
-              "minimum": 0,
-              "title": "Rev Count"
-            }
-          },
           {
             "name": "catalog_name",
             "in": "path",
@@ -1717,11 +1706,22 @@
               "name": "package_name",
               "example": "curl"
             }
+          },
+          {
+            "name": "build",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "A source revision count, such as `42`, or a build coordinate, such as `42.1.1078696`",
+              "title": "Build"
+            },
+            "description": "A source revision count, such as `42`, or a build coordinate, such as `42.1.1078696`"
           }
         ],
         "responses": {
           "200": {
-            "description": "The builds at the revision count, with recorded output sizes",
+            "description": "The builds at the revision count, or the build at the coordinate, with recorded output sizes",
             "content": {
               "application/json": {
                 "schema": {
