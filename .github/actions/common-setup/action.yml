@@ -86,4 +86,17 @@ runs:
         echo "REMOTE_SERVER_USER_KNOWN_HOSTS_FILE=$REMOTE_SERVER_USER_KNOWN_HOSTS_FILE" >> $GITHUB_ENV
         if [ -n "$REMOTE_SERVER_ADDRESS" ]; then
           tailscale -- ping "$REMOTE_SERVER_ADDRESS"
+          # `tailscale ping` resolves the name through tailscaled. ssh and scp
+          # use the system resolver, which can lag behind on a fresh runner
+          # ("Could not resolve hostname"). Wait until it resolves the name.
+          if command -v getent > /dev/null; then
+            for attempt in $(seq 1 60); do
+              getent hosts "$REMOTE_SERVER_ADDRESS" && break
+              if [ "$attempt" -eq 60 ]; then
+                echo "::error::$REMOTE_SERVER_ADDRESS did not resolve within 60s"
+                exit 1
+              fi
+              sleep 1
+            done
+          fi
         fi
