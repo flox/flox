@@ -129,6 +129,12 @@ pub enum PublishError {
     #[error("Publish canceled. The registered source was not changed.")]
     LineageChangeDeclined,
 
+    /// The registration a publish was bound to changed during the build.
+    #[error(
+        "The registered source changed while the package built. Run 'flox publish' again to review the new source."
+    )]
+    LineageChangedDuringBuild,
+
     /// A deep override attribute name failed the catalog's non-empty-name
     /// constraint. `deep_override_attr_paths_in` scans real directory and
     /// file names, which are never empty, so this should not occur in
@@ -243,6 +249,11 @@ async fn publish_build_with_confirmation(
     let result = client
         .publish_build(catalog_name, package_name, &build_info)
         .await;
+    if let Err(FloxhubClientError::SourceLineageChange(_)) = &result
+        && lineage_override != LineageOverride::Refuse
+    {
+        return Err(PublishError::LineageChangedDuringBuild);
+    }
     if let Err(FloxhubClientError::SourceLineageChange(change)) = &result
         && lineage_override == LineageOverride::Refuse
         && confirm(change).await?
@@ -1843,15 +1854,11 @@ pub mod tests {
     }
 
     /// An override that was already granted is never widened after the
-    /// build: a refused bound publish stops so a re-run can confirm the new
-    /// registration.
+    /// build: a refused bound publish stops, without suggesting the flag it
+    /// already carried, so a re-run can confirm the new registration.
     #[tokio::test]
     async fn publish_lineage_refusal_of_a_granted_override_is_not_retried() {
-        let refusal = SourceLineageChange {
-            registered: "github.com/org/original (ref main)".to_owned(),
-            requested: "github.com/org/moved (ref release)".to_owned(),
-        }
-        .to_string();
+        let refusal = PublishError::LineageChangedDuringBuild.to_string();
         for lineage_override in [
             LineageOverride::Unbound,
             LineageOverride::Expected(RegisteredSource {

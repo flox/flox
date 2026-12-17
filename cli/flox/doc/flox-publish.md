@@ -162,9 +162,8 @@ Note that this is a paid feature available with Flox for Teams.
 
 `--allow-lineage-change`
 :   Replace the package's registered source without asking.
-    The publish replaces whichever source is registered when it completes.
-    It also skips the already-published check, so the publish may repeat build
-    and upload preparation.
+    The publish replaces the source that was registered when it started.
+    If the registration changes while the package builds, the publish stops.
     Use it only for an intentional replacement, not for routine CI publishing.
 
 `--stability <stability>`
