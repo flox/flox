@@ -2100,7 +2100,7 @@
         "operationId": "getSystems_api_v1_catalog_info_systems_get",
         "responses": {
           "200": {
-            "description": "The names of every system registered in the catalog, sorted by name",
+            "description": "Every system registered in the catalog, sorted by name: the names in `registered_systems`, and in `systems` each name with `default` and `deprecated`. `default` is true only for a supported system the realm marks as default; a deprecated system, or one whose name Flox does not know, is never default.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5755,6 +5755,30 @@
         ],
         "title": "StorepathStatusResponse"
       },
+      "SystemInfo": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "default": {
+            "type": "boolean",
+            "title": "Default"
+          },
+          "deprecated": {
+            "type": "boolean",
+            "title": "Deprecated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "default",
+          "deprecated"
+        ],
+        "title": "SystemInfo",
+        "description": "One row of `catalogs.systems`.\n\n`name` is a plain string so a client can parse a system it does not know.\n`default` is the effective realm default: a deprecated system, or one\nwhose name Flox does not recognise, is never default."
+      },
       "SystemsResult": {
         "properties": {
           "registered_systems": {
@@ -5763,14 +5787,22 @@
             },
             "type": "array",
             "title": "Registered Systems"
+          },
+          "systems": {
+            "items": {
+              "$ref": "#/components/schemas/SystemInfo"
+            },
+            "type": "array",
+            "title": "Systems"
           }
         },
         "type": "object",
         "required": [
-          "registered_systems"
+          "registered_systems",
+          "systems"
         ],
         "title": "SystemsResult",
-        "description": "Every system registered in the catalog, sorted by name."
+        "description": "Every system registered in the catalog, sorted by name.\n\n`registered_systems` holds the names; `systems` holds the same systems,\nin the same order, with their flags."
       },
       "UnresolvableEntry": {
         "properties": {
