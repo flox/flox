@@ -18,29 +18,72 @@ use crate::vars_from_env::VarsFromEnvironment;
 
 const BASH_BIN: &str = env!("X_BASH_BIN");
 
-/// Wait for a `process-compose` manager to start answering on `socket_file`.
+/// Whether a `process-compose` manager answers on its API socket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManagerSocketStatus {
+    /// A manager answers on the socket.
+    Responsive,
+    /// No manager answers: the socket is missing or nothing listens on it.
+    Closed,
+}
+
+impl ManagerSocketStatus {
+    fn of(socket_file: &Path) -> Self {
+        if manager_responds(socket_file) {
+            Self::Responsive
+        } else {
+            Self::Closed
+        }
+    }
+}
+
+/// Poll `socket_file` until its status is `wanted` or `timeout` passes.
 ///
-/// Returns `true` once one answers, `false` on timeout.
-///
-/// `process-compose` does not bind its API socket until the project is loaded,
-/// so an answer here is also proof that services can be started through it.
-pub fn wait_for_socket_ready(socket_file: &Path, timeout: Duration) -> bool {
+/// Returns the last status seen, so `wanted` on success.
+fn wait_for_manager_status(
+    socket_file: &Path,
+    wanted: ManagerSocketStatus,
+    timeout: Duration,
+) -> ManagerSocketStatus {
     let start = Instant::now();
     let poll_interval = Duration::from_millis(20);
 
-    debug!(?socket_file, "polling for a process-compose manager");
-
     loop {
-        if manager_responds(socket_file) {
-            return true;
-        }
-
-        if start.elapsed() >= timeout {
-            return false;
+        let status = ManagerSocketStatus::of(socket_file);
+        if status == wanted || start.elapsed() >= timeout {
+            return status;
         }
 
         thread::sleep(poll_interval);
     }
+}
+
+/// Wait for a `process-compose` manager to start answering on `socket_file`.
+///
+/// Returns [`ManagerSocketStatus::Responsive`] once one answers, and
+/// [`ManagerSocketStatus::Closed`] on timeout.
+///
+/// `process-compose` does not bind its API socket until the project is loaded,
+/// so an answer here is also proof that services can be started through it.
+pub fn wait_for_socket_ready(socket_file: &Path, timeout: Duration) -> ManagerSocketStatus {
+    debug!(?socket_file, "polling for a process-compose manager");
+    wait_for_manager_status(socket_file, ManagerSocketStatus::Responsive, timeout)
+}
+
+/// Wait for the `process-compose` manager on `socket_file` to stop answering.
+///
+/// Returns [`ManagerSocketStatus::Closed`] once none answers, and
+/// [`ManagerSocketStatus::Responsive`] on timeout.
+///
+/// `process-compose down` returns once the processes have stopped, before the
+/// manager closes its API socket, so the old manager can still answer for a
+/// moment after it.
+pub fn wait_for_manager_to_stop(socket_file: &Path, timeout: Duration) -> ManagerSocketStatus {
+    debug!(
+        ?socket_file,
+        "polling for the process-compose manager to stop"
+    );
+    wait_for_manager_status(socket_file, ManagerSocketStatus::Closed, timeout)
 }
 
 /// A stamp of the current time comparable with the ones in log names.
@@ -266,7 +309,10 @@ mod tests {
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         let server = serve_live(listener);
 
-        assert!(wait_for_socket_ready(&socket, Duration::from_secs(5)));
+        assert_eq!(
+            wait_for_socket_ready(&socket, Duration::from_secs(5)),
+            ManagerSocketStatus::Responsive
+        );
         server.join().unwrap();
     }
 
@@ -284,7 +330,56 @@ mod tests {
         drop(std::os::unix::net::UnixListener::bind(&stale).unwrap());
         assert!(stale.exists(), "the socket file must outlive its listener");
 
-        assert!(!wait_for_socket_ready(&stale, Duration::from_millis(100)));
+        assert_eq!(
+            wait_for_socket_ready(&stale, Duration::from_millis(100)),
+            ManagerSocketStatus::Closed
+        );
+    }
+
+    #[test]
+    fn shutdown_wait_ends_once_the_manager_stops_answering() {
+        let dir = tempfile::Builder::new()
+            .prefix("pcsock")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let socket = dir.path().join("s.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        // Answers once, as a manager still up after `down` returned, then
+        // stops listening and leaves the socket file behind.
+        let server = serve_live(listener);
+
+        assert_eq!(
+            wait_for_manager_to_stop(&socket, Duration::from_secs(5)),
+            ManagerSocketStatus::Closed
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn shutdown_wait_times_out_while_the_manager_answers() {
+        let dir = tempfile::Builder::new()
+            .prefix("pcsock")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let socket = dir.path().join("s.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        // Keeps answering; the thread is left blocked in accept when the
+        // test ends.
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            for mut stream in listener.incoming().flatten() {
+                let mut request = [0u8; 1024];
+                let _ = stream.read(&mut request);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+
+        assert_eq!(
+            wait_for_manager_to_stop(&socket, Duration::from_millis(200)),
+            ManagerSocketStatus::Responsive
+        );
     }
 
     #[test]
