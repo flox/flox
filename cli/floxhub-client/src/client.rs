@@ -1014,7 +1014,11 @@ where
             if items_on_page < page_size.get() as usize {
                 break;
             }
-            if total_count == ((page_number + 1) * u64::from(page_size.get())) as i64 {
+            // Stop once the pages requested cover the server's declared total
+            // (or when `total_count` is non-positive), avoiding signed overflow
+            // so a response that keeps returning full pages cannot loop forever.
+            let covered = (page_number + 1).saturating_mul(u64::from(page_size.get()));
+            if total_count <= 0 || covered >= total_count as u64 {
                 break;
             }
             page_number += 1;
@@ -2067,6 +2071,66 @@ pub mod tests {
             StreamItem::Result(2),
             StreamItem::Result(3)
         ]);
+    }
+
+    /// A catalog that keeps returning full pages *past* its declared
+    /// `total_count` must not drive the stream without bound, including when
+    /// `total_count` is not a multiple of `page_size`.
+    #[tokio::test]
+    async fn depage_stops_when_server_overserves_full_pages() {
+        // Declares 4 items but hands back full 3-item pages indefinitely.
+        let total_count = 4i64;
+        let page_size = NonZeroU32::new(3).unwrap();
+        let stream = make_depaging_stream(
+            |page_number, _page_size| async move {
+                // Two 3-item pages cover total=4. Fail fast on a third request
+                // instead of hanging until CI's global timeout.
+                assert!(
+                    page_number < 2,
+                    "depaging requested page {page_number}: loop is unbounded"
+                );
+                let base = page_number as i32 * 3;
+                Ok::<_, VersionsError>((total_count, vec![base + 1, base + 2, base + 3]))
+            },
+            page_size,
+        );
+
+        let collected: Vec<StreamItem<i32>> = stream.try_collect().await.unwrap();
+
+        // Covers total_count (4) after 2 pages of 3, then stops.
+        assert_eq!(collected, [
+            StreamItem::TotalCount(4),
+            StreamItem::Result(1),
+            StreamItem::Result(2),
+            StreamItem::Result(3),
+            StreamItem::Result(4),
+            StreamItem::Result(5),
+            StreamItem::Result(6)
+        ]);
+    }
+
+    #[tokio::test]
+    async fn depage_stops_on_nonpositive_total_count_even_with_full_pages() {
+        for total_count in [0_i64, -1_i64] {
+            let page_size = NonZeroU32::new(2).unwrap();
+            let stream = make_depaging_stream(
+                move |page_number, _page_size| async move {
+                    assert!(
+                        page_number == 0,
+                        "depaging requested page {page_number} past nonpositive total_count {total_count}"
+                    );
+                    Ok::<_, VersionsError>((total_count, vec![1, 2]))
+                },
+                page_size,
+            );
+
+            let collected: Vec<StreamItem<i32>> = stream.try_collect().await.unwrap();
+            assert_eq!(collected, [
+                StreamItem::TotalCount(total_count as u64),
+                StreamItem::Result(1),
+                StreamItem::Result(2),
+            ]);
+        }
     }
 
     proptest! {
