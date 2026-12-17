@@ -154,26 +154,20 @@ fn publish_failure(err: PublishError) -> anyhow::Error {
 
 /// The variable in which the Build Coordinator sets a Factory run's token for
 /// the build pod. Read by [`factory_run_token_from_env`] and forwarded,
-/// unread, on the two catalog-server calls `flox publish` makes.
+/// unread, in the two catalog-server request bodies `flox publish` sends and
+/// in a header on every FloxHub request.
 const FACTORY_RUN_TOKEN_VAR: &str = "_FLOX_FACTORY_RUN_TOKEN";
 
 /// Read the Factory run token from the process environment.
 ///
-/// Called once per publish and threaded to the call sites that need it
-/// (the dedup check and the publish body) rather than re-read. Unset,
-/// empty, and non-UTF-8 all mean absent, and absent means the field is
-/// omitted from both request bodies `flox publish` sends. The value is
-/// opaque and never parsed, validated, or checked for a prefix. It is
-/// not a credential either: it authenticates nothing and only names
-/// which Factory run a publish belongs to, so it is logged as-is.
-fn factory_run_token_from_env() -> Option<String> {
-    let token = std::env::var(FACTORY_RUN_TOKEN_VAR)
+/// Unset, empty, and non-UTF-8 all mean absent, and absent means the token
+/// is omitted from every request. The value is opaque and never parsed,
+/// validated, or checked for a prefix. The catalog server lets its bearer
+/// publish into the run's destination catalog, so it is never logged.
+pub(crate) fn factory_run_token_from_env() -> Option<String> {
+    std::env::var(FACTORY_RUN_TOKEN_VAR)
         .ok()
-        .filter(|s| !s.is_empty());
-    if let Some(value) = token.as_deref() {
-        tracing::info!(factory_run_token = value, "forwarding Factory run token");
-    }
-    token
+        .filter(|s| !s.is_empty())
 }
 
 /// What the check-build preflight reports about this publish.
