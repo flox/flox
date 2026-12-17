@@ -1014,7 +1014,10 @@ where
             if items_on_page < page_size.get() as usize {
                 break;
             }
-            if total_count == ((page_number + 1) * u64::from(page_size.get())) as i64 {
+            // Stop once the pages requested cover the server's declared total,
+            // so a response that keeps returning full pages past `total_count`
+            // cannot drive this loop (and the Vec collecting it) without bound.
+            if ((page_number + 1) * u64::from(page_size.get())) as i64 >= total_count {
                 break;
             }
             page_number += 1;
@@ -2066,6 +2069,45 @@ pub mod tests {
             StreamItem::Result(1),
             StreamItem::Result(2),
             StreamItem::Result(3)
+        ]);
+    }
+
+    /// A non-conforming catalog that keeps returning full pages *past* its
+    /// declared `total_count` must not drive the stream (or its collected Vec)
+    /// without bound: the loop stops once the requested pages cover
+    /// `total_count`. With the previous exact-equality terminator and a
+    /// `total_count` that is not a multiple of `page_size`, this looped forever.
+    #[tokio::test]
+    async fn depage_stops_when_server_overserves_full_pages() {
+        // Declares 4 items but hands back full 3-item pages indefinitely.
+        let total_count = 4i64;
+        let page_size = NonZeroU32::new(3).unwrap();
+        let stream = make_depaging_stream(
+            |page_number, _page_size| async move {
+                // The fix stops after page 1 (two 3-item pages cover total=4).
+                // If a regression reintroduces the unbounded loop, fail fast
+                // here instead of hanging until CI's global timeout.
+                assert!(
+                    page_number < 2,
+                    "depaging requested page {page_number}: loop is unbounded"
+                );
+                let base = page_number as i32 * 3;
+                Ok::<_, VersionsError>((total_count, vec![base + 1, base + 2, base + 3]))
+            },
+            page_size,
+        );
+
+        let collected: Vec<StreamItem<i32>> = stream.try_collect().await.unwrap();
+
+        // Covers total_count (4) after 2 pages of 3, then stops.
+        assert_eq!(collected, [
+            StreamItem::TotalCount(4),
+            StreamItem::Result(1),
+            StreamItem::Result(2),
+            StreamItem::Result(3),
+            StreamItem::Result(4),
+            StreamItem::Result(5),
+            StreamItem::Result(6)
         ]);
     }
 
