@@ -265,8 +265,8 @@ fn already_published_message(
 /// printing its provenance, and otherwise the lineage override the publish
 /// carries. A lineage change is confirmed here, bound to the registration
 /// the server reported, or refused when no prompt is possible. A failed
-/// check is only an optimization lost: it warns and lets the publish
-/// continue.
+/// check stops the publish: the publish request goes to the same server
+/// after the build and would most likely fail the same way.
 async fn run_preflight(
     client: &impl CatalogClientTrait,
     query: CheckBuildQuery<'_>,
@@ -274,17 +274,10 @@ async fn run_preflight(
     floxhub_base_url: &Url,
 ) -> Result<Option<LineageOverride>, PublishError> {
     let (catalog_name, package_name) = (query.catalog_name, query.package_name);
-    let response = match client.check_build_already_recorded(query).await {
-        Ok(response) => response,
-        Err(e) => {
-            message::warning("Unable to check if already published — continuing with publish.");
-            warn!(
-                error = %e,
-                "Dedup check failed, proceeding with publish"
-            );
-            return Ok(Some(LineageOverride::Refuse));
-        },
-    };
+    let response = client
+        .check_build_already_recorded(query)
+        .await
+        .map_err(PublishError::CatalogError)?;
     match preflight(response).map_err(PublishError::CatalogError)? {
         Preflight::LineageChanged(registered) => {
             let registered_display = display_source(&registered.url, registered.ref_.as_deref());
@@ -1099,7 +1092,7 @@ mod tests {
     }
 
     /// Tests cannot prompt, so a lineage change stops the publish before
-    /// the build.
+    /// the build. A failed check stops it too.
     #[tokio::test]
     async fn run_preflight_acts_on_the_check_build_answer() {
         use std::collections::BTreeMap;
@@ -1124,7 +1117,7 @@ mod tests {
                 200,
                 serde_json::to_value(make_check_response(true, Some(registered.clone()), true))
                     .unwrap(),
-                Err(lineage_change),
+                Err(Some(lineage_change)),
             ),
             (
                 200,
@@ -1140,7 +1133,7 @@ mod tests {
             (
                 500,
                 serde_json::json!({"detail": "Internal Server Error"}),
-                Ok(Some(LineageOverride::Refuse)),
+                Err(None),
             ),
         ] {
             let server = MockServer::start_async().await;
@@ -1168,8 +1161,9 @@ mod tests {
                 .await
                 .map_err(|err| match err {
                     PublishError::CatalogError(FloxhubClientError::SourceLineageChange(change)) => {
-                        change
+                        Some(change)
                     },
+                    PublishError::CatalogError(_) => None,
                     err => panic!("unexpected error: {err}"),
                 });
 
