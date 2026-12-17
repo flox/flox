@@ -927,6 +927,9 @@ pub enum EnvironmentError {
     #[error("could not locate the manifest for this environment")]
     ManifestNotFound,
 
+    #[error("included remote environment '{owner}/{name}' is not locked")]
+    IncludedRemoteNotLocked { owner: String, name: String },
+
     // endregion
     #[error(transparent)]
     ManifestError(#[from] ManifestError),
