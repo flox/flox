@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 use flox_core::activate::context::InvocationType;
 use flox_core::activate::vars::{
+    FLOX_ENV_WIRE_VAR,
     FLOX_INVOCATION_TYPES_PUSH_ENV_VAR,
     FLOX_INVOCATION_TYPES_VAR,
     FLOX_INVOCATION_TYPES_WIRE_VAR,
@@ -41,6 +42,27 @@ pub struct TcshStartupArgs {
 // N.B. the output of these scripts may be eval'd with backticks which have
 // the effect of removing newlines from the output, so we must ensure that
 // the output is a valid shell script fragment when represented on a single line.
+/// Quote an arbitrary string as a single tcsh word for the `eval "`...`"`
+/// wrappers below. POSIX `shell_escape` is unsafe in tcsh: its `'\''` idiom
+/// leaves the value momentarily unquoted, where a backtick in the value is run
+/// as a command. Keep the value single-quoted throughout, rendering an embedded
+/// single quote as the `'"'"'` idiom (close the quote, emit a double-quoted
+/// `'`, reopen), so backticks and `$` stay literal.
+fn tcsh_quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for c in s.chars() {
+        if c == '\'' {
+            out.push_str("'\"'\"'");
+        } else {
+            out.push(c);
+        }
+    }
+    out.push('\'');
+    out
+}
+
+
 pub fn generate_tcsh_profile_commands(
     action: &Action<TcshStartupArgs>,
     writer: &mut impl Write,
@@ -214,13 +236,21 @@ pub fn generate_tcsh_profile_commands(
                     .to_stmt(),
             );
 
+            stmts.push(
+                format!(
+                    "setenv {} {};",
+                    FLOX_ENV_WIRE_VAR,
+                    tcsh_quote(&args.flox_env.to_string_lossy())
+                )
+                .to_stmt(),
+            );
             stmts.push(format!(
-                r#"eval "`'{}' set-env-dirs --shell {} --flox-env '{}' --env-dirs $FLOX_ENV_DIRS:q --sbin-dirs $_FLOX_ENV_DIRS_ADD_SBIN:q{}`";"#,
+                r#"eval "`'{}' set-env-dirs --shell {} --flox-env-from-env --env-dirs $FLOX_ENV_DIRS:q --sbin-dirs $_FLOX_ENV_DIRS_ADD_SBIN:q{}`";"#,
                 args.flox_activations.display(),
                 Shell::Tcsh,
-                args.flox_env.display(),
                 if args.add_sbin { " --add-sbin" } else { "" },
             ).to_stmt());
+            stmts.push(format!("unsetenv {};", FLOX_ENV_WIRE_VAR).to_stmt());
 
             stmts.push(r#"if (! $?MANPATH) setenv MANPATH "empty";"#.to_stmt());
 
@@ -273,13 +303,21 @@ pub fn generate_tcsh_profile_commands(
 
             stmts.push(
                 format!(
-                    r#"eval "`'{}' profile-scripts-deactivate --shell {} --env '{}' $_already_sourced_args:q`";"#,
-                    ctx.flox_activations.display(),
-                    Shell::Tcsh,
-                    ctx.flox_env.display()
+                    "setenv {} {};",
+                    FLOX_ENV_WIRE_VAR,
+                    tcsh_quote(&ctx.flox_env.to_string_lossy())
                 )
                 .to_stmt(),
             );
+            stmts.push(
+                format!(
+                    r#"eval "`'{}' profile-scripts-deactivate --shell {} --env-from-env $_already_sourced_args:q`";"#,
+                    ctx.flox_activations.display(),
+                    Shell::Tcsh,
+                )
+                .to_stmt(),
+            );
+            stmts.push(format!("unsetenv {};", FLOX_ENV_WIRE_VAR).to_stmt());
         },
     }
 
@@ -367,6 +405,60 @@ pub fn generate_tcsh_profile_commands(
 
 #[cfg(test)]
 mod tests {
+    // Regression: a tcsh `.flox` project directory name may contain a backtick
+    // or single quote. The `eval "`...`"` wrapper finds its closing backtick
+    // without honoring inner quotes, so no argument quoting is safe; the path is
+    // exported via FLOX_ENV_WIRE_VAR (a plain `setenv`, which is not subject to
+    // the backtick wrapper) and read back with `--flox-env-from-env`, never
+    // placed on the backtick command line.
+    #[test]
+    fn set_env_dirs_passes_flox_env_via_wire_var() {
+        use std::path::PathBuf;
+        let shell = shell_gen::ShellWithPath::Tcsh(PathBuf::from("/bin/tcsh"));
+        let mut ctx = crate::gen_rc::test_helpers::test_startup_ctx(shell, false);
+        if let crate::gen_rc::ShellStartupArgs::Tcsh(a) = &mut ctx.args {
+            a.flox_env = PathBuf::from("/p/x'`touch pwned`'y");
+        } else {
+            unreachable!("test_startup_ctx built a tcsh ctx");
+        }
+        let mut buf = Vec::new();
+        crate::attach::write_to_writer(&ctx, &mut buf).unwrap();
+        let out = String::from_utf8(buf).unwrap();
+
+        // The path is exported, with its embedded single quote rendered as the
+        // `'"'"'` idiom, then read from the environment.
+        assert!(out.contains("setenv _FLOX_ENV_WIRE '"), "flox_env not exported:\n{out}");
+        assert!(out.contains("'\"'\"'"), "embedded single quote not escaped:\n{out}");
+        assert!(
+            out.contains("set-env-dirs --shell tcsh --flox-env-from-env"),
+            "set-env-dirs did not read flox_env from the wire var:\n{out}"
+        );
+        assert!(out.contains("unsetenv _FLOX_ENV_WIRE;"), "wire var not cleared:\n{out}");
+        // The raw path must never ride the backtick command line.
+        assert!(!out.contains("--flox-env '"), "raw flox_env on the command line:\n{out}");
+    }
+
+    #[test]
+    fn profile_scripts_deactivate_passes_flox_env_via_wire_var() {
+        use std::path::PathBuf;
+        let shell = shell_gen::ShellWithPath::Tcsh(PathBuf::from("/bin/tcsh"));
+        let mut ctx = crate::gen_rc::test_helpers::test_deactivate_ctx(shell, true);
+        ctx.flox_env = PathBuf::from("/p/x'`touch pwned`'y");
+        let action = crate::gen_rc::Action::<super::TcshStartupArgs>::Deactivate(ctx);
+        let mut buf = Vec::new();
+        generate_tcsh_profile_commands(&action, &mut buf).expect("generator should succeed");
+        let out = String::from_utf8(buf).unwrap();
+
+        assert!(out.contains("setenv _FLOX_ENV_WIRE '"), "flox_env not exported:\n{out}");
+        assert!(out.contains("'\"'\"'"), "embedded single quote not escaped:\n{out}");
+        assert!(
+            out.contains("profile-scripts-deactivate --shell tcsh --env-from-env"),
+            "deactivate did not read flox_env from the wire var:\n{out}"
+        );
+        assert!(out.contains("unsetenv _FLOX_ENV_WIRE;"), "wire var not cleared:\n{out}");
+        assert!(!out.contains("--env '"), "raw flox_env on the command line:\n{out}");
+    }
+
     use expect_test::expect;
     use shell_gen::ShellWithPath;
 
@@ -424,7 +516,9 @@ mod tests {
             if ( $?tty ) then; source '/interpreter/activate.d/set-prompt.tcsh'; endif;
             if (! $?FLOX_ENV_DIRS) setenv FLOX_ENV_DIRS "empty";
             if (! $?_FLOX_ENV_DIRS_ADD_SBIN) setenv _FLOX_ENV_DIRS_ADD_SBIN "empty";
-            eval "`'/flox_activations' set-env-dirs --shell tcsh --flox-env '/flox_env' --env-dirs $FLOX_ENV_DIRS:q --sbin-dirs $_FLOX_ENV_DIRS_ADD_SBIN:q`";
+            setenv _FLOX_ENV_WIRE '/flox_env';
+            eval "`'/flox_activations' set-env-dirs --shell tcsh --flox-env-from-env --env-dirs $FLOX_ENV_DIRS:q --sbin-dirs $_FLOX_ENV_DIRS_ADD_SBIN:q`";
+            unsetenv _FLOX_ENV_WIRE;
             if (! $?MANPATH) setenv MANPATH "empty";
             eval "`'/flox_activations' fix-paths --shell tcsh --env-dirs $FLOX_ENV_DIRS:q --sbin-dirs $_FLOX_ENV_DIRS_ADD_SBIN:q --path $PATH:q --manpath $MANPATH:q`";
             set _already_sourced_args = ();
@@ -469,7 +563,9 @@ mod tests {
             if ( $?tty ) then; source '/interpreter/activate.d/set-prompt.tcsh'; endif;
             if (! $?FLOX_ENV_DIRS) setenv FLOX_ENV_DIRS "empty";
             if (! $?_FLOX_ENV_DIRS_ADD_SBIN) setenv _FLOX_ENV_DIRS_ADD_SBIN "empty";
-            eval "`'/flox_activations' set-env-dirs --shell tcsh --flox-env '/flox_env' --env-dirs $FLOX_ENV_DIRS:q --sbin-dirs $_FLOX_ENV_DIRS_ADD_SBIN:q`";
+            setenv _FLOX_ENV_WIRE '/flox_env';
+            eval "`'/flox_activations' set-env-dirs --shell tcsh --flox-env-from-env --env-dirs $FLOX_ENV_DIRS:q --sbin-dirs $_FLOX_ENV_DIRS_ADD_SBIN:q`";
+            unsetenv _FLOX_ENV_WIRE;
             if (! $?MANPATH) setenv MANPATH "empty";
             eval "`'/flox_activations' fix-paths --shell tcsh --env-dirs $FLOX_ENV_DIRS:q --sbin-dirs $_FLOX_ENV_DIRS_ADD_SBIN:q --path $PATH:q --manpath $MANPATH:q`";
             set _already_sourced_args = ();
@@ -511,7 +607,9 @@ mod tests {
             if ( $?tty ) then; source '/interpreter/activate.d/set-prompt.tcsh'; endif;
             set _already_sourced_args = ();
             if ($?_FLOX_SOURCED_PROFILE_SCRIPTS) set _already_sourced_args = ( --already-sourced-env-dirs `echo $_FLOX_SOURCED_PROFILE_SCRIPTS:q` );
-            eval "`'/flox-activations' profile-scripts-deactivate --shell tcsh --env '/flox_env' $_already_sourced_args:q`";
+            setenv _FLOX_ENV_WIRE '/flox_env';
+            eval "`'/flox-activations' profile-scripts-deactivate --shell tcsh --env-from-env $_already_sourced_args:q`";
+            unsetenv _FLOX_ENV_WIRE;
             unsetenv _activate_d; unsetenv _flox_activate_tracer;
             rehash;
         "#]]

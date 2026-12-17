@@ -1,15 +1,26 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::bail;
+use anyhow::{Context, bail};
 use clap::Args;
+use flox_core::activate::vars::FLOX_ENV_WIRE_VAR;
 use tracing::debug;
 
 use super::{join_dir_list, separate_dir_list};
 
 #[derive(Debug, Args)]
 pub struct SetEnvDirsArgs {
-    #[arg(short, long, help = "The contents of the FLOX_ENV variable")]
-    pub flox_env: PathBuf,
+    #[arg(
+        short,
+        long,
+        help = "The contents of the FLOX_ENV variable",
+        conflicts_with = "flox_env_from_env"
+    )]
+    pub flox_env: Option<PathBuf>,
+    #[arg(
+        long,
+        help = format!("Read the contents of the FLOX_ENV variable from {FLOX_ENV_WIRE_VAR}")
+    )]
+    pub flox_env_from_env: bool,
     #[arg(
         short,
         long,
@@ -37,14 +48,27 @@ impl SetEnvDirsArgs {
         self.handle_inner(&mut output)
     }
 
+    /// Resolve the FLOX_ENV path from `--flox-env` or, for tcsh, from the
+    /// wire variable named by [`FLOX_ENV_WIRE_VAR`] (see its docs).
+    fn flox_env(&self) -> Result<PathBuf, anyhow::Error> {
+        match (&self.flox_env, self.flox_env_from_env) {
+            (Some(flox_env), false) => Ok(flox_env.clone()),
+            (None, true) => Ok(PathBuf::from(std::env::var(FLOX_ENV_WIRE_VAR).context(
+                format!("{FLOX_ENV_WIRE_VAR} not set in environment"),
+            )?)),
+            _ => bail!("exactly one of --flox-env and --flox-env-from-env must be provided"),
+        }
+    }
+
     fn handle_inner(&self, output: &mut impl std::io::Write) -> Result<(), anyhow::Error> {
+        let flox_env = self.flox_env()?;
         debug!(
             "Preparing to set FLOX_ENV_DIRS, FLOX_ENV={}, FLOX_ENV_DIRS={}",
-            self.flox_env.display(),
+            flox_env.display(),
             self.env_dirs
         );
-        let new_env_dirs = fix_env_dirs_var(&self.flox_env, &self.env_dirs);
-        let new_sbin_dirs = fix_sbin_dirs_var(&self.flox_env, self.add_sbin, &self.sbin_dirs);
+        let new_env_dirs = fix_env_dirs_var(&flox_env, &self.env_dirs);
+        let new_sbin_dirs = fix_sbin_dirs_var(&flox_env, self.add_sbin, &self.sbin_dirs);
         let sourceable_commands = match self.shell.as_ref() {
             "bash" | "zsh" => {
                 format!(
@@ -144,7 +168,8 @@ mod test {
         let env_dirs = "/bar:/baz".to_string();
         let flox_env = "/foo";
         let args = SetEnvDirsArgs {
-            flox_env: PathBuf::from(flox_env),
+            flox_env: Some(PathBuf::from(flox_env)),
+            flox_env_from_env: false,
             env_dirs: env_dirs.clone(),
             sbin_dirs: String::new(),
             add_sbin: false,
@@ -162,7 +187,8 @@ mod test {
     #[test]
     fn prepends_to_sbin_dirs_when_add_sbin() {
         let args = SetEnvDirsArgs {
-            flox_env: PathBuf::from("/foo"),
+            flox_env: Some(PathBuf::from("/foo")),
+            flox_env_from_env: false,
             env_dirs: "/bar".to_string(),
             sbin_dirs: "/bar".to_string(),
             add_sbin: true,
@@ -184,7 +210,8 @@ mod test {
         for shell in shells.iter() {
             let mut buf = vec![];
             SetEnvDirsArgs {
-                flox_env: PathBuf::from(flox_env),
+                flox_env: Some(PathBuf::from(flox_env)),
+                flox_env_from_env: false,
                 env_dirs: env_dirs.to_string(),
                 sbin_dirs: String::new(),
                 add_sbin: true,

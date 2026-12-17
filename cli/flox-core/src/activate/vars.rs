@@ -58,6 +58,15 @@ pub const FLOX_INVOCATION_TYPES_WIRE_VAR: &str = "_FLOX_INVOCATION_TYPES_WIRE";
 /// setenv/unsetenv lifetime as [`FLOX_INVOCATION_TYPES_WIRE_VAR`]).
 pub const FLOX_INVOCATION_TYPES_PUSH_ENV_VAR: &str = "_FLOX_INVOCATION_TYPES_PUSH_ENV";
 
+/// Short-lived exported variable through which tcsh passes an environment's
+/// generation-time `FLOX_ENV` path to `flox-activations set-env-dirs` and
+/// `flox-activations profile-scripts-deactivate`. A project directory name may
+/// contain a backtick or single quote, and a tcsh backtick command line
+/// executes those regardless of quoting, so the caller `setenv`s this
+/// immediately before the call and `unsetenv`s it immediately after. The
+/// other shells pass the path as a quoted argument.
+pub const FLOX_ENV_WIRE_VAR: &str = "_FLOX_ENV_WIRE";
+
 /// Project directories the prompt hook must not auto-(re)activate while the
 /// shell remains inside them, as a JSON array of absolute paths. An entry is
 /// added when an environment is deactivated while the shell is still inside
