@@ -33,6 +33,7 @@ use uuid::Uuid;
 use crate::attach_diff::assemble_activate_command;
 use crate::cli::executive::ExecutiveCtx;
 use crate::process_compose::{
+    ManagerSocketStatus,
     latest_services_log,
     log_tail,
     log_timestamp_now,
@@ -240,7 +241,9 @@ fn signal_new_process_compose(
         if let Err(err) = process_compose_down(process_compose_bin, socket_path) {
             error!(%err, "failed to stop process-compose");
         }
-        if !wait_for_manager_to_stop(socket_path, activation_timeout) {
+        if wait_for_manager_to_stop(socket_path, activation_timeout)
+            == ManagerSocketStatus::Responsive
+        {
             bail!(formatdoc! {"
                 Failed to restart services: the previous service manager did not stop within {activation_timeout:.1?}.
                 It may still be shutting down.
@@ -257,8 +260,7 @@ fn signal_new_process_compose(
     let signalled_at = log_timestamp_now().ok();
     kill(Pid::from_raw(executive_pid), Signal::SIGUSR1)?;
 
-    let socket_ready = wait_for_socket_ready(socket_path, activation_timeout);
-    if !socket_ready {
+    if wait_for_socket_ready(socket_path, activation_timeout) == ManagerSocketStatus::Closed {
         bail!(socket_not_ready_message(
             &project.flox_env_log_dir,
             activation_timeout,
