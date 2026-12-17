@@ -17,20 +17,10 @@ export -f render_remote_cmd
 function retrieve_report_from_remote() {
   # Square bracket due to IPv6 being used to address the remote builderes via TailScale.
   local -r report_path_on_remote="$(awk '{ if ($1 == "TESTS_DIR:") { print $2 } }' output.txt)/report.xml"
-  # Retry: the tests have already run, so a network blip here should not fail
-  # the job.
-  local attempt
-  for attempt in 1 2 3; do
-    if scp \
-      -o "UserKnownHostsFile=$REMOTE_SERVER_USER_KNOWN_HOSTS_FILE" \
-      "github@$REMOTE_SERVER_ADDRESS:$report_path_on_remote" \
-      ./report.xml; then
-      return 0
-    fi
-    echo "scp of report.xml failed (attempt $attempt of 3)" >&2
-    sleep 5
-  done
-  return 1
+  scp \
+    -o "UserKnownHostsFile=$REMOTE_SERVER_USER_KNOWN_HOSTS_FILE" \
+    "github@$REMOTE_SERVER_ADDRESS:$report_path_on_remote" \
+    ./report.xml
 }
 
 function main() {
