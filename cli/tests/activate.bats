@@ -4788,13 +4788,21 @@ Setting PATH from ${rc_file}"
   TEARDOWN_FIFO="$PROJECT_DIR/teardown_activate"
   mkfifo "$TEARDOWN_FIFO"
 
-  # Pre-fetch without a timeout.
+  # Pre-fetch, separately from the activation timeout below.
   # Skip the test if we're running a release
-  if ! OUTPUT=$(nix build \
+  # Right after the tag is pushed, the release may not be in the binary cache
+  # yet, and building it from source can outlast the CI job. Fail fast with a
+  # clear message instead; a rerun passes once the release is cached.
+  prefetch_status=0
+  OUTPUT=$(timeout 300 nix build \
     --extra-experimental-features 'nix-command flakes' \
-    "github:flox/flox/v${FLOX_LATEST_VERSION}" 2>&1); then
+    "github:flox/flox/v${FLOX_LATEST_VERSION}" 2>&1) || prefetch_status=$?
+  if [ "$prefetch_status" -ne 0 ]; then
     if [[ "$OUTPUT" == *"No commit found for SHA: v${FLOX_LATEST_VERSION}"* ]]; then
       skip "skipping compatibility check for what is likely a release commit"
+    elif [ "$prefetch_status" -eq 124 ]; then
+      echo "v${FLOX_LATEST_VERSION} did not build within 300s; it is likely not in the binary cache yet. Rerun once it is."
+      exit 1
     else
       echo "$OUTPUT"
       exit 1

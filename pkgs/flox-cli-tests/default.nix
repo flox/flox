@@ -237,6 +237,11 @@ writeShellScriptBin PROJECT_NAME ''
     _BATS_ARGS+=( '--no-parallelize-across-files' )
   fi
 
+  # Fail a single hung test with its name instead of letting it run until the
+  # CI step times out. Source builds on a cold store can take several minutes,
+  # so keep this well above that.
+  export BATS_TEST_TIMEOUT="''${BATS_TEST_TIMEOUT:-600}"
+
   # Add the rest of the arguments provided to the script
   _BATS_ARGS+=("''${@:-}")
 
@@ -245,6 +250,7 @@ writeShellScriptBin PROJECT_NAME ''
     echo "  PROJECT_TESTS_DIR:        $PROJECT_TESTS_DIR";
     echo "  bats                      ${batsWith}/bin/bats";
     echo "  bats options              ''${_BATS_ARGS[*]}";
+    echo "  BATS_TEST_TIMEOUT         $BATS_TEST_TIMEOUT";
     echo "  bats tests                ''${_FLOX_TESTS[*]}";
   } >&2;
 
