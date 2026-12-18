@@ -8444,6 +8444,12 @@ Returns:
   lists every stability with a build of that version for that system,
   strictest first.
 
+Each (version, system) pair gets one build, chosen by preferred stability,
+then newest nixpkgs revision (rev_count), then newest build. Items are
+ordered newest nixpkgs revision first, then, for custom catalogs, newest
+source revision of the build, then version descending, then system
+ascending.
+
 Sends a `GET` request to `/api/v1/catalog/packages/{attr_path}`
 
 */
