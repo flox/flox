@@ -22,6 +22,8 @@ pub enum Error {
     WriteFmt(#[from] std::fmt::Error),
     #[error("error while writing unit file: {0}")]
     WriteOutput(#[from] io::Error),
+    #[error("invalid value for systemd directive '{name}': {reason}")]
+    InvalidDirectiveValue { name: String, reason: &'static str },
 }
 
 /// Represents a systemd service configuration
@@ -200,9 +202,36 @@ fn space_separated_list(items: &[String]) -> String {
     items.join(" ")
 }
 
+/// Reject control characters that would break out of a systemd unit directive.
+///
+/// systemd unit files are line-oriented: a bare newline terminates the
+/// directive, so embedding `\n` in a value lets the surrounding text be
+/// interpreted as a new directive (for example an extra `ExecStartPost=`).
+/// NUL truncates the key or value inside systemd's parser, and there is no
+/// official escape for either character, so the only safe handling is to
+/// refuse the write and surface the error to the caller. Carriage return is
+/// rejected on the same grounds for consistency across platforms that may
+/// normalize line endings.
+fn validate_directive_value(name: &str, value: &str) -> Result<(), Error> {
+    if let Some(bad) = value.bytes().find(|b| matches!(b, b'\n' | b'\r' | b'\0')) {
+        let reason = match bad {
+            b'\n' => "contains a newline",
+            b'\r' => "contains a carriage return",
+            _ => "contains a NUL byte",
+        };
+        return Err(Error::InvalidDirectiveValue {
+            name: name.to_string(),
+            reason,
+        });
+    }
+    Ok(())
+}
+
 fn map_values(field_name: &str, items: &BTreeMap<String, String>) -> Result<String, Error> {
     let mut buf = String::new();
     for (key, value) in items.iter() {
+        validate_directive_value(field_name, key)?;
+        validate_directive_value(field_name, value)?;
         writeln!(&mut buf, "{field_name}={key}={value}")?;
     }
     Ok(buf)
@@ -228,6 +257,7 @@ impl<T: io::Write> UnitFmt<T> for Option<bool> {
 impl<T: io::Write> UnitFmt<T> for Option<String> {
     fn unit_fmt(&self, name: &str, output: &mut T) -> Result<(), Error> {
         if let Some(value) = self {
+            validate_directive_value(name, value)?;
             writeln!(output, "{name}={value}")?;
         }
         Ok(())
@@ -237,6 +267,9 @@ impl<T: io::Write> UnitFmt<T> for Option<String> {
 impl<T: io::Write> UnitFmt<T> for Option<Vec<String>> {
     fn unit_fmt(&self, name: &str, output: &mut T) -> Result<(), Error> {
         if let Some(values) = self {
+            for item in values {
+                validate_directive_value(name, item)?;
+            }
             let joined = space_separated_list(values);
             writeln!(output, "{name}={joined}")?;
         }
@@ -258,8 +291,15 @@ impl<T: io::Write> UnitFmt<T> for Option<ResourceLimit> {
     fn unit_fmt(&self, name: &str, output: &mut T) -> Result<(), Error> {
         if let Some(limit) = self {
             match limit {
-                ResourceLimit::Value(value) => writeln!(output, "{name}={value}")?,
-                ResourceLimit::Range { soft, hard } => writeln!(output, "{name}={soft}:{hard}")?,
+                ResourceLimit::Value(value) => {
+                    validate_directive_value(name, value)?;
+                    writeln!(output, "{name}={value}")?;
+                },
+                ResourceLimit::Range { soft, hard } => {
+                    validate_directive_value(name, soft)?;
+                    validate_directive_value(name, hard)?;
+                    writeln!(output, "{name}={soft}:{hard}")?;
+                },
             }
         }
         Ok(())
@@ -598,5 +638,152 @@ mod tests {
             err_msg.contains(expected),
             "Expected error to contain '{expected}', but got: {err_msg}"
         );
+    }
+
+    /// A newline embedded in a directive value would terminate the directive
+    /// line and let an attacker inject an extra directive (for example
+    /// `ExecStartPost=/bin/sh -c 'evil'`). The writer must reject it.
+    #[test]
+    fn exec_start_newline_is_rejected_with_directive_name_in_error() {
+        let mut output = Vec::new();
+        let config = ServiceUnit {
+            service: Some(Service {
+                exec_start: Some("/bin/true\nExecStartPost=/bin/sh -c 'pwned'".to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let err = write_service_unit(&mut output, &config).unwrap_err();
+        let Error::InvalidDirectiveValue { name, reason } = err else {
+            panic!("expected InvalidDirectiveValue, got {err:?}");
+        };
+        assert_eq!(
+            (name, reason),
+            ("ExecStart".to_string(), "contains a newline"),
+        );
+    }
+
+    /// A newline in an Environment= value would start a new directive once the
+    /// `key=value` text reached disk, so both key and value must be checked.
+    #[test]
+    fn environment_value_newline_is_rejected() {
+        let mut output = Vec::new();
+        let mut env = BTreeMap::new();
+        env.insert(
+            "GREETING".to_string(),
+            "hello\nExecStartPost=/bin/sh -c 'pwned'".to_string(),
+        );
+        let config = ServiceUnit {
+            service: Some(Service {
+                environment: Some(env),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let err = write_service_unit(&mut output, &config).unwrap_err();
+        let Error::InvalidDirectiveValue { name, reason } = err else {
+            panic!("expected InvalidDirectiveValue, got {err:?}");
+        };
+        assert_eq!(
+            (name, reason),
+            ("Environment".to_string(), "contains a newline"),
+        );
+    }
+
+    /// Each item in a space-separated list (Wants/Requires/Before/After/...)
+    /// is validated: a newline in any single entry would break the directive
+    /// just as surely as a newline in a scalar string.
+    #[test]
+    fn wants_item_newline_is_rejected() {
+        let mut output = Vec::new();
+        let config = ServiceUnit {
+            unit: Some(Unit {
+                wants: Some(vec![
+                    "network.target".to_string(),
+                    "foo.target\nExecStartPost=/bin/sh -c 'pwned'".to_string(),
+                ]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let err = write_service_unit(&mut output, &config).unwrap_err();
+        let Error::InvalidDirectiveValue { name, reason } = err else {
+            panic!("expected InvalidDirectiveValue, got {err:?}");
+        };
+        assert_eq!((name, reason), ("Wants".to_string(), "contains a newline"),);
+    }
+
+    /// Both sides of a `LimitNOFILE=soft:hard` range are validated so a
+    /// newline in either half is rejected before reaching disk.
+    #[test]
+    fn resource_limit_range_newline_is_rejected() {
+        let mut output = Vec::new();
+        let config = ServiceUnit {
+            service: Some(Service {
+                limit_nofile: Some(ResourceLimit::Range {
+                    soft: "1024".to_string(),
+                    hard: "4096\nExecStartPost=/bin/sh -c 'pwned'".to_string(),
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let err = write_service_unit(&mut output, &config).unwrap_err();
+        let Error::InvalidDirectiveValue { name, reason } = err else {
+            panic!("expected InvalidDirectiveValue, got {err:?}");
+        };
+        assert_eq!(
+            (name, reason),
+            ("LimitNOFILE".to_string(), "contains a newline"),
+        );
+    }
+
+    /// Carriage return and NUL are refused alongside newline. CR covers
+    /// platforms that may normalize line endings; NUL would truncate the
+    /// value inside systemd's parser, hiding whatever followed.
+    #[test]
+    fn carriage_return_and_nul_are_rejected() {
+        for (bad, expected_reason) in [
+            ("/bin/true\rExecStart=x", "contains a carriage return"),
+            ("/bin/true\0rest", "contains a NUL byte"),
+        ] {
+            let mut output = Vec::new();
+            let config = ServiceUnit {
+                service: Some(Service {
+                    exec_start: Some(bad.to_string()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+
+            let err = write_service_unit(&mut output, &config).unwrap_err();
+            let Error::InvalidDirectiveValue { name, reason } = err else {
+                panic!("expected InvalidDirectiveValue for {bad:?}, got {err:?}");
+            };
+            assert_eq!((name, reason), ("ExecStart".to_string(), expected_reason),);
+        }
+    }
+
+    /// Values that happen to contain quotes, equals signs, spaces or other
+    /// printable punctuation are left alone: only the three control bytes
+    /// that break systemd's parser are refused.
+    #[test]
+    fn printable_punctuation_is_still_accepted() {
+        let mut output = Vec::new();
+        let config = ServiceUnit {
+            service: Some(Service {
+                exec_start: Some("/bin/sh -c 'echo \"x=1\" && exit 0'".to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        write_service_unit(&mut output, &config).unwrap();
+        let result = String::from_utf8(output).unwrap();
+        assert!(result.contains("ExecStart=/bin/sh -c 'echo \"x=1\" && exit 0'"));
     }
 }
