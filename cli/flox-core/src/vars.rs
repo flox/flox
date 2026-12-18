@@ -1,3 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// This file is shared with other tools, so it is offered under MIT OR
+// Apache-2.0, unlike the rest of this crate. The licence texts are in
+// cli/flox-config/LICENSE-MIT and cli/flox-config/LICENSE-APACHE.
+
 use std::sync::LazyLock;
 
 pub const FLOX_DISABLE_METRICS_VAR: &str = "FLOX_DISABLE_METRICS";
