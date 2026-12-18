@@ -25,7 +25,7 @@ pub const HEADER_INVOCATION_SOURCE: &str = "flox-invocation-source";
 
 use serde::Serialize;
 use thiserror::Error;
-use tracing::{debug, trace};
+use tracing::debug;
 use walkdir;
 
 use self::errors::IoError;
@@ -204,9 +204,14 @@ impl WireTap<()> {
 
                         line_buf.clear();
                     },
+                    // `read_until` already retries on `Interrupted`,
+                    // so any other error will not go away on a retry.
+                    // Stop reading instead of spinning on it. Dropping the
+                    // reader closes a pipe, so a child writing to it exits
+                    // rather than blocking, and can still be waited on.
                     Err(err) => {
-                        trace!("Error reading line: {err}");
-                        continue;
+                        debug!("Error reading line, stopping: {err}");
+                        break;
                     },
                 }
             }
@@ -318,5 +323,36 @@ mod tests {
         let logged = writer.to_string();
 
         assert_eq!(logged, content);
+    }
+
+    /// A reader that returns `lines`, then fails on every read.
+    struct FailingReader {
+        lines: &'static [u8],
+    }
+
+    impl Read for FailingReader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.lines.is_empty() {
+                return Err(io::Error::other("broken pipe"));
+            }
+            let n = buf.len().min(self.lines.len());
+            buf[..n].copy_from_slice(&self.lines[..n]);
+            self.lines = &self.lines[n..];
+            Ok(n)
+        }
+    }
+
+    /// A read error ends the tap instead of retrying forever,
+    /// keeping what was read before, decoded lossily.
+    #[test]
+    fn tap_reader_stops_on_read_error() {
+        let collected = WireTap::tap_lines(
+            FailingReader {
+                lines: b"first\nsecond \xff\n",
+            },
+            |_| {},
+        )
+        .wait();
+        assert_eq!(collected, "first\nsecond \u{FFFD}\n");
     }
 }
