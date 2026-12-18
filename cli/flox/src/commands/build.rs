@@ -971,20 +971,25 @@ pub(crate) fn check_git_tracking_for_expression_builds<'p>(
     Ok(Some(expression_git_ref))
 }
 
-/// Download the source tree denoted by a flake reference into the Nix store.
+/// Download the source tree denoted by a flake reference into Nix's fetcher
+/// cache.
 ///
 /// This is used to download the nixpkgs we depend on during a flox build
 /// at a known time i.e. within the cli/rust context.
 /// We do this to a) avoid silent delays during the actual build execution,
 /// due to nixpkgs downloads, and b) provide better messaging
 /// about what flox spends time on during the build.
+///
+/// `nix flake prefetch` would download the same tree but also copy it into the
+/// store, about 170 MiB for nixpkgs, which evaluation no longer needs since
+/// Nix 2.35 reads flake sources without copying them.
 #[instrument(skip_all, fields(%flakeref, progress = format!("Downloading Nix build tools from '{flakeref}'")))]
 pub(crate) fn prefetch_flake_ref(flakeref: &Url) -> Result<(), PrefetchError> {
     let mut cmd = nix::nix_base_command();
-    cmd.args(["flake", "prefetch", flakeref.as_str()]);
+    cmd.args(["flake", "metadata", flakeref.as_str()]);
 
     debug!(cmd = %cmd.display(), "running prefetch command");
-    let output = cmd.output().map_err(PrefetchError::CallNixFlakePrefetch)?;
+    let output = cmd.output().map_err(PrefetchError::CallNixFlakeMetadata)?;
 
     if !output.status.success() {
         return Err(PrefetchError::PrefetchFailed {
@@ -1013,8 +1018,8 @@ pub(crate) fn prefetch_expression_build_flake_ref<'p>(
 
 #[derive(Debug, Error)]
 pub(crate) enum PrefetchError {
-    #[error("Failed to call 'nix flake prefetch'")]
-    CallNixFlakePrefetch(#[source] std::io::Error),
+    #[error("Failed to call 'nix flake metadata'")]
+    CallNixFlakeMetadata(#[source] std::io::Error),
     #[error(
         "Failed to download Nix build tools from '{flakeref}'\n\
         {stderr}"
