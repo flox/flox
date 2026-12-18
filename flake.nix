@@ -96,14 +96,9 @@
           # Only packages built with this overlay's callPackage receive it.
           # nixpkgs' cacert trusts Comodo AAA Services root only for email, and
           # listing it removes that too.
-          # TODO: drop the emSign roots once nixpkgs' cacert is NSS >= 3.131.1,
-          # which no longer ships them.
           cacert = prev.cacert.override {
             blacklist = [
               "Comodo AAA Services root"
-              "emSign ECC Root CA - G3"
-              "emSign Root CA - C1"
-              "emSign ECC Root CA - C3"
             ];
           };
           # Installers built from flox.passthru.pkgsFor take its cacert, which must
