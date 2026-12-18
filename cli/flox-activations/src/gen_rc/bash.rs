@@ -203,10 +203,10 @@ pub fn generate_bash_profile_commands(
     match action {
         Action::Activate { args, .. } => {
             stmts.push(format!(
-                r#"eval "$('{}' set-env-dirs --shell {} --flox-env "{}" --env-dirs "${{FLOX_ENV_DIRS:-}}" --sbin-dirs "${{_FLOX_ENV_DIRS_ADD_SBIN:-}}"{})";"#,
+                r#"eval "$('{}' set-env-dirs --shell {} --flox-env {} --env-dirs "${{FLOX_ENV_DIRS:-}}" --sbin-dirs "${{_FLOX_ENV_DIRS_ADD_SBIN:-}}"{})";"#,
                 args.flox_activations.display(),
                 Shell::Bash,
-                args.flox_env.display(),
+                shell_escape::escape(args.flox_env.to_string_lossy()),
                 if args.add_sbin { " --add-sbin" } else { "" },
             ).to_stmt());
             stmts.push(format!(
@@ -239,10 +239,10 @@ pub fn generate_bash_profile_commands(
             // handle on the env we're tearing down.
             stmts.push(
                 format!(
-                    r#"eval "$('{}' profile-scripts-deactivate --shell {} --env '{}' --already-sourced-env-dirs "${{_FLOX_SOURCED_PROFILE_SCRIPTS:-}}")";"#,
+                    r#"eval "$('{}' profile-scripts-deactivate --shell {} --env {} --already-sourced-env-dirs "${{_FLOX_SOURCED_PROFILE_SCRIPTS:-}}")";"#,
                     ctx.flox_activations.display(),
                     Shell::Bash,
-                    ctx.flox_env.display()
+                    shell_escape::escape(ctx.flox_env.to_string_lossy())
                 )
                 .to_stmt(),
             );
@@ -366,6 +366,50 @@ mod tests {
         strip_volatile_deactivate(&output)
     }
 
+    // Regression: a `flox_env` path is a `.flox` project's rendered-env link,
+    // so its directory component is attacker-influenced. It must be
+    // shell-escaped before being interpolated into the `eval "$(...)"` that
+    // runs `set-env-dirs`, or a directory name like `proj$(cmd)` would execute
+    // `cmd` on every activation.
+    #[test]
+    fn set_env_dirs_shell_escapes_flox_env() {
+        let shell = ShellWithPath::Bash(PathBuf::from("/bin/bash"));
+        let mut ctx = test_startup_ctx(shell, false);
+        let crate::gen_rc::ShellStartupArgs::Bash(args) = &mut ctx.args else {
+            unreachable!("test_startup_ctx built a bash ctx");
+        };
+        args.flox_env = PathBuf::from("/tmp/proj$(touch pwned)/.flox/run/x");
+
+        let output = render_normalized(&ctx);
+
+        // The metacharacters survive only inside a single-quoted string, where
+        // the command substitution cannot fire.
+        assert!(
+            output.contains(r#"--flox-env '/tmp/proj$(touch pwned)/.flox/run/x'"#),
+            "flox_env was not shell-escaped into set-env-dirs:\n{output}"
+        );
+    }
+
+    // Regression: the deactivate path bakes in `flox_env` the same way. Its
+    // previous `--env '{}'` interpolation wrapped the raw path in single quotes,
+    // so a single-quote *in* the path broke out and ran a command substitution.
+    // shell-escaping renders an embedded `'` as the `'\\''` idiom instead.
+    #[test]
+    fn profile_scripts_deactivate_shell_escapes_flox_env() {
+        let shell = ShellWithPath::Bash(PathBuf::from("/bin/bash"));
+        let mut ctx = test_deactivate_ctx(shell, true);
+        ctx.flox_env = PathBuf::from("/tmp/x'$(touch pwned)'y");
+        let action = Action::<BashStartupArgs>::Deactivate(ctx);
+        let mut buf = Vec::new();
+        generate_bash_profile_commands(&action, &mut buf).expect("generator should succeed");
+        let output = String::from_utf8(buf).expect("output should be utf-8");
+
+        assert!(
+            output.contains(r#"--env '/tmp/x'\''$(touch pwned)'\''y'"#),
+            "flox_env single-quote was not escaped in profile-scripts-deactivate:\n{output}"
+        );
+    }
+
     // The prompt hook (the `_flox_hook` function and its PROMPT_COMMAND
     // registration) is emitted unless `disable_hook` is set. This replaces an
     // integration test that activated a real shell to check the same gating.
@@ -410,7 +454,7 @@ mod tests {
             export _flox_activate_tracer=TRACER;
             _FLOX_INVOCATION_TYPES="$('/flox_activations' push-invocation-type --invocation-type interactive --env '{"name":"test_env","type":"path"}' --current "${_FLOX_INVOCATION_TYPES:-}")";
             if [ -t 1 ]; then source '/interpreter/activate.d/set-prompt.bash'; fi;
-            eval "$('/flox_activations' set-env-dirs --shell bash --flox-env "/flox_env" --env-dirs "${FLOX_ENV_DIRS:-}" --sbin-dirs "${_FLOX_ENV_DIRS_ADD_SBIN:-}")";
+            eval "$('/flox_activations' set-env-dirs --shell bash --flox-env /flox_env --env-dirs "${FLOX_ENV_DIRS:-}" --sbin-dirs "${_FLOX_ENV_DIRS_ADD_SBIN:-}")";
             eval "$('/flox_activations' fix-paths --shell bash --env-dirs "$FLOX_ENV_DIRS" --sbin-dirs "${_FLOX_ENV_DIRS_ADD_SBIN:-}" --path "$PATH" --manpath "${MANPATH:-}")";
             eval "$('/flox_activations' profile-scripts --shell bash --already-sourced-env-dirs "${_FLOX_SOURCED_PROFILE_SCRIPTS:-}" --env-dirs "${FLOX_ENV_DIRS:-}")";
             set +h
@@ -471,7 +515,7 @@ mod tests {
             export _flox_activate_tracer=TRACER;
             _FLOX_INVOCATION_TYPES="$('/flox_activations' push-invocation-type --invocation-type inplace --env '{"name":"test_env","type":"path"}' --current "${_FLOX_INVOCATION_TYPES:-}")";
             if [ -t 1 ]; then source '/interpreter/activate.d/set-prompt.bash'; fi;
-            eval "$('/flox_activations' set-env-dirs --shell bash --flox-env "/flox_env" --env-dirs "${FLOX_ENV_DIRS:-}" --sbin-dirs "${_FLOX_ENV_DIRS_ADD_SBIN:-}")";
+            eval "$('/flox_activations' set-env-dirs --shell bash --flox-env /flox_env --env-dirs "${FLOX_ENV_DIRS:-}" --sbin-dirs "${_FLOX_ENV_DIRS_ADD_SBIN:-}")";
             eval "$('/flox_activations' fix-paths --shell bash --env-dirs "$FLOX_ENV_DIRS" --sbin-dirs "${_FLOX_ENV_DIRS_ADD_SBIN:-}" --path "$PATH" --manpath "${MANPATH:-}")";
             eval "$('/flox_activations' profile-scripts --shell bash --already-sourced-env-dirs "${_FLOX_SOURCED_PROFILE_SCRIPTS:-}" --env-dirs "${FLOX_ENV_DIRS:-}")";
             set +h
@@ -534,7 +578,7 @@ mod tests {
             export DELETED_VAR=DELETED_ORIGINAL;
             unset _FLOX_INVOCATION_TYPES;
             if [ -t 1 ]; then source '/interpreter/activate.d/set-prompt.bash'; fi;
-            eval "$('/flox-activations' profile-scripts-deactivate --shell bash --env '/flox_env' --already-sourced-env-dirs "${_FLOX_SOURCED_PROFILE_SCRIPTS:-}")";
+            eval "$('/flox-activations' profile-scripts-deactivate --shell bash --env /flox_env --already-sourced-env-dirs "${_FLOX_SOURCED_PROFILE_SCRIPTS:-}")";
             unset _activate_d _flox_activate_tracer;
             set -h;
         "#]]

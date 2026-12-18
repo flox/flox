@@ -181,10 +181,10 @@ pub fn generate_fish_profile_commands(
 
             stmts.push(
                 format!(
-                    r#"{} set-env-dirs --shell {} --flox-env "{}" --env-dirs "$FLOX_ENV_DIRS" --sbin-dirs "$_FLOX_ENV_DIRS_ADD_SBIN"{} | source;"#,
+                    r#"{} set-env-dirs --shell {} --flox-env {} --env-dirs "$FLOX_ENV_DIRS" --sbin-dirs "$_FLOX_ENV_DIRS_ADD_SBIN"{} | source;"#,
                     args.flox_activations.display(),
                     Shell::Fish,
-                    args.flox_env.display(),
+                    shell_escape::escape(args.flox_env.to_string_lossy()),
                     if args.add_sbin { " --add-sbin" } else { "" },
                 )
                 .to_stmt(),
@@ -230,10 +230,10 @@ pub fn generate_fish_profile_commands(
             // mirrors the activate-side initializer for unset vars.
             stmts.push(
                 format!(
-                    r#"{} profile-scripts-deactivate --shell {} --env '{}' --already-sourced-env-dirs (if set -q _FLOX_SOURCED_PROFILE_SCRIPTS; echo "$_FLOX_SOURCED_PROFILE_SCRIPTS"; else; echo ""; end) | source;"#,
+                    r#"{} profile-scripts-deactivate --shell {} --env {} --already-sourced-env-dirs (if set -q _FLOX_SOURCED_PROFILE_SCRIPTS; echo "$_FLOX_SOURCED_PROFILE_SCRIPTS"; else; echo ""; end) | source;"#,
                     ctx.flox_activations.display(),
                     Shell::Fish,
-                    ctx.flox_env.display()
+                    shell_escape::escape(ctx.flox_env.to_string_lossy())
                 )
                 .to_stmt(),
             );
@@ -365,7 +365,7 @@ mod tests {
             if isatty 1; source '/interpreter/activate.d/set-prompt.fish'; end;
             set -gx FLOX_ENV_DIRS (if set -q FLOX_ENV_DIRS; echo "$FLOX_ENV_DIRS"; else; echo empty; end);
             set -gx _FLOX_ENV_DIRS_ADD_SBIN (if set -q _FLOX_ENV_DIRS_ADD_SBIN; echo "$_FLOX_ENV_DIRS_ADD_SBIN"; else; echo empty; end);
-            /flox_activations set-env-dirs --shell fish --flox-env "/flox_env" --env-dirs "$FLOX_ENV_DIRS" --sbin-dirs "$_FLOX_ENV_DIRS_ADD_SBIN" | source;
+            /flox_activations set-env-dirs --shell fish --flox-env /flox_env --env-dirs "$FLOX_ENV_DIRS" --sbin-dirs "$_FLOX_ENV_DIRS_ADD_SBIN" | source;
             set -gx MANPATH (if set -q MANPATH; echo "$MANPATH"; else; echo empty; end);
             /flox_activations fix-paths --shell fish --env-dirs "$FLOX_ENV_DIRS" --sbin-dirs "$_FLOX_ENV_DIRS_ADD_SBIN" --path "$PATH" --manpath "$MANPATH" | source;
             set -g  _FLOX_SOURCED_PROFILE_SCRIPTS (if set -q _FLOX_SOURCED_PROFILE_SCRIPTS; echo "$_FLOX_SOURCED_PROFILE_SCRIPTS"; else; echo ""; end);
@@ -423,7 +423,7 @@ mod tests {
             if isatty 1; source '/interpreter/activate.d/set-prompt.fish'; end;
             set -gx FLOX_ENV_DIRS (if set -q FLOX_ENV_DIRS; echo "$FLOX_ENV_DIRS"; else; echo empty; end);
             set -gx _FLOX_ENV_DIRS_ADD_SBIN (if set -q _FLOX_ENV_DIRS_ADD_SBIN; echo "$_FLOX_ENV_DIRS_ADD_SBIN"; else; echo empty; end);
-            /flox_activations set-env-dirs --shell fish --flox-env "/flox_env" --env-dirs "$FLOX_ENV_DIRS" --sbin-dirs "$_FLOX_ENV_DIRS_ADD_SBIN" | source;
+            /flox_activations set-env-dirs --shell fish --flox-env /flox_env --env-dirs "$FLOX_ENV_DIRS" --sbin-dirs "$_FLOX_ENV_DIRS_ADD_SBIN" | source;
             set -gx MANPATH (if set -q MANPATH; echo "$MANPATH"; else; echo empty; end);
             /flox_activations fix-paths --shell fish --env-dirs "$FLOX_ENV_DIRS" --sbin-dirs "$_FLOX_ENV_DIRS_ADD_SBIN" --path "$PATH" --manpath "$MANPATH" | source;
             set -g  _FLOX_SOURCED_PROFILE_SCRIPTS (if set -q _FLOX_SOURCED_PROFILE_SCRIPTS; echo "$_FLOX_SOURCED_PROFILE_SCRIPTS"; else; echo ""; end);
@@ -481,7 +481,7 @@ mod tests {
             set -gx DELETED_VAR DELETED_ORIGINAL;
             set -e _FLOX_INVOCATION_TYPES;
             if isatty 1; source '/interpreter/activate.d/set-prompt.fish'; end;
-            /flox-activations profile-scripts-deactivate --shell fish --env '/flox_env' --already-sourced-env-dirs (if set -q _FLOX_SOURCED_PROFILE_SCRIPTS; echo "$_FLOX_SOURCED_PROFILE_SCRIPTS"; else; echo ""; end) | source;
+            /flox-activations profile-scripts-deactivate --shell fish --env /flox_env --already-sourced-env-dirs (if set -q _FLOX_SOURCED_PROFILE_SCRIPTS; echo "$_FLOX_SOURCED_PROFILE_SCRIPTS"; else; echo ""; end) | source;
             set -e _activate_d _flox_activate_tracer;
         "#]]
         .assert_eq(&output);

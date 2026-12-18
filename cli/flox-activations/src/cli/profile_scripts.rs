@@ -1,7 +1,9 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use anyhow::{Context, bail};
 use clap::Args;
+use flox_core::activate::vars::FLOX_ENV_WIRE_VAR;
 use shell_gen::Shell;
 use tracing::debug;
 
@@ -58,9 +60,15 @@ pub struct ProfileScriptsDeactivateArgs {
     #[arg(
         short,
         long,
-        help = "Single env directory being deactivated (typically $FLOX_ENV)."
+        help = "Single env directory being deactivated (typically $FLOX_ENV).",
+        conflicts_with = "env_from_env"
     )]
-    pub env: PathBuf,
+    pub env: Option<PathBuf>,
+    #[arg(
+        long,
+        help = format!("Read the env directory being deactivated from {FLOX_ENV_WIRE_VAR}")
+    )]
+    pub env_from_env: bool,
     #[arg(short, long, help = "Which shell syntax to emit")]
     pub shell: Shell,
     #[arg(
@@ -75,12 +83,20 @@ pub struct ProfileScriptsDeactivateArgs {
 
 impl ProfileScriptsDeactivateArgs {
     pub fn handle(&self) -> Result<(), anyhow::Error> {
+        let env = match (&self.env, self.env_from_env) {
+            (Some(env), false) => env.clone(),
+            (None, true) => PathBuf::from(
+                std::env::var(FLOX_ENV_WIRE_VAR)
+                    .context(format!("{FLOX_ENV_WIRE_VAR} not set in environment"))?,
+            ),
+            _ => bail!("exactly one of --env and --env-from-env must be provided"),
+        };
         debug!(
-            env = %self.env.display(),
+            env = %env.display(),
             "producing profile deactivate commands"
         );
         let individual_cmds = source_profile_scripts_cmds_deactivate(
-            &self.env,
+            &env,
             &self.already_sourced_env_dirs,
             &self.shell,
             Path::exists,
