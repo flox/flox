@@ -9,6 +9,7 @@ use floxhub_client::{
     ApiResponseValue,
     BaseCatalogInfo,
     BaseCatalogUrl,
+    BuildCoordinate,
     BuildInputsLookupRequest,
     BuildInputsLookupResponse,
     ByCommandError,
@@ -363,7 +364,15 @@ impl CatalogClientTrait for MockClient {
             .expect("couldn't acquire mock lock")
             .pop_front();
         match mock_resp {
-            Some(Response::PublishBuild) => Ok(PublishReceipt::default()),
+            Some(Response::PublishBuild) => Ok(PublishReceipt {
+                warnings: Vec::new(),
+                build_coordinate: BuildCoordinate {
+                    src_rev_count: 42,
+                    catalog_inputs_index: 2,
+                    base_rev_count: 1078696,
+                },
+                source_is_base_catalog: false,
+            }),
             // We don't need to test errors at the moment
             _ => panic!("expected create package response, found {:?}", &mock_resp),
         }

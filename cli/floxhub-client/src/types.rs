@@ -134,18 +134,63 @@ pub use api_types::{
     StorepathStatusResponse,
 };
 
-/// Give callers a stable warning list without exposing the generated response.
-/// An absent list is treated as empty.
-#[derive(Debug, Clone, PartialEq, Default)]
+/// Give callers a stable view of the published build without exposing the
+/// generated response. An absent warning list is treated as empty.
+#[derive(Debug, Clone, PartialEq)]
 pub struct PublishReceipt {
     pub warnings: Vec<PublishWarning>,
+    pub build_coordinate: BuildCoordinate,
+    /// Whether the build's source is its base catalog, which shows only the
+    /// base part of the coordinate.
+    pub source_is_base_catalog: bool,
 }
 
 impl From<PackageBuildResponse> for PublishReceipt {
     fn from(value: PackageBuildResponse) -> Self {
         Self {
             warnings: value.warnings,
+            build_coordinate: value.build_coordinate,
+            source_is_base_catalog: value.source_is_base_catalog,
         }
+    }
+}
+
+/// A build that check-build reported as already published. The server sets
+/// every field but `version` on such an answer; the generated response
+/// leaves them optional only because a miss carries none of them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AlreadyPublishedBuild {
+    pub build_coordinate: BuildCoordinate,
+    /// Whether the build's source is its base catalog, which shows only the
+    /// base part of the coordinate.
+    pub source_is_base_catalog: bool,
+    pub version: Option<String>,
+    pub published_at: chrono::DateTime<chrono::Utc>,
+    pub source_rev: String,
+}
+
+impl TryFrom<CheckBuildResponse> for AlreadyPublishedBuild {
+    type Error = FloxhubClientError;
+
+    fn try_from(value: CheckBuildResponse) -> Result<Self, Self::Error> {
+        let missing = |field: &str| {
+            FloxhubClientError::Other(format!(
+                "FloxHub reported the build as already published without its {field}."
+            ))
+        };
+        Ok(Self {
+            build_coordinate: value
+                .build_coordinate
+                .ok_or_else(|| missing("build coordinate"))?,
+            source_is_base_catalog: value
+                .source_is_base_catalog
+                .ok_or_else(|| missing("base catalog flag"))?,
+            version: value.version,
+            published_at: value
+                .published_at
+                .ok_or_else(|| missing("publication time"))?,
+            source_rev: value.source_rev.ok_or_else(|| missing("source revision"))?,
+        })
     }
 }
 
