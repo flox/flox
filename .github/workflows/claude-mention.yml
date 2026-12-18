@@ -12,11 +12,17 @@ on:
 
 jobs:
   claude:
+    # Only fire for a mention from someone who already has write access
+    # (OWNER/MEMBER/COLLABORATOR). The triggering comment body becomes the
+    # agent's instructions and the job holds CLAUDE_CODE_OAUTH_TOKEN and
+    # id-token: write, so an unauthenticated commenter must not be able to
+    # drive it. This is defense-in-depth alongside the action's own
+    # triggering-actor permission check.
     if: |
-      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
-      (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
+      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude') && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude') && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
+      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude') && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association)) ||
+      (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')) && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association))
     runs-on: "blacksmith-4vcpu-ubuntu-2404"
     permissions:
       contents: read
@@ -29,6 +35,9 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           fetch-depth: 1
+          # Don't leave the GITHUB_TOKEN in .git/config for later steps (the
+          # agent runs with --dangerously-skip-permissions); nothing here pushes.
+          persist-credentials: false
 
       - name: Install Nix
         uses: cachix/install-nix-action@96951a368ba55167b55f1c916f7d416bac6505fe # v31
