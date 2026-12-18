@@ -15,10 +15,7 @@
 # ---------------------------------------------------------------------------- #
 {
   nixVersions,
-  nixDependencies,
   fetchFromGitHub,
-  brotli-fixed,
-  curl-brotli-fixed,
 }:
 let
   version = "2.36.1";
@@ -34,11 +31,6 @@ in
     nixComponents_2_36 = (prev.nixComponents_2_36.overrideSource src).overrideScope (
       _: _: {
         inherit version;
-        # CVE-2026-111497: see `brotli-fixed` in flake.nix.
-        brotli = brotli-fixed;
-        curl = curl-brotli-fixed;
-        # nixDependencies' aws-sdk-cpp is trimmed to the APIs nix uses.
-        aws-sdk-cpp = nixDependencies.aws-sdk-cpp.override { curl = curl-brotli-fixed; };
       }
     );
   }
