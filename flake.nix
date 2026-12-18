@@ -193,7 +193,7 @@
             # development binary into $out/libexec/flox-activations
             floxActivationsBin = "${builtins.path { path = builtins.getEnv "FLOX_ACTIVATIONS_BIN"; }}";
             cargoBuiltFloxActivations =
-              prev.runCommandNoCC "flox-activations"
+              prev.runCommand "flox-activations"
                 {
                   name = "flox-activations";
                   # Ensure OpenSSL is in the closure for the cargo-built binary
