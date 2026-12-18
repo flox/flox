@@ -1,0 +1,18 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: flox-ci
+  description: The workflows and composite actions that test, sign and publish the CLI.
+  labels:
+    # ci.yml signs build outputs with the public substituter key and uploads them
+    # to the cache customer machines pull from, then triggers flox-installers
+    # against the same commit. A third-party action here reaches what customers
+    # install, so this part carries the exposure of what it publishes.
+    flox.dev/classification: distribution
+    flox.dev/max-tier: assisted
+  annotations:
+    flox.dev/release-workflows: ci.yml
+spec:
+  type: service
+  lifecycle: active
+  owner: group:linear/aor-47
