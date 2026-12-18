@@ -13,7 +13,9 @@ load test_support.bash
 
 setup_file() {
   common_file_setup
-  export _FLOX_USE_CATALOG_MOCK="$GENERATED_DATA/empty.yaml"
+  # An empty recording that is not a catch-all, so the replay server answers
+  # the default-systems request itself while locking.
+  export _FLOX_USE_CATALOG_MOCK="$MANUALLY_GENERATED/store/empty.yaml"
 }
 
 teardown_file() {

@@ -1208,11 +1208,18 @@ impl UpgradeResult {
             .migrated_manifest()
             .map_err(ResolveError::from)
             .and_then(|merged| {
-                LockManifest::find_held_back_groups(
-                    merged.as_latest_schema(),
-                    seed_lockfile.as_ref(),
-                    &flox.floxhub_client,
-                )
+                async {
+                    // Memoized by the lock that produced the lockfile, so
+                    // this doesn't send a second request.
+                    let resolution =
+                        LockManifest::resolution_manifest(flox, merged.as_latest_schema()).await?;
+                    LockManifest::find_held_back_groups(
+                        &resolution,
+                        seed_lockfile.as_ref(),
+                        &flox.floxhub_client,
+                    )
+                    .await
+                }
                 .block_on()
             })
             .unwrap_or_else(|err| {

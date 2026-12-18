@@ -50,6 +50,52 @@ pub const EMPTY_SEARCH_RESPONSE: &api_types::PackageSearchResult =
         total_count: 0,
     };
 
+/// What a 200 from `/info/systems` says about the realm's default systems.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DefaultSystemsAnswer {
+    /// The names whose `default` flag is true, as sent. May be empty.
+    Names(Vec<String>),
+    /// `registered_systems` without `systems`: a server that predates the
+    /// field.
+    NoSystemsField,
+    /// `systems` is present but isn't a list of entries with a `name` and a
+    /// `default`.
+    UnreadableSystems,
+}
+
+/// Classify a 200 body that the generated `SystemsResult` rejected, or
+/// `None` if it is no answer from `/info/systems` at all.
+///
+/// This is the only place that decides what a missing or malformed `systems`
+/// field means; the generated type is stricter than the rule: it also
+/// requires `registered_systems` and each entry's `deprecated`, which the
+/// default doesn't need.
+fn answer_from_unparsed(body: &[u8]) -> Option<DefaultSystemsAnswer> {
+    #[derive(serde::Deserialize)]
+    struct Row {
+        name: String,
+        default: bool,
+    }
+
+    let serde_json::Value::Object(mut fields) = serde_json::from_slice(body).ok()? else {
+        return None;
+    };
+    let Some(systems) = fields.remove("systems") else {
+        return fields
+            .contains_key("registered_systems")
+            .then_some(DefaultSystemsAnswer::NoSystemsField);
+    };
+    Some(match serde_json::from_value::<Vec<Row>>(systems) {
+        Ok(rows) => DefaultSystemsAnswer::Names(
+            rows.into_iter()
+                .filter(|row| row.default)
+                .map(|row| row.name)
+                .collect(),
+        ),
+        Err(_) => DefaultSystemsAnswer::UnreadableSystems,
+    })
+}
+
 /// A client for the FloxHub catalog and factory service APIs.
 ///
 /// Wraps both generated API clients (`catalog_api_v1::Client` and
@@ -136,6 +182,40 @@ impl FloxhubClient {
     /// Access the underlying catalog API client for making requests.
     pub fn api(&self) -> &CatalogApiClient {
         &self.catalog
+    }
+
+    /// What the catalog's `/info/systems` says the realm's default systems
+    /// are: the names whose `default` flag is true, as sent.
+    ///
+    /// Names this client doesn't recognise are returned too, so a newer
+    /// server's list is never refused here; the caller decides which names
+    /// it can use. A 200 the generated type rejects is classified into a
+    /// [DefaultSystemsAnswer] where possible, not reported as a bad payload.
+    #[instrument(skip_all)]
+    pub async fn get_default_systems(&self) -> Result<DefaultSystemsAnswer, FloxhubClientError> {
+        let err = match self
+            .catalog
+            .get_systems_api_v1_catalog_info_systems_get()
+            .await
+        {
+            Ok(res) => {
+                let names = res
+                    .into_inner()
+                    .systems
+                    .into_iter()
+                    .filter(|system| system.default)
+                    .map(|system| system.name)
+                    .collect();
+                return Ok(DefaultSystemsAnswer::Names(names));
+            },
+            Err(err) => err,
+        };
+        if let APIError::InvalidResponsePayload(body, _) = &err
+            && let Some(answer) = answer_from_unparsed(body)
+        {
+            return Ok(answer);
+        }
+        Err(err).map_api_error().await
     }
 
     /// Get the configured base URL.
@@ -1176,6 +1256,141 @@ pub mod tests {
     use crate::auth::test_helpers::FAKE_EXPIRED_TOKEN;
     use crate::types::{DeprecationInfo, DeprecationKind};
     const SENTRY_TRACE_HEADER: &str = "sentry-trace";
+
+    /// Serve `body` as the catalog's `/info/systems` answer and read the
+    /// default from it.
+    async fn default_systems_from(
+        status: u16,
+        body: serde_json::Value,
+    ) -> Result<DefaultSystemsAnswer, FloxhubClientError> {
+        let server = MockServer::start_async().await;
+        server.mock(|when, then| {
+            when.method("GET").path("/api/v1/catalog/info/systems");
+            then.status(status).json_body(body);
+        });
+        let client = FloxhubClient::new(client_config(server.base_url().as_str())).unwrap();
+        client.get_default_systems().await
+    }
+
+    fn names(names: &[&str]) -> DefaultSystemsAnswer {
+        DefaultSystemsAnswer::Names(names.iter().map(|name| name.to_string()).collect())
+    }
+
+    /// The default is the names flagged `default`, as the server sent them,
+    /// including a name this client doesn't know.
+    #[tokio::test]
+    async fn get_default_systems_returns_the_names_flagged_default() {
+        let answer = default_systems_from(
+            200,
+            json!({
+                "registered_systems": ["aarch64-linux", "riscv64-linux", "x86_64-darwin", "x86_64-linux"],
+                "systems": [
+                    { "name": "aarch64-linux", "default": true, "deprecated": false },
+                    { "name": "riscv64-linux", "default": true, "deprecated": false },
+                    { "name": "x86_64-darwin", "default": false, "deprecated": true },
+                    { "name": "x86_64-linux", "default": true, "deprecated": false },
+                ],
+            }),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            answer,
+            names(&["aarch64-linux", "riscv64-linux", "x86_64-linux"])
+        );
+    }
+
+    /// A 200 the generated type rejects is still an answer when `systems`
+    /// holds readable entries, and is classified by what is wrong with
+    /// `systems` otherwise. Anything that is no `/info/systems` answer stays
+    /// an error.
+    #[tokio::test]
+    async fn get_default_systems_classifies_a_200_the_generated_type_rejects() {
+        let unreadable = Ok(DefaultSystemsAnswer::UnreadableSystems);
+        let cases = vec![
+            (
+                "no systems field",
+                json!({ "registered_systems": ["x86_64-linux"] }),
+                Ok(DefaultSystemsAnswer::NoSystemsField),
+            ),
+            (
+                "systems is not a list",
+                json!({ "registered_systems": [], "systems": "x86_64-linux" }),
+                unreadable.clone(),
+            ),
+            (
+                "entry without name",
+                json!({ "registered_systems": [], "systems": [{ "default": true }] }),
+                unreadable.clone(),
+            ),
+            (
+                "entry without default",
+                json!({ "registered_systems": [], "systems": [{ "name": "x86_64-linux" }] }),
+                unreadable.clone(),
+            ),
+            (
+                "default is not a boolean",
+                json!({ "registered_systems": [], "systems": [{ "name": "x86_64-linux", "default": "yes" }] }),
+                unreadable,
+            ),
+            (
+                "entries need neither deprecated nor registered_systems",
+                json!({ "systems": [
+                    { "name": "aarch64-linux", "default": false },
+                    { "name": "x86_64-linux", "default": true },
+                ] }),
+                Ok(names(&["x86_64-linux"])),
+            ),
+            (
+                "an object that isn't a systems answer",
+                json!({ "detail": "welcome" }),
+                Err(()),
+            ),
+            (
+                "a body that isn't an object",
+                json!("<html>login</html>"),
+                Err(()),
+            ),
+        ];
+
+        for (label, body, expected) in cases {
+            let answer = default_systems_from(200, body).await;
+            match expected {
+                Ok(expected) => assert_eq!(
+                    answer.unwrap_or_else(|e| panic!("{label}: {e}")),
+                    expected,
+                    "{label}"
+                ),
+                Err(()) => assert!(
+                    matches!(
+                        answer,
+                        Err(FloxhubClientError::APIError(
+                            APIError::InvalidResponsePayload(..)
+                        ))
+                    ),
+                    "{label}: {answer:?}"
+                ),
+            }
+        }
+    }
+
+    /// No name flagged default is an answer, not a failure; the caller
+    /// decides it is an error.
+    #[tokio::test]
+    async fn get_default_systems_with_no_default_is_an_empty_list() {
+        let answer = default_systems_from(
+            200,
+            json!({
+                "registered_systems": ["x86_64-darwin"],
+                "systems": [{ "name": "x86_64-darwin", "default": false, "deprecated": true }],
+            }),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(answer, names(&[]));
+    }
 
     #[tokio::test]
     async fn lookup_reads_not_lockable_from_http_response() {

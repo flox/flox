@@ -2,6 +2,11 @@
 //!
 //! This module provides HTTP recording and replay functionality using httpmock.
 //! It is only available when the `mock` feature is enabled.
+//!
+//! Replay answers `GET /api/v1/catalog/info/systems` itself with
+//! [`REPLAY_DEFAULT_SYSTEMS`] as the realm default, so recordings made
+//! before the catalog reported its default keep working. An exchange for
+//! that route in the recording wins over the built-in answer.
 
 use std::fmt::Debug;
 use std::fs;
@@ -12,6 +17,14 @@ use serde_json::Value;
 use tracing::debug;
 
 use crate::config::{FloxhubClientConfig, FloxhubMockMode};
+
+/// The default systems a replayed catalog reports when its recording has no
+/// `/info/systems` exchange.
+///
+/// Recordings predate the endpoint, and locking asks for the default whenever
+/// a manifest names no systems. These are the systems the recordings were
+/// made for.
+pub const REPLAY_DEFAULT_SYSTEMS: [&str; 3] = ["aarch64-darwin", "aarch64-linux", "x86_64-linux"];
 
 /// Guard to keep a `MockServer` running until the `FloxhubClient` is dropped.
 #[allow(dead_code)] // https://github.com/rust-lang/rust/issues/122833
@@ -51,6 +64,20 @@ impl MockGuard {
             FloxhubMockMode::Replay(path) => {
                 let server = MockServer::start();
                 server.playback(path);
+                // httpmock answers with the first matching mock in the order
+                // they were added, so an exchange recorded for this route
+                // takes precedence over this stand-in.
+                server.mock(|when, then| {
+                    when.method("GET").path("/api/v1/catalog/info/systems");
+                    then.status(200).json_body(serde_json::json!({
+                        "registered_systems": REPLAY_DEFAULT_SYSTEMS,
+                        "systems": REPLAY_DEFAULT_SYSTEMS.map(|name| serde_json::json!({
+                            "name": name,
+                            "default": true,
+                            "deprecated": false,
+                        })),
+                    }));
+                });
                 debug!(?path, server = server.base_url(), "mock server replaying");
 
                 Some(MockGuard::Replay(server))
@@ -312,6 +339,7 @@ fn remove_keys_recursive(value: &mut Value, keys: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::DefaultSystemsAnswer;
 
     /// A minimal two-document recording. The first document has a narinfo body
     /// containing volatile keys; the second has a plain JSON body with none.
@@ -479,5 +507,70 @@ then:
         // rewritten recording (which would commit a corrupt mock).
         let keys = vec!["registrationTime".to_string()];
         redact_body_keys("dup: 1\ndup: 2\n", &keys);
+    }
+
+    /// A replay client for a recording file holding `recording`.
+    fn replay_client(recording: &str) -> (crate::FloxhubClient, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recording.yaml");
+        fs::write(&path, recording).unwrap();
+        let client = crate::FloxhubClient::new(crate::FloxhubClientConfig {
+            mock_mode: FloxhubMockMode::Replay(path),
+            ..crate::client::test_helpers::client_config("http://localhost:0")
+        })
+        .unwrap();
+        (client, dir)
+    }
+
+    /// Recorded fixtures predate the catalog reporting its default, so a
+    /// replay answers `/info/systems` with the default the fixtures were
+    /// recorded against.
+    #[tokio::test]
+    async fn replay_answers_info_systems_for_a_recording_without_the_route() {
+        let (client, _dir) = replay_client(
+            r#"when:
+  path: /api/v1/catalog/info/base-catalog
+  method: GET
+then:
+  status: 200
+  body: '{}'
+"#,
+        );
+
+        let default = client.get_default_systems().await.unwrap();
+        let reported = client
+            .api()
+            .get_systems_api_v1_catalog_info_systems_get()
+            .await
+            .unwrap()
+            .into_inner();
+
+        let expected = REPLAY_DEFAULT_SYSTEMS.map(|s| s.to_string()).to_vec();
+        assert_eq!(default, DefaultSystemsAnswer::Names(expected.clone()));
+        assert_eq!(reported.registered_systems, expected);
+    }
+
+    /// A newly recorded exchange stays authoritative over the stand-in.
+    #[tokio::test]
+    async fn replay_prefers_a_recorded_info_systems_exchange() {
+        let (client, _dir) = replay_client(
+            r#"when:
+  path: /api/v1/catalog/info/systems
+  method: GET
+then:
+  status: 200
+  header:
+  - name: content-type
+    value: application/json
+  body: '{"registered_systems":["x86_64-linux"],"systems":[{"name":"x86_64-linux","default":true,"deprecated":false}]}'
+"#,
+        );
+
+        let systems = client.get_default_systems().await.unwrap();
+
+        assert_eq!(
+            systems,
+            DefaultSystemsAnswer::Names(vec!["x86_64-linux".to_string()])
+        );
     }
 }
