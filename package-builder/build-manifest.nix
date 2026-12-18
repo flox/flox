@@ -93,7 +93,7 @@ pkgs.runCommand name
         t3
       ]
       ++ pkgs.stdenv.defaultNativeBuildInputs
-      ++ pkgs.lib.optionals pkgs.stdenv.isDarwin [ darwin.autoSignDarwinBinariesHook ];
+      ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin [ darwin.autoSignDarwinBinariesHook ];
     outputs = [
       "out"
     ]
@@ -352,7 +352,7 @@ pkgs.runCommand name
       # because we actively delete the old copy as we create a new one.
       find . -type f | sort | tar -c --no-recursion -f $buildCache -T -
     ''
-    + pkgs.lib.optionalString pkgs.stdenv.isDarwin ''
+    + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
       signDarwinBinariesIn "$out"
     ''
   )

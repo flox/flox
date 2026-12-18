@@ -3954,10 +3954,21 @@ mod tests {
             .spawn()
             .unwrap();
         let stdout = child.wait_with_output().unwrap().stdout;
+        // Since Nix 2.33, `nix derivation show` wraps the derivations in an
+        // envelope keyed by .drv store path:
+        //
+        // {
+        //   "version": 4,
+        //   "derivations": {
+        //     "<drv store path>": { /* derivation, v4 JSON */ }
+        //   }
+        // }
+        //
+        // Older versions print the inner map directly. We expect one path
+        // and only use its derivation.
         let drv = serde_json::from_slice::<serde_json::Value>(&stdout).unwrap();
-        // `nix derivation show` prints a map with the .drv path as the key
-        // We just care about the value and discard the key
-        let mut current = drv.as_object().unwrap().values().next().unwrap();
+        let derivations = drv.get("derivations").unwrap_or(&drv);
+        let mut current = derivations.as_object().unwrap().values().next().unwrap();
         for key in keypath {
             current = &current[key];
         }

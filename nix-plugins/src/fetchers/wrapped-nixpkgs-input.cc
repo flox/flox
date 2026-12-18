@@ -15,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <regex>
 #include <string>
 #include <string_view>
@@ -28,7 +29,6 @@
 #include <nix/fetchers/fetch-settings.hh>
 #include <nix/fetchers/fetchers.hh>
 #include <nix/fetchers/git-utils.hh>
-#include <nix/fetchers/store-path-accessor.hh>
 #include <nix/flake/flake.hh>
 #include <nix/flake/flakeref.hh>
 #include <nix/flake/lockfile.hh>
@@ -97,8 +97,7 @@ createWrappedFlakeDirV0( nix::EvalState &      state,
   /* Lock the filled out template to avoid spurious re-locking and silence the
    * "Added input ..." message. */
 
-  nix::FlakeRef wrappedRef
-    = nix::parseFlakeRef( state.fetchSettings, "path:" + tmpDir.string() );
+  nix::FlakeRef wrappedRef = nix::parseFlakeRef( "path:" + tmpDir.string() );
 
   // Note: flakeSettings will likely be refactored upstream eventually!
   auto _locked
@@ -274,19 +273,19 @@ githubAttrsToFloxNixpkgsAttrs( const nix::fetchers::Attrs & attrs )
 
 std::optional<nix::fetchers::Input>
 WrappedNixpkgsInputScheme::inputFromAttrs(
-  const nix::fetchers::Settings & settings,
-  const nix::fetchers::Attrs &    attrs ) const
+  const nix::fetchers::Attrs & attrs ) const
 {
   if ( nix::fetchers::maybeGetStrAttr( attrs, "type" ) != "flox-nixpkgs" )
     {
       return std::nullopt;
     }
 
+  /* `Input::fromAttrs` already rejects attributes outside `allowedAttrs()`,
+   * but callers may reach this method directly, so check here as well. */
+  const auto & allowed = this->allowedAttrs();
   for ( const auto & [name, value] : attrs )
     {
-      if ( ( name != "owner" ) && ( name != "type" ) && ( name != "ref" )
-           && ( name != "rev" ) && ( name != "narHash" )
-           && ( name != "version" ) && ( name != "host" ) )
+      if ( ( name != "type" ) && ( ! allowed.contains( name ) ) )
         {
           throw nix::Error( "unsupported flox-nixpkgs input attribute '%s'",
                             name );
@@ -315,7 +314,7 @@ WrappedNixpkgsInputScheme::inputFromAttrs(
         }
     }
 
-  nix::fetchers::Input input( settings );
+  nix::fetchers::Input input;
   input.attrs = attrs;
   return input;
 }
@@ -328,20 +327,19 @@ WrappedNixpkgsInputScheme::inputFromAttrs(
  *        `flox-nixpkgs:v<RULES-VERSION>/owner/<REV-OR-REF>`.
  */
 std::optional<nix::fetchers::Input>
-WrappedNixpkgsInputScheme::inputFromURL(
-  const nix::fetchers::Settings & settings,
-  const nix::ParsedURL &          url,
-  bool /* requireTree */
+WrappedNixpkgsInputScheme::inputFromURL( const nix::ParsedURL & url,
+                                         bool /* requireTree */
 ) const
 {
 
   if ( url.scheme != this->schemeName() ) { return std::nullopt; }
 
-  nix::fetchers::Input input( settings );
+  nix::fetchers::Input input;
 
   input.attrs.insert_or_assign( "type", std::string( this->schemeName() ) );
 
-  auto path = nix::tokenizeString<std::vector<std::string>>( url.path, "/" );
+  auto path = url.pathSegments( /* skipEmpty */ true )
+              | std::ranges::to<std::vector<std::string>>();
 
   if ( path.size() != 3 )
     {
@@ -431,7 +429,7 @@ WrappedNixpkgsInputScheme::toURL( const nix::fetchers::Input & input ) const
 
   if ( auto version = nix::fetchers::maybeGetIntAttr( input.attrs, "version" ) )
     {
-      url.path = "v" + std::to_string( *version );
+      url.path.push_back( "v" + std::to_string( *version ) );
     }
   else
     {
@@ -439,7 +437,7 @@ WrappedNixpkgsInputScheme::toURL( const nix::fetchers::Input & input ) const
     }
   if ( auto owner = nix::fetchers::maybeGetStrAttr( input.attrs, "owner" ) )
     {
-      url.path += "/" + *owner;
+      url.path.push_back( *owner );
     }
   else
     {
@@ -447,11 +445,11 @@ WrappedNixpkgsInputScheme::toURL( const nix::fetchers::Input & input ) const
     }
   if ( auto rev = nix::fetchers::maybeGetStrAttr( input.attrs, "rev" ) )
     {
-      url.path += "/" + *rev;
+      url.path.push_back( *rev );
     }
   else if ( auto ref = nix::fetchers::maybeGetStrAttr( input.attrs, "ref" ) )
     {
-      url.path += "/" + *ref;
+      url.path.push_back( *ref );
     }
   else
     {
@@ -470,13 +468,33 @@ WrappedNixpkgsInputScheme::toURL( const nix::fetchers::Input & input ) const
 
 /* -------------------------------------------------------------------------- */
 
+const std::map<std::string, nix::fetchers::InputScheme::AttributeInfo> &
+WrappedNixpkgsInputScheme::allowedAttrs() const
+{
+  static const std::map<std::string, nix::fetchers::InputScheme::AttributeInfo>
+    attrs = {
+      { "version", { .type = "Integer", .required = false } },
+      { "owner", {} },
+      { "rev", { .required = false } },
+      { "ref", { .required = false } },
+      { "narHash", { .required = false } },
+      { "host", { .required = false } },
+    };
+  return attrs;
+}
+
+
+/* -------------------------------------------------------------------------- */
+
 /**
  * Return `true` if this input is considered "locked", i.e. it has
  * attributes like a Git revision or NAR hash that uniquely
  * identify its contents.
  */
 bool
-WrappedNixpkgsInputScheme::isLocked( const nix::fetchers::Input & input ) const
+WrappedNixpkgsInputScheme::isLocked(
+  const nix::fetchers::Settings & /* settings */,
+  const nix::fetchers::Input & input ) const
 {
   return nix::fetchers::maybeGetStrAttr( input.attrs, "rev" ).has_value()
          && nix::fetchers::maybeGetIntAttr( input.attrs, "version" )
@@ -520,14 +538,14 @@ WrappedNixpkgsInputScheme::applyOverrides( const nix::fetchers::Input & _input,
 
 /** @brief Clones the repository for analysis, but does not modify/patch it. */
 void
-WrappedNixpkgsInputScheme::clone( const nix::fetchers::Input & input,
-
-                                  const nix::Path & destDir ) const
+WrappedNixpkgsInputScheme::clone( const nix::fetchers::Settings & settings,
+                                  nix::Store &                    store,
+                                  const nix::fetchers::Input &    input,
+                                  const std::filesystem::path & destDir ) const
 {
   auto githubInput = nix::fetchers::Input::fromAttrs(
-    *input.settings,
     floxNixpkgsAttrsToFetcherAttrs( input.attrs ) );
-  githubInput.clone( destDir );
+  githubInput.clone( settings, store, destDir );
 }
 
 
@@ -535,8 +553,9 @@ WrappedNixpkgsInputScheme::clone( const nix::fetchers::Input & input,
 
 std::pair<nix::ref<nix::SourceAccessor>, nix::fetchers::Input>
 WrappedNixpkgsInputScheme::getAccessor(
-  nix::ref<nix::Store>         store,
-  const nix::fetchers::Input & _input ) const
+  const nix::fetchers::Settings & settings,
+  nix::Store &                    store,
+  const nix::fetchers::Input &    _input ) const
 {
   nix::fetchers::Input input( _input );
 
@@ -559,9 +578,8 @@ WrappedNixpkgsInputScheme::getAccessor(
     {
       /* Use existing GitHub fetcher in `nix' to lookup `rev'. */
       auto githubInput = nix::fetchers::Input::fromAttrs(
-        *input.settings,
         floxNixpkgsAttrsToFetcherAttrs( input.attrs ) );
-      rev = githubInput.getAccessor( store ).second.getRev();
+      rev = githubInput.getAccessor( settings, store ).second.getRev();
     }
   /* Now that we have a `rev' we can drop the `ref' field. */
   input.attrs.erase( "ref" );
@@ -583,29 +601,27 @@ WrappedNixpkgsInputScheme::getAccessor(
 
   /* If we're already cached then we're done. */
   nix::fetchers::Cache::Key storeKey( "flox-nixpkgs", lockedAttrs );
-  nix::fetchers::Settings   fetchSettings;
 
-  if ( auto res
-       = fetchSettings.getCache()->lookupStorePath( storeKey, *store ) )
+  if ( auto res = settings.getCache()->lookupStorePath( storeKey, store ) )
     {
-      auto accessor = nix::makeStorePathAccessor( store, res->storePath );
-      return { accessor, input };
+      return { store.requireStoreObjectAccessor( res->storePath ), input };
     }
 
+  /* `EvalState` wants shared ownership of the store, which `Store` can hand
+   * out for itself. */
   nix::EvalState state( nix::LookupPath(),
-                        store,
-                        *input.settings,
+                        nix::ref<nix::Store>( store.shared_from_this() ),
+                        settings,
                         nix::evalSettings );
 
   /* Otherwise create our flake and add it the `nix' store. */
   auto flakeDir = createWrappedFlakeDir(
     state,
-    nix::FlakeRef::fromAttrs( *input.settings,
-                              floxNixpkgsAttrsToFetcherAttrs( input.attrs ) ),
+    nix::FlakeRef::fromAttrs( floxNixpkgsAttrsToFetcherAttrs( input.attrs ) ),
     nix::fetchers::getIntAttr( input.attrs, "version" ) );
 
 
-  nix::StorePath storePath = store->addToStore(
+  nix::StorePath storePath = store.addToStore(
     input.getName(),
     nix::SourcePath( nix::getFSSourceAccessor(), flakeDir ) );
 
@@ -618,21 +634,21 @@ WrappedNixpkgsInputScheme::getAccessor(
       nix::fetchers::Cache::Key storeKeyOriginalInput( "flox-nixpkgs",
                                                        _input.attrs );
 
-      fetchSettings.getCache()->upsert( storeKeyOriginalInput,
-                                        *store,
-                                        { { "rev", rev->gitRev() } },
-                                        storePath );
+      settings.getCache()->upsert( storeKeyOriginalInput,
+                                   store,
+                                   { { "rev", rev->gitRev() } },
+                                   storePath );
     }
 
   /* Add a cache entry for our locked reference. */
-  fetchSettings.getCache()->upsert( storeKey,
-                                    *store,
-                                    { { "rev", rev->gitRev() } },
-                                    storePath );
+  settings.getCache()->upsert( storeKey,
+                               store,
+                               { { "rev", rev->gitRev() } },
+                               storePath );
 
   /* Return the store path for the generated flake, and it's
    * _locked_ input representation. */
-  return { nix::makeStorePathAccessor( store, storePath ), input };
+  return { store.requireStoreObjectAccessor( storePath ), input };
 }
 
 

@@ -137,8 +137,8 @@ in
         glow
         coreutils # for `sleep infinity`
       ]
-      ++ lib.optional (flox-nix-plugins != null) [ flox-nix-plugins ]
-      ++ lib.optional (flox-mk-container != null) [ flox-mk-container ];
+      ++ lib.optional (flox-nix-plugins != null) flox-nix-plugins
+      ++ lib.optional (flox-mk-container != null) flox-mk-container;
 
     # Tests are disabled inside of the build because the sandbox prevents
     # internet access and there are tests that require internet access to

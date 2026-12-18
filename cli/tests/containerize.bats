@@ -158,6 +158,13 @@ setup_file() {
     # `podman` behaves differently on Linux when using XDG_RUNTIME_DIR set by
     # xdg_vars_setup, I'm guessing because it uses /run to interact with systemd
     unset XDG_RUNTIME_DIR
+
+    # Podman 6 reads only the first storage.conf it finds and applies its
+    # graphroot to rootless users too, so a runner's system file would point
+    # the tests at the root-only /var/lib/containers/storage.
+    mkdir -p "$XDG_CONFIG_HOME/containers"
+    printf '[storage]\ndriver = "overlay"\ngraphroot = "%s"\n' \
+      "$XDG_DATA_HOME/containers/storage" > "$XDG_CONFIG_HOME/containers/storage.conf"
   fi
 
   mkdir -p "$XDG_CONFIG_HOME/containers"
