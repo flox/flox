@@ -100,8 +100,8 @@ let
     # so that sandboxed builds and flox built containers can access it.
     flox_activations = "${flox-activations}/libexec/flox-activations";
     # Make clear when packages are not available on Darwin.
-    ld_floxlib = if stdenv.isLinux then ld-floxlib else "__LINUX_ONLY__";
-    iconv = if stdenv.isLinux then iconv else "__LINUX_ONLY__";
+    ld_floxlib = if stdenv.hostPlatform.isLinux then ld-floxlib else "__LINUX_ONLY__";
+    iconv = if stdenv.hostPlatform.isLinux then iconv else "__LINUX_ONLY__";
   };
 
   # Create editorconfig for use in `shfmt` check. Note that some versions
