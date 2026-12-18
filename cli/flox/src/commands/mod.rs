@@ -506,6 +506,7 @@ impl FloxArgs {
             verbosity: self.verbosity.to_i32(),
             retain_diagnostic_tempfiles: retain_tempfiles,
             metrics_device_uuid,
+            default_systems_memo: Default::default(),
         };
         debug!(
             configured = ?flox.features,

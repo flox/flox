@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 
 use flox_core::features::Features;
 use flox_core::floxhub::Floxhub;
@@ -74,6 +74,10 @@ pub struct Flox {
     /// Device UUID for telemetry correlation.
     /// None when metrics are disabled.
     pub metrics_device_uuid: Option<Uuid>,
+
+    /// The catalog's default systems, once [Flox::default_systems] has
+    /// answered, so a process asks the catalog at most once.
+    pub default_systems_memo: OnceLock<Vec<String>>,
 }
 
 impl Flox {
@@ -258,6 +262,14 @@ pub mod test_helpers {
             verbosity: 0,
             retain_diagnostic_tempfiles: false,
             metrics_device_uuid: None,
+            // Unit tests lock against the systems the recorded catalog
+            // responses were made for, and never ask the catalog.
+            default_systems_memo: OnceLock::from(
+                floxhub_client::REPLAY_DEFAULT_SYSTEMS
+                    .iter()
+                    .map(|system| system.to_string())
+                    .collect::<Vec<_>>(),
+            ),
         };
 
         (flox, tempdir_handle)
