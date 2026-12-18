@@ -638,7 +638,14 @@ impl ClientSideCatalogStoreConfig {
         if let Some(netrc) = auth_netrc_path {
             cmd.arg("--netrc-file").arg(netrc);
         }
-        cmd.args(["path-info", "--recursive", "--closure-size", "--json"]);
+        cmd.args([
+            "path-info",
+            "--recursive",
+            "--closure-size",
+            "--json",
+            "--json-format",
+            "1",
+        ]);
         // Only pass --store when an explicit store URL is provided. Omitting it
         // lets nix honor NIX_REMOTE (or its own config), which is required for
         // environments that use a remote store rather than a local daemon.

@@ -1307,7 +1307,7 @@ fn nix_path_info_null_paths(paths: &[String]) -> Result<Vec<String>, std::io::Er
     let mut cmd = nix_base_command();
     apply_nix_store_url(&mut cmd);
     let output = cmd
-        .args(["path-info", "--json", "--"])
+        .args(["path-info", "--json", "--json-format", "1", "--"])
         .args(paths)
         .output()?;
     if !output.status.success() {
