@@ -21,6 +21,7 @@ itertools.workspace = true
 jsonwebtoken.workspace = true
 nef-lock-catalog.workspace = true
 nix = { workspace = true, features = ["signal"] }
+nix-progress.workspace = true
 pollster.workspace = true
 regex.workspace = true
 reqwest.workspace = true

@@ -25,6 +25,7 @@ use flox_manifest::parsed::latest::{ManifestPackageDescriptor, SelectedOutputs};
 use flox_manifest::raw::RETIRED_SYSTEM;
 use floxhub_client::{CatalogClientTrait, FloxhubClientError, ResolveAuthError, StoreInfo};
 use indoc::formatdoc;
+use nix_progress::DownloadProgress;
 use pollster::FutureExt as _;
 use rsevents_extra::Semaphore;
 use serde::{Deserialize, Serialize};
@@ -35,7 +36,6 @@ use url::Url;
 
 use super::nix::nix_base_command;
 use super::nix_auth::{AuthError, AuthProvider};
-use super::nix_progress::DownloadProgress;
 use super::vars_order;
 use crate::data::System;
 use crate::models::nix_plugins::NIX_PLUGINS;
