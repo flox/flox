@@ -6705,17 +6705,67 @@ alphabetical sort on `attr_path`. When absent, the default ordering
             value.clone()
         }
     }
-    ///Every system registered in the catalog, sorted by name.
+    /**One row of `catalogs.systems`.
+
+`name` is a plain string so a client can parse a system it does not know.
+`default` is the effective realm default: a deprecated system, or one
+whose name Flox does not recognise, is never default.*/
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "SystemInfo",
+    ///  "description": "One row of `catalogs.systems`.\n\n`name` is a plain string so a client can parse a system it does not know.\n`default` is the effective realm default: a deprecated system, or one\nwhose name Flox does not recognise, is never default.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "default",
+    ///    "deprecated",
+    ///    "name"
+    ///  ],
+    ///  "properties": {
+    ///    "default": {
+    ///      "title": "Default",
+    ///      "type": "boolean"
+    ///    },
+    ///    "deprecated": {
+    ///      "title": "Deprecated",
+    ///      "type": "boolean"
+    ///    },
+    ///    "name": {
+    ///      "title": "Name",
+    ///      "type": "string"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct SystemInfo {
+        pub default: bool,
+        pub deprecated: bool,
+        pub name: ::std::string::String,
+    }
+    impl ::std::convert::From<&SystemInfo> for SystemInfo {
+        fn from(value: &SystemInfo) -> Self {
+            value.clone()
+        }
+    }
+    /**Every system registered in the catalog, sorted by name.
+
+`registered_systems` holds the names; `systems` holds the same systems,
+in the same order, with their flags.*/
     ///
     /// <details><summary>JSON schema</summary>
     ///
     /// ```json
     ///{
     ///  "title": "SystemsResult",
-    ///  "description": "Every system registered in the catalog, sorted by name.",
+    ///  "description": "Every system registered in the catalog, sorted by name.\n\n`registered_systems` holds the names; `systems` holds the same systems,\nin the same order, with their flags.",
     ///  "type": "object",
     ///  "required": [
-    ///    "registered_systems"
+    ///    "registered_systems",
+    ///    "systems"
     ///  ],
     ///  "properties": {
     ///    "registered_systems": {
@@ -6723,6 +6773,13 @@ alphabetical sort on `attr_path`. When absent, the default ordering
     ///      "type": "array",
     ///      "items": {
     ///        "type": "string"
+    ///      }
+    ///    },
+    ///    "systems": {
+    ///      "title": "Systems",
+    ///      "type": "array",
+    ///      "items": {
+    ///        "$ref": "#/components/schemas/SystemInfo"
     ///      }
     ///    }
     ///  }
@@ -6732,6 +6789,7 @@ alphabetical sort on `attr_path`. When absent, the default ordering
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
     pub struct SystemsResult {
         pub registered_systems: ::std::vec::Vec<::std::string::String>,
+        pub systems: ::std::vec::Vec<SystemInfo>,
     }
     impl ::std::convert::From<&SystemsResult> for SystemsResult {
         fn from(value: &SystemsResult) -> Self {
