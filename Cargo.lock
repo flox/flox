@@ -1800,6 +1800,7 @@ dependencies = [
  "jsonwebtoken",
  "nef-lock-catalog",
  "nix",
+ "nix-progress",
  "pollster",
  "pretty_assertions",
  "proptest",
@@ -3193,6 +3194,14 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "memoffset",
+]
+
+[[package]]
+name = "nix-progress"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -2,7 +2,7 @@
 //!
 //! With that log format Nix writes one JSON object per line to stderr,
 //! prefixed with `@nix `. Activities (a download, copying a path, ...) are
-//! started and stopped, and report results in between. This module keeps the
+//! started and stopped, and report results in between. This crate keeps the
 //! few numbers needed to tell the user how much has been downloaded, the same
 //! way Nix's own progress bar does.
 //!

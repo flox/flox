@@ -121,6 +121,7 @@ in
       cp -rf --no-preserve=mode ${flox-src}/cli/flox-test-utils/* ./cli/flox-test-utils
       cp -rf --no-preserve=mode ${flox-src}/cli/systemd/* ./cli/systemd
       cp -rf --no-preserve=mode ${flox-src}/cli/nef-lock-catalog/* ./cli/nef-lock-catalog
+      cp -rf --no-preserve=mode ${flox-src}/cli/nix-progress/* ./cli/nix-progress
     '';
 
     # runtime dependencies
