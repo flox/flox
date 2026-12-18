@@ -198,7 +198,7 @@
                   name = "flox-activations";
                   # Ensure OpenSSL is in the closure for the cargo-built binary
                   # which links against it via sentry -> native-tls
-                  propagatedBuildInputs = prev.lib.optionals prev.stdenv.isLinux [ prev.openssl.out ];
+                  propagatedBuildInputs = prev.lib.optionals prev.stdenv.hostPlatform.isLinux [ prev.openssl.out ];
                 }
                 ''
                   mkdir -p $out/libexec
