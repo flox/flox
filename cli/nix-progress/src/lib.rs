@@ -6,11 +6,34 @@
 //! few numbers needed to tell the user how much has been downloaded, the same
 //! way Nix's own progress bar does.
 //!
-//! The activity and result type numbers are defined in Nix's
-//! `src/libutil/include/nix/util/logging.hh`.
-//!
 //! Commands whose output is fed to [DownloadProgress] must be run with
 //! [LOG_FORMAT_ARGS].
+//!
+//! # Where the format is defined
+//!
+//! - Activity and result types: the `ActivityType` and `ResultType` enums in
+//!   Nix's `src/libutil/include/nix/util/logging.hh`.
+//! - The JSON lines: `JSONLogger` in `src/libutil/logging.cc`. Each line has
+//!   an `action` (`start`, `stop`, `result`, `msg`, ...) and the activity
+//!   `id` it belongs to. `start` lines also carry the activity `type` and
+//!   the id of its `parent` activity (`0` for none).
+//! - What the numbers mean: Nix's own progress bar in
+//!   `src/libmain/progress-bar.cc`, which reads the same results.
+//!
+//! # Result fields
+//!
+//! `result` lines carry a result `type` and a `fields` array of numbers and
+//! strings whose meaning depends on that type. Only two result types are
+//! used here:
+//!
+//! - `resProgress` (105), `fields = [done, expected, running, failed]`.
+//!   The unit depends on the activity that reports it. For an
+//!   `actFileTransfer` (101) it is bytes of that one download. For an
+//!   `actCopyPaths` (103) it is a count of store paths.
+//! - `resSetExpected` (106), `fields = [activity type, expected]`.
+//!   An activity announces how much work of the given activity type it
+//!   expects its children to do. For `actFileTransfer` that is the total
+//!   download size in bytes.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -24,25 +47,62 @@ pub const LOG_FORMAT_ARGS: [&str; 2] = ["--log-format", "internal-json"];
 
 const LOG_PREFIX: &str = "@nix ";
 
-/// `actCopyPath`: copying one store path, e.g. from a substituter.
-const ACT_COPY_PATH: u64 = 100;
-/// `actFileTransfer`: a single download or upload.
-const ACT_FILE_TRANSFER: u64 = 101;
-/// `actCopyPaths`: copying a set of store paths.
-const ACT_COPY_PATHS: u64 = 103;
+/// The Nix activity types used here, from `ActivityType` in `logging.hh`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(from = "u64")]
+enum ActivityType {
+    /// `actCopyPath`: copying one store path, e.g. from a substituter.
+    CopyPath,
+    /// `actFileTransfer`: a single download or upload.
+    FileTransfer,
+    /// `actCopyPaths`: copying a set of store paths.
+    CopyPaths,
+    /// Any other activity, which is only tracked by id.
+    Other(u64),
+}
 
-/// `resProgress`: `[done, expected, running, failed]`.
-const RES_PROGRESS: u64 = 105;
-/// `resSetExpected`: `[activity type, expected amount]`.
-const RES_SET_EXPECTED: u64 = 106;
+impl From<u64> for ActivityType {
+    fn from(value: u64) -> Self {
+        match value {
+            100 => ActivityType::CopyPath,
+            101 => ActivityType::FileTransfer,
+            103 => ActivityType::CopyPaths,
+            other => ActivityType::Other(other),
+        }
+    }
+}
 
+/// The Nix result types used here, from `ResultType` in `logging.hh`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(from = "u64")]
+enum ResultType {
+    /// `resProgress`: `fields = [done, expected, running, failed]`.
+    Progress,
+    /// `resSetExpected`: `fields = [activity type, expected]`.
+    SetExpected,
+    /// Any other result, which is ignored.
+    Other(u64),
+}
+
+impl From<u64> for ResultType {
+    fn from(value: u64) -> Self {
+        match value {
+            105 => ResultType::Progress,
+            106 => ResultType::SetExpected,
+            other => ResultType::Other(other),
+        }
+    }
+}
+
+/// One line of `internal-json` output, see the crate docs.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase")]
 enum LogLine {
     Start {
         id: u64,
         #[serde(rename = "type")]
-        activity_type: u64,
+        activity_type: ActivityType,
+        /// Id of the activity that started this one, `0` for none.
         #[serde(default)]
         parent: u64,
     },
@@ -52,7 +112,8 @@ enum LogLine {
     Result {
         id: u64,
         #[serde(rename = "type")]
-        result_type: u64,
+        result_type: ResultType,
+        /// Numbers and strings whose meaning depends on `result_type`.
         #[serde(default)]
         fields: Vec<serde_json::Value>,
     },
@@ -72,10 +133,11 @@ pub struct DownloadProgress {
     running_bytes: HashMap<u64, u64>,
     /// Expected download size as last reported by each activity, by activity id.
     expected_bytes: HashMap<u64, u64>,
-    /// `(done, expected)` store paths of the latest `actCopyPaths` activity.
+    /// Number of store paths copied so far and in total, from the latest
+    /// `actCopyPaths` activity. These are counts, not store path ids.
     paths: Option<(u64, u64)>,
     /// Activity types by id, to tell package downloads from metadata queries.
-    activity_types: HashMap<u64, u64>,
+    activity_types: HashMap<u64, ActivityType>,
     /// Downloads of package contents (NARs), as opposed to `.narinfo` lookups.
     nar_transfers: HashSet<u64>,
 }
@@ -100,8 +162,10 @@ impl DownloadProgress {
                 parent,
             } => {
                 self.activity_types.insert(id, activity_type);
-                let is_nar_download = activity_type == ACT_FILE_TRANSFER
-                    && self.activity_types.get(&parent) == Some(&ACT_COPY_PATH);
+                // A file transfer started by copying a store path downloads
+                // the package contents. Other transfers fetch metadata.
+                let is_nar_download = activity_type == ActivityType::FileTransfer
+                    && self.activity_types.get(&parent) == Some(&ActivityType::CopyPath);
                 if is_nar_download {
                     self.nar_transfers.insert(id);
                     self.running_bytes.insert(id, 0);
@@ -121,14 +185,21 @@ impl DownloadProgress {
             } => {
                 let numbers: Vec<u64> = fields.iter().filter_map(|f| f.as_u64()).collect();
                 match (result_type, numbers.as_slice()) {
-                    (RES_PROGRESS, [done, expected, ..]) => {
+                    // `[done, expected, running, failed]`
+                    (ResultType::Progress, [done, expected, ..]) => {
                         if self.nar_transfers.contains(&id) {
+                            // Bytes of this one download.
                             self.running_bytes.insert(id, *done);
-                        } else if self.activity_types.get(&id) == Some(&ACT_COPY_PATHS) {
+                        } else if self.activity_types.get(&id) == Some(&ActivityType::CopyPaths) {
+                            // Counts of store paths.
                             self.paths = Some((*done, *expected));
                         }
                     },
-                    (RES_SET_EXPECTED, [ACT_FILE_TRANSFER, expected]) => {
+                    // `[activity type, expected]`
+                    (ResultType::SetExpected, [activity_type, expected])
+                        if ActivityType::from(*activity_type) == ActivityType::FileTransfer =>
+                    {
+                        // Total bytes to download.
                         self.expected_bytes.insert(id, *expected);
                     },
                     _ => {},
@@ -159,7 +230,7 @@ impl DownloadProgress {
 pub struct DownloadSummary {
     pub bytes_done: u64,
     pub bytes_expected: Option<u64>,
-    /// `(done, expected)` store paths.
+    /// Number of store paths `(done, expected)`. Counts, not store path ids.
     pub paths: Option<(u64, u64)>,
 }
 
