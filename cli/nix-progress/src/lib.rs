@@ -8,11 +8,19 @@
 //!
 //! The activity and result type numbers are defined in Nix's
 //! `src/libutil/include/nix/util/logging.hh`.
+//!
+//! Commands whose output is fed to [DownloadProgress] must be run with
+//! [LOG_FORMAT_ARGS].
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use serde::Deserialize;
+
+/// Arguments that make `nix` log in the format [DownloadProgress] reads.
+///
+/// They must come before a `--` end of options marker.
+pub const LOG_FORMAT_ARGS: [&str; 2] = ["--log-format", "internal-json"];
 
 const LOG_PREFIX: &str = "@nix ";
 

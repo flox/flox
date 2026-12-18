@@ -1,7 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::fmt::Display;
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::LazyLock;
@@ -25,7 +24,7 @@ use flox_manifest::parsed::latest::{ManifestPackageDescriptor, SelectedOutputs};
 use flox_manifest::raw::RETIRED_SYSTEM;
 use floxhub_client::{CatalogClientTrait, FloxhubClientError, ResolveAuthError, StoreInfo};
 use indoc::formatdoc;
-use nix_progress::DownloadProgress;
+use nix_progress::{DownloadProgress, DownloadSummary};
 use pollster::FutureExt as _;
 use rsevents_extra::Semaphore;
 use serde::{Deserialize, Serialize};
@@ -40,7 +39,7 @@ use super::vars_order;
 use crate::data::System;
 use crate::models::nix_plugins::NIX_PLUGINS;
 use crate::providers::nix_auth::{catalog_auth_to_envs, store_needs_auth};
-use crate::utils::CommandExt;
+use crate::utils::{CommandExt, WireTap};
 
 static BUILDENV_NIX: LazyLock<PathBuf> = LazyLock::new(|| {
     std::env::var("FLOX_BUILDENV_NIX")
@@ -364,15 +363,30 @@ fn base_command() -> Command {
     nix_build_command
 }
 
-/// Run a `nix` command that substitutes store paths and show how much has
+/// Run a `nix` command that substitutes `store_paths` and show how much has
 /// been downloaded as the message of `span`'s spinner.
 ///
-/// `cmd` must log with `--log-format internal-json`.
+/// This appends [nix_progress::LOG_FORMAT_ARGS], which the progress parser
+/// needs, then `--` and the `store_paths`. Callers add every other option to
+/// `cmd` and must not end options with `--` themselves.
+///
+/// stderr is read on a separate thread by a [WireTap] that decodes it lossily
+/// and keeps reading until the pipe closes or fails, so the child is always
+/// waited on.
 /// Returns the exit status and the human readable part of stderr.
-fn run_with_download_progress(
+fn run_with_download_progress<I, S>(
     cmd: &mut Command,
+    store_paths: I,
     span: &Span,
-) -> Result<(ExitStatus, String), BuildEnvError> {
+) -> Result<(ExitStatus, String), BuildEnvError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    cmd.args(nix_progress::LOG_FORMAT_ARGS)
+        .arg("--")
+        .args(store_paths);
+
     let mut child = cmd
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -380,22 +394,29 @@ fn run_with_download_progress(
         .map_err(BuildEnvError::CallNixBuild)?;
     let stderr_pipe = child.stderr.take().expect("stderr is piped");
 
-    let mut progress = DownloadProgress::default();
-    let mut shown = None;
-    let mut stderr = String::new();
-    for line in BufReader::new(stderr_pipe).lines() {
-        let line = line.map_err(BuildEnvError::CallNixBuild)?;
-        if let Some(text) = progress.ingest(&line) {
-            stderr.push_str(&text);
-            stderr.push('\n');
-        }
-        let summary = progress.summary();
-        if shown.as_ref() != Some(&summary) {
-            span.pb_set_message(&summary.to_string());
-            shown = Some(summary);
-        }
-    }
+    let span = span.clone();
+    let tap = WireTap::tap_lines_with_context(
+        stderr_pipe,
+        (DownloadProgress::default(), None, String::new()),
+        move |(progress, shown, stderr): &mut (
+            DownloadProgress,
+            Option<DownloadSummary>,
+            String,
+        ),
+              line| {
+            if let Some(text) = progress.ingest(line) {
+                stderr.push_str(&text);
+                stderr.push('\n');
+            }
+            let summary = progress.summary();
+            if shown.as_ref() != Some(&summary) {
+                span.pb_set_message(&summary.to_string());
+                *shown = Some(summary);
+            }
+        },
+    );
 
+    let (_, _, stderr) = tap.wait();
     let status = child.wait().map_err(BuildEnvError::CallNixBuild)?;
     Ok((status, stderr))
 }
@@ -934,12 +955,7 @@ where
         debug!(count = missing.len(), "substituting store paths in batch");
 
         let mut cmd = base_command();
-        cmd.arg("build")
-            .arg("--no-link")
-            .arg("--keep-going")
-            .args(["--log-format", "internal-json"])
-            .arg("--")
-            .args(&missing);
+        cmd.arg("build").arg("--no-link").arg("--keep-going");
 
         // Acquire one semaphore slot for the batch subprocess, consistent with
         // the per-package helpers. The slot is released before the per-package
@@ -951,7 +967,8 @@ where
                 "substitute packages",
                 progress = "Downloading packages"
             );
-            download_span.in_scope(|| run_with_download_progress(&mut cmd, &download_span))?
+            download_span
+                .in_scope(|| run_with_download_progress(&mut cmd, &missing, &download_span))?
         };
         if status.success() {
             return Ok(());
@@ -4126,6 +4143,41 @@ mod materialise_retry_tests {
         assert!(
             !build_called.get(),
             "build_env must not be called if realise fails"
+        );
+    }
+}
+
+#[cfg(test)]
+mod download_progress_tests {
+    use super::*;
+
+    /// The runner adds the log format before `--`, returns the readable part
+    /// of stderr, and waits for the child even when it fails.
+    #[test]
+    fn run_with_download_progress_owns_log_format_and_waits() {
+        // `sh -c script $0 $1 ...`: echo the arguments the runner appended,
+        // mix plain, JSON and invalid UTF-8 lines into stderr, then fail.
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c")
+            .arg(
+                r#"echo "args: $*" >&2
+printf '%s\n' '@nix {"action":"msg","level":3,"msg":"from nix"}' >&2
+printf '@nix {"action":"start","id":1,"type":103}\n' >&2
+printf 'bad \377 byte\n' >&2
+exit 3"#,
+            )
+            .arg("sh");
+
+        let (status, stderr) =
+            run_with_download_progress(&mut cmd, ["/nix/store/a", "/nix/store/b"], &Span::none())
+                .unwrap();
+
+        assert_eq!(status.code(), Some(3));
+        assert_eq!(
+            stderr,
+            "args: --log-format internal-json -- /nix/store/a /nix/store/b\n\
+             from nix\n\
+             bad \u{FFFD} byte\n"
         );
     }
 }
