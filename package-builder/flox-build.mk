@@ -37,7 +37,6 @@ endef
 # Substitute Nix store paths for packages required by this Makefile.
 __bash := @bash@
 __coreutils := @coreutils@
-__cpio := @cpio@
 __daemonize := @daemonize@
 __findutils := @findutils@
 __gitMinimal := @gitMinimal@
@@ -59,7 +58,6 @@ _cat := $(call __package_bin,$(__coreutils),cat)
 _chmod := $(call __package_bin,$(__coreutils),chmod)
 _comm := $(call __package_bin,$(__coreutils),comm)
 _cp := $(call __package_bin,$(__coreutils),cp)
-_cpio := $(call __package_bin,$(__cpio),cpio)
 _cut := $(call __package_bin,$(__coreutils),cut)
 _daemonize := $(call __package_bin,$(__daemonize),daemonize)
 _date := $(call __package_bin,$(__coreutils),date)
@@ -70,6 +68,7 @@ _grep := $(call __package_bin,$(__gnugrep),grep)
 _head := $(call __package_bin,$(__coreutils),head)
 _id := $(call __package_bin,$(__coreutils),id)
 _jq := $(call __package_bin,$(__jq),jq)
+_ln := $(call __package_bin,$(__coreutils),ln)
 _mkdir := $(call __package_bin,$(__coreutils),mkdir)
 _mktemp := $(call __package_bin,$(__coreutils),mktemp)
 _mv := $(call __package_bin,$(__coreutils),mv)
@@ -580,14 +579,32 @@ define BUILD_local_template =
 	@# making sure to return the substituted output to the same location
 	@# in which it was built.
 	@#
+	@# Copy the tree, then rewrite only the files and symlink targets that
+	@# contain the path. Streaming the tree through cpio's newc format
+	@# silently dropped every file of 4 GiB or more.
+	@#
 	$(_VV_) if [ -d "$$($(_pvarname)_tmp_out)" ]; then \
-	  $(_mkdir) -p $$($(_pvarname)_tmp_out).new && \
 	  set -o pipefail && \
-	    ( cd $$($(_pvarname)_tmp_out) && $(_find) . -print0 | \
-	      $(_cpio) --null --create --format newc ) | \
-	    $(_sed) --binary "s%$$($(_pvarname)_develop_copy_env)%$$($(_pvarname)_build_wrapper_env)%g" | \
-	    ( cd $$($(_pvarname)_tmp_out).new && $(_cpio) --extract --make-directories --preserve-modification-time \
-	      --unconditional --no-absolute-filenames --quiet && $(_chmod) -R u+w . ) && \
+	  $(_mkdir) -p $$($(_pvarname)_tmp_out).new && \
+	  $(_cp) -a $$($(_pvarname)_tmp_out)/. $$($(_pvarname)_tmp_out).new && \
+	  $(_chmod) -R u+w $$($(_pvarname)_tmp_out).new && \
+	  ( cd $$($(_pvarname)_tmp_out) && \
+	    { $(_grep) -rlZF -e "$$($(_pvarname)_develop_copy_env)" . || [ $$$$? -eq 1 ]; } | \
+	    while IFS= read -r -d '' f; do \
+	      $(_sed) --binary "s%$$($(_pvarname)_develop_copy_env)%$$($(_pvarname)_build_wrapper_env)%g" \
+	        < "$$$$f" > "$$($(_pvarname)_tmp_out).new/$$$$f" && \
+	      $(_touch) -r "$$$$f" "$$($(_pvarname)_tmp_out).new/$$$$f" || exit 1; \
+	    done && \
+	    $(_find) . -type l -print0 | \
+	    while IFS= read -r -d '' f; do \
+	      t="$$$$($(_readlink) "$$$$f")" || exit 1; \
+	      case "$$$$t" in \
+	        *"$$($(_pvarname)_develop_copy_env)"*) \
+	          $(_ln) -sfn "$$$${t//"$$($(_pvarname)_develop_copy_env)"/"$$($(_pvarname)_build_wrapper_env)"}" \
+	            "$$($(_pvarname)_tmp_out).new/$$$$f" && \
+	          $(_touch) -h -r "$$$$f" "$$($(_pvarname)_tmp_out).new/$$$$f" || exit 1;; \
+	      esac; \
+	    done ) && \
 	  $(_find) $$($(_pvarname)_tmp_out) -type d -exec $(_chmod) +w {} \; && \
 	  $(_rm) -rf $$($(_pvarname)_tmp_out) && \
 	  $(_mv) $$($(_pvarname)_tmp_out).new $$($(_pvarname)_tmp_out); \

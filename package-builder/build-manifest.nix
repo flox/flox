@@ -53,6 +53,41 @@ let
   buildScript-contents = /. + buildScript;
   buildCache-tar-contents = if (buildCache == null) then null else (/. + buildCache);
 
+  # Copy the directory `src` into `dst`, replacing `from` with `to` in file
+  # contents and symlink targets. Only files that contain `from` are
+  # rewritten. Streaming the tree through cpio's newc format instead would
+  # silently drop every file of 4 GiB or more.
+  copyRewritingPath =
+    {
+      src,
+      dst,
+      from,
+      to,
+    }:
+    ''
+      mkdir -p "${dst}"
+      cp -a "${src}/." "${dst}"
+      chmod -R u+w "${dst}"
+      (
+        cd "${src}"
+        { grep -rlZF -e "${from}" . || [ $? -eq 1 ]; } |
+          while IFS= read -r -d "" f; do
+            sed --binary "s%${from}%${to}%g" < "$f" > "${dst}/$f"
+            touch -r "$f" "${dst}/$f"
+          done
+        find . -type l -print0 |
+          while IFS= read -r -d "" f; do
+            t="$(readlink "$f")"
+            case "$t" in
+              *"${from}"*)
+                ln -sfn "''${t//"${from}"/"${to}"}" "${dst}/$f"
+                touch -h -r "$f" "${dst}/$f"
+                ;;
+            esac
+          done
+      )
+    '';
+
   dollar_out_bin_copy_hints = ''
     echo "  - copy a single file with 'mkdir -p \$out/bin && cp file \$out/bin'" 1>&2
     echo "  - copy a bin directory with 'mkdir \$out && cp -r bin \$out'" 1>&2
@@ -85,7 +120,6 @@ pkgs.runCommand name
     nativeBuildInputs =
       with pkgs;
       [
-        cpio
         findutils
         gnutar
         gnused
@@ -123,12 +157,12 @@ pkgs.runCommand name
             # If no build script is provided copy the contents of install prefix
             # to the output directory, rewriting path references as we go.
             if [ -d ${install-prefix-contents} ]; then
-              mkdir $out
-              ( cd ${install-prefix-contents} && find . -print0 | \
-                cpio --null --create --format newc ) | \
-                sed --binary "s%${install-prefix}%$out%g" | \
-                ( cd $out && cpio --extract --make-directories --preserve-modification-time \
-                  --unconditional --no-absolute-filenames --quiet && chmod -R u+w . )
+              ${copyRewritingPath {
+                src = install-prefix-contents;
+                dst = "$out";
+                from = install-prefix;
+                to = "$out";
+              }}
             else
               cp ${install-prefix-contents} $out
               sed --binary "s%${install-prefix}%$out%g" $out
@@ -228,12 +262,12 @@ pkgs.runCommand name
             renamed_out="$out.renamed.tmp" # N.B. on same filesystem as $out
             mv "$out" "$renamed_out"
             if [ -d "$renamed_out" ]; then
-              mkdir "$out"
-              ( cd "$renamed_out" && find . -print0 | \
-                cpio --null --create --format newc ) | \
-                sed --binary "s%${develop-copy-env-package}%${build-wrapper-env-package}%g" | \
-                ( cd $out && cpio --extract --make-directories --preserve-modification-time \
-                  --unconditional --no-absolute-filenames --quiet && chmod -R u+w . )
+              ${copyRewritingPath {
+                src = "$renamed_out";
+                dst = "$out";
+                from = develop-copy-env-package;
+                to = build-wrapper-env-package;
+              }}
             else
               sed --binary "s%${develop-copy-env-package}%${build-wrapper-env-package}%g" < "$renamed_out" > "$out"
             fi
