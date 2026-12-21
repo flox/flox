@@ -337,6 +337,42 @@ mod tests {
         });
     }
 
+    /// A real substitution of `jq` and `hello` (5 paths, 1.6 MiB download)
+    /// by Nix 2.36.1 into an empty store, so the downloads ran in that Nix.
+    /// Since 2.36 Nix sends at most ten progress results per second for a
+    /// download, plus one with the final size when it completes.
+    /// Trimmed by dropping all but the last progress result of each
+    /// `actCopyPath`, which this crate ignores.
+    const NIX_2_36_LOG: &str = include_str!("../testdata/nix-2.36.1-substitute.txt");
+
+    #[test]
+    fn reads_nix_2_36_substitution() {
+        let mut progress = DownloadProgress::default();
+        let mut previous_bytes = 0;
+        let mut messages = Vec::new();
+        for line in NIX_2_36_LOG.lines() {
+            messages.extend(progress.ingest(line));
+            let summary = progress.summary();
+            assert!(summary.bytes_done >= previous_bytes, "progress went back");
+            if let Some(expected) = summary.bytes_expected {
+                assert!(summary.bytes_done <= expected, "more than expected");
+            }
+            previous_bytes = summary.bytes_done;
+        }
+
+        let summary = progress.summary();
+        assert_eq!(summary, DownloadSummary {
+            bytes_done: 1711713,
+            bytes_expected: Some(1711713),
+            paths: Some((5, 5)),
+        });
+        assert_eq!(summary.to_string(), "1.6 MiB / 1.6 MiB (100%), 5/5 paths");
+        assert_eq!(
+            messages.first().map(String::as_str),
+            Some("these 5 paths will be fetched (1.6 MiB download, 44.9 MiB unpacked):")
+        );
+    }
+
     #[test]
     fn passes_through_lines_that_are_not_json() {
         let mut progress = DownloadProgress::default();
