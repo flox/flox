@@ -75,7 +75,7 @@ in
 pkgs.runCommand name
   {
     inherit
-      buildInputs # required to include build wrapper environment in NIX_LDFLAGS
+      buildInputs # adds the build wrapper environment's bin to PATH
       flox-env-package # required to bring in all dependencies
       develop-copy-env-package # shallow copy with no dependencies
       buildDepInputs
@@ -92,7 +92,7 @@ pkgs.runCommand name
         makeWrapper
         t3
       ]
-      ++ pkgs.stdenv.defaultNativeBuildInputs
+      ++ pkgs.stdenvNoCC.defaultNativeBuildInputs
       ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin [ darwin.autoSignDarwinBinariesHook ];
     outputs = [
       "out"
