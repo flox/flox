@@ -396,8 +396,10 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: "cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}"
-          restore-keys: "cargo-${{ runner.os }}-"
+          # Cached build artifacts link against the toolchain and glibc from
+          # the flake inputs, so a nixpkgs bump must also miss the cache.
+          key: "cargo-${{ runner.os }}-${{ hashFiles('flake.lock') }}-${{ hashFiles('**/Cargo.lock') }}"
+          restore-keys: "cargo-${{ runner.os }}-${{ hashFiles('flake.lock') }}-"
 
       - name: "Build"
         if: ${{ needs.scope.outputs.heavy != 'false' }}

@@ -62,27 +62,6 @@
           cpp-semver = final.callPackage ./pkgs/cpp-semver { };
 
           process-compose = final.callPackage ./pkgs/process-compose { inherit (prev) process-compose; };
-
-          # brotli < 1.2.1 is affected by CVE-2026-111497 (OOB write in the
-          # decoder). Overriding `brotli` itself would rebuild everything that
-          # links curl or uses python3Packages (rustc, cargo, urllib3, ...),
-          # so the fixed brotli is only threaded through the runtime closure:
-          # nix (pkgs/nix) and the git that Flox packages bake in (overlays.flox).
-          # flox-installers' container takes `curl-brotli-fixed` and
-          # `gitMinimal-brotli-fixed` from `pkgsFor`.
-          # TODO: remove once flox/nixpkgs `stable` carries brotli >= 1.2.1.
-          brotli-fixed = prev.brotli.overrideAttrs (_: rec {
-            version = "1.2.1";
-            src = final.fetchFromGitHub {
-              owner = "google";
-              repo = "brotli";
-              tag = "v${version}";
-              hash = "sha256-llY72cYffDv0ugsH0p89xIPEbElV4L8u7U/Fe8hT3gI=";
-            };
-          });
-          curl-brotli-fixed = prev.curl.override { brotli = final.brotli-fixed; };
-          gitMinimal-brotli-fixed = prev.gitMinimal.override { curl = final.curl-brotli-fixed; };
-
         })
         inputs.fenix.overlays.default
       ];
@@ -96,14 +75,9 @@
           # Only packages built with this overlay's callPackage receive it.
           # nixpkgs' cacert trusts Comodo AAA Services root only for email, and
           # listing it removes that too.
-          # TODO: drop the emSign roots once nixpkgs' cacert is NSS >= 3.131.1,
-          # which no longer ships them.
           cacert = prev.cacert.override {
             blacklist = [
               "Comodo AAA Services root"
-              "emSign ECC Root CA - G3"
-              "emSign Root CA - C1"
-              "emSign ECC Root CA - C3"
             ];
           };
           # Installers built from flox.passthru.pkgsFor take its cacert, which must
@@ -123,8 +97,6 @@
               inherit inputs; # passing in inputs... beware
               inherit (inputs) self;
               inherit cacert nixpkgsLib pkgsFor;
-              # Flox packages bake git into their runtime closure.
-              gitMinimal = final.gitMinimal-brotli-fixed;
             }
           );
           nixpkgsInputLockedURL =
@@ -198,12 +170,12 @@
             # development binary into $out/libexec/flox-activations
             floxActivationsBin = "${builtins.path { path = builtins.getEnv "FLOX_ACTIVATIONS_BIN"; }}";
             cargoBuiltFloxActivations =
-              prev.runCommandNoCC "flox-activations"
+              prev.runCommand "flox-activations"
                 {
                   name = "flox-activations";
                   # Ensure OpenSSL is in the closure for the cargo-built binary
                   # which links against it via sentry -> native-tls
-                  propagatedBuildInputs = prev.lib.optionals prev.stdenv.isLinux [ prev.openssl.out ];
+                  propagatedBuildInputs = prev.lib.optionals prev.stdenv.hostPlatform.isLinux [ prev.openssl.out ];
                 }
                 ''
                   mkdir -p $out/libexec
