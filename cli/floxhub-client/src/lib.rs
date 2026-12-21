@@ -90,6 +90,7 @@ pub use client::EMPTY_SEARCH_RESPONSE;
 pub use client::{
     CatalogClientTrait,
     CheckBuildQuery,
+    DefaultSystemsAnswer,
     FloxhubClient,
     str_to_catalog_name,
     str_to_package_name,
@@ -123,5 +124,6 @@ pub use factory_api_v1::{
     Error as FactoryApiError,
     ResponseValue as FactoryApiResponseValue,
 };
+pub use mock::REPLAY_DEFAULT_SYSTEMS;
 // Types (re-exported from types module for convenience)
 pub use types::*;
