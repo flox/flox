@@ -37,7 +37,8 @@ setup() {
   common_test_setup
   setup_isolated_flox
   project_setup
-  export _FLOX_USE_CATALOG_MOCK="$GENERATED_DATA/empty.yaml"
+  # Not a catch-all, so the replay server answers /info/systems itself.
+  export _FLOX_USE_CATALOG_MOCK="$MANUALLY_GENERATED/store/empty.yaml"
 }
 teardown() {
   project_teardown
