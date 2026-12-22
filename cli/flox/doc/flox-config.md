@@ -210,6 +210,12 @@ flox config --set 'trusted_environments."owner/name"' trust
     Keys are of the form `"<owner>/<name>"` or can include a wildcard for environment names `"<owner>/*"`.
     Values can be `"trust"` or `"deny"`
 
+`remote_sync`
+:   Require FloxHub to validate every target system before publishing an
+    environment. Only enable this on deployments with preflight support.
+    The deployment can set the default at build time. Standard builds
+    leave it off. Set `FLOX_REMOTE_SYNC=true` to enable it for one command.
+
 `upgrade_notifications`
 :   Print notification if upgrades are available on `flox activate`.
     The notification message is:

@@ -35,6 +35,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use serde_with::{DeserializeFromStr, SerializeDisplay, skip_serializing_none};
 use thiserror::Error;
+use uuid::Uuid;
 
 use super::core_environment::CoreEnvironment;
 use super::fetcher::IncludeFetcher;
@@ -85,6 +86,7 @@ pub struct ReadWrite<'a> {
     hostname: String,
 
     argv: Vec<String>,
+    online: bool,
 }
 
 /// A representation of the generations of an environment
@@ -252,6 +254,20 @@ impl Generations<ReadOnly> {
         Ok(Self::new(bare, branch))
     }
 
+    pub(super) fn writable_for(
+        &mut self,
+        flox: &Flox,
+    ) -> Result<Generations<ReadWrite<'_>>, GenerationsError> {
+        let mut checkout = self.writable(
+            &flox.temp_dir,
+            &flox.system_user_name,
+            &flox.system_hostname,
+            &flox.argv,
+        )?;
+        checkout._state.online = flox.remote_sync;
+        Ok(checkout)
+    }
+
     /// Create a writable copy of this generations instance
     /// in a temporary directory.
     pub fn writable(
@@ -281,12 +297,30 @@ impl Generations<ReadOnly> {
                 author: author.into(),
                 hostname: hostname.into(),
                 argv: argv.to_owned(),
+                online: false,
             },
         })
     }
 }
 
 impl Generations<ReadWrite<'_>> {
+    /// Older drafts have no handoff ID. Attach it to the existing history
+    /// entry without allocating a generation or rewriting any commits.
+    pub(super) fn record_preflight(&self, id: Uuid) -> Result<(), GenerationsError> {
+        let mut metadata = self.metadata()?;
+        metadata.history.set_preflight_id(id)?;
+        write_metadata_file(metadata, self.repo.path())?;
+        self.repo
+            .add(&[Path::new(GENERATIONS_METADATA_FILE)])
+            .map_err(GenerationsError::StageChanges)?;
+        self.repo
+            .commit("Record validation of the current generation")
+            .map_err(GenerationsError::CommitChanges)?;
+        self.repo
+            .push("origin", false)
+            .map_err(GenerationsError::CompleteTransaction)
+    }
+
     /// Return a mutable [CoreEnvironment] instance for a given generation
     /// contained in the generations branch.
     ///
@@ -358,6 +392,9 @@ impl Generations<ReadWrite<'_>> {
         let summary = history_item.summary();
 
         // Write the metadata file with the new generation added
+        if self._state.online {
+            metadata.history.set_preflight_id(Uuid::new_v4())?;
+        }
         write_metadata_file(metadata, self.repo.path())?;
 
         // copy generation environment files
@@ -413,6 +450,9 @@ impl Generations<ReadWrite<'_>> {
         })?;
         let summary = history_item.summary();
 
+        if self._state.online {
+            metadata.history.set_preflight_id(Uuid::new_v4())?;
+        }
         write_metadata_file(metadata, self.repo.path())?;
 
         self.repo
@@ -1220,6 +1260,24 @@ impl IntoIterator for History {
 
 #[allow(clippy::len_without_is_empty)]
 impl History {
+    pub(super) fn preflight_id(&self) -> Option<Uuid> {
+        self.latest()?
+            .other
+            .get("preflight_id")?
+            .as_str()?
+            .parse()
+            .ok()
+    }
+
+    fn set_preflight_id(&mut self, id: Uuid) -> Result<(), GenerationsError> {
+        self.0
+            .last_mut()
+            .ok_or(GenerationsError::NoGenerations)?
+            .other
+            .insert("preflight_id".to_owned(), Value::String(id.to_string()));
+        Ok(())
+    }
+
     pub fn iter(&self) -> <&Self as IntoIterator>::IntoIter {
         self.into_iter()
     }

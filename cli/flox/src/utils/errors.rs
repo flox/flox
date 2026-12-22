@@ -455,6 +455,9 @@ pub fn format_managed_error(err: &ManagedEnvironmentError) -> String {
             Review the upstream changes before retrying.
         "},
         ManagedEnvironmentError::Push(_) => display_chain(err),
+        ManagedEnvironmentError::Preflight(_) | ManagedEnvironmentError::WrongHub => {
+            err.to_string()
+        },
         ManagedEnvironmentError::ChangedDuringPush => formatdoc! {"
             {err}
             Review the latest local changes before retrying the push.

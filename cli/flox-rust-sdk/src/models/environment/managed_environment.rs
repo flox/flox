@@ -6,10 +6,20 @@ use flox_core::data::environment_ref::{EnvironmentName, EnvironmentOwner, Remote
 use flox_manifest::interfaces::{AsLatestSchema, AsWritableManifest, ContentsMatch, WriteManifest};
 use flox_manifest::lockfile::{LOCKFILE_FILENAME, Lockfile};
 use flox_manifest::parsed::common::IncludeDescriptor;
-use flox_manifest::raw::{CatalogPackage, FlakePackage, PackageToInstall, StorePath};
+use flox_manifest::raw::{
+    CatalogPackage,
+    DEFAULT_SYSTEMS_STR,
+    FlakePackage,
+    PackageToInstall,
+    StorePath,
+};
 use flox_manifest::{Manifest, ManifestError, Migrated, Validated};
+use floxhub_client::PackageSystem;
+use floxhub_client::preflight::PreflightError;
+use pollster::FutureExt;
 use thiserror::Error;
 use tracing::{debug, instrument};
+use uuid::Uuid;
 
 use super::core_environment::{CoreEnvironment, UpgradeResult};
 use super::fetcher::IncludeFetcher;
@@ -130,6 +140,12 @@ pub enum ManagedEnvironmentError {
         upstream: String,
     },
 
+    #[error("Validation failed before publication.\n{0}")]
+    Preflight(PreflightError),
+    #[error(
+        "The environment belongs to a different FloxHub instance.\nSelect its FloxHub instance before publishing."
+    )]
+    WrongHub,
     #[error("failed to push environment")]
     Push(#[source] GitRemoteCommandError),
     #[error("The local environment changed during validation.")]
@@ -289,12 +305,7 @@ impl Environment for ManagedEnvironment {
 
         let mut generations = self.generations();
         let mut generations = generations
-            .writable(
-                &flox.temp_dir,
-                &flox.system_user_name,
-                &flox.system_hostname,
-                &flox.argv,
-            )
+            .writable_for(flox)
             .map_err(ManagedEnvironmentError::CreateFloxmetaDir)?;
 
         let mut local_checkout = self.local_env_or_copy_current_generation(flox)?;
@@ -350,12 +361,7 @@ impl Environment for ManagedEnvironment {
 
         let mut generations = self.generations();
         let mut generations = generations
-            .writable(
-                &flox.temp_dir,
-                &flox.system_user_name,
-                &flox.system_hostname,
-                &flox.argv,
-            )
+            .writable_for(flox)
             .map_err(ManagedEnvironmentError::CreateFloxmetaDir)?;
 
         let mut local_checkout = self.local_env_or_copy_current_generation(flox)?;
@@ -390,12 +396,7 @@ impl Environment for ManagedEnvironment {
 
         let mut generations = self.generations();
         let mut generations = generations
-            .writable(
-                &flox.temp_dir,
-                &flox.system_user_name,
-                &flox.system_hostname,
-                &flox.argv,
-            )
+            .writable_for(flox)
             .map_err(ManagedEnvironmentError::CreateFloxmetaDir)?;
 
         let mut local_checkout = self.local_env_or_copy_current_generation(flox)?;
@@ -439,12 +440,7 @@ impl Environment for ManagedEnvironment {
 
         let mut generations = self.generations();
         let mut generations = generations
-            .writable(
-                &flox.temp_dir,
-                &flox.system_user_name,
-                &flox.system_hostname,
-                &flox.argv,
-            )
+            .writable_for(flox)
             .map_err(ManagedEnvironmentError::CreateFloxmetaDir)?;
 
         let mut local_checkout = self.local_env_or_copy_current_generation(flox)?;
@@ -483,12 +479,7 @@ impl Environment for ManagedEnvironment {
 
         let mut generations = self.generations();
         let mut generations = generations
-            .writable(
-                &flox.temp_dir,
-                &flox.system_user_name,
-                &flox.system_hostname,
-                &flox.argv,
-            )
+            .writable_for(flox)
             .map_err(ManagedEnvironmentError::CreateFloxmetaDir)?;
 
         let mut local_checkout = self.local_env_or_copy_current_generation(flox)?;
@@ -696,12 +687,7 @@ impl GenerationsExt for ManagedEnvironment {
         }
 
         let mut generations = generations
-            .writable(
-                &flox.temp_dir,
-                &flox.system_user_name,
-                &flox.system_hostname,
-                &flox.argv,
-            )
+            .writable_for(flox)
             .map_err(ManagedEnvironmentError::Generations)?;
 
         generations
@@ -742,12 +728,7 @@ impl GenerationsExt for ManagedEnvironment {
     ) -> Result<RenderedEnvironmentLinks, EnvironmentError> {
         let mut generations = self.generations();
         let generation_rw = generations
-            .writable(
-                &flox.temp_dir,
-                &flox.system_user_name,
-                &flox.system_hostname,
-                &flox.argv,
-            )
+            .writable_for(flox)
             .map_err(ManagedEnvironmentError::Generations)?;
 
         let mut core_environment =
@@ -986,12 +967,7 @@ impl ManagedEnvironment {
     ) -> Result<Result<EditResult, EnvironmentError>, EnvironmentError> {
         let mut generations = self.generations();
         let mut generations = generations
-            .writable(
-                &flox.temp_dir,
-                &flox.system_user_name,
-                &flox.system_hostname,
-                &flox.argv,
-            )
+            .writable_for(flox)
             .map_err(ManagedEnvironmentError::CreateFloxmetaDir)?;
 
         let mut temporary = self.local_env_or_copy_current_generation(flox)?;
@@ -1056,12 +1032,7 @@ impl ManagedEnvironment {
 
         let mut generations = self.generations();
         let mut generations = generations
-            .writable(
-                flox.temp_dir.clone(),
-                &flox.system_user_name,
-                &flox.system_hostname,
-                &flox.argv,
-            )
+            .writable_for(flox)
             .map_err(ManagedEnvironmentError::CreateFloxmetaDir)?;
 
         generations
@@ -1215,12 +1186,7 @@ impl ManagedEnvironment {
         flox: &Flox,
     ) -> Result<CoreEnvironment, ManagedEnvironmentError> {
         self.generations()
-            .writable(
-                &flox.temp_dir,
-                &flox.system_user_name,
-                &flox.system_hostname,
-                &flox.argv,
-            )
+            .writable_for(flox)
             .map_err(ManagedEnvironmentError::CreateFloxmetaDir)?
             .get_current_generation(self.include_fetcher.clone())
             .map_err(ManagedEnvironmentError::CreateGenerationFiles)
@@ -1270,6 +1236,44 @@ impl ManagedEnvironment {
         self.floxmeta_branch
             .fetch_remote_state(flox, &self.pointer)
             .map_err(ManagedEnvironmentError::FloxmetaBranch)
+    }
+
+    fn preflight<S>(
+        flox: &Flox,
+        pointer: &ManagedPointer,
+        generations: &Generations<S>,
+        id: Uuid,
+    ) -> Result<(), EnvironmentError> {
+        if pointer.floxhub_base_url != *flox.floxhub.base_url() {
+            return Err(ManagedEnvironmentError::WrongHub.into());
+        }
+        let contents = generations
+            .current_gen_lockfile()
+            .map_err(ManagedEnvironmentError::Generations)?;
+        let lockfile = Lockfile::from_str(&contents)?;
+        let manifest = lockfile.migrated_manifest()?;
+        let systems = manifest
+            .as_latest_schema()
+            .options
+            .systems
+            .as_ref()
+            .unwrap_or(&DEFAULT_SYSTEMS_STR);
+        let targets = systems
+            .iter()
+            .map(|s| s.parse::<PackageSystem>())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| ManagedEnvironmentError::Preflight(PreflightError::Incomplete))?;
+        flox.floxhub_client
+            .preflight(
+                pointer.owner.as_ref(),
+                pointer.name.as_ref(),
+                id,
+                &contents,
+                &targets,
+            )
+            .block_on()
+            .map_err(ManagedEnvironmentError::Preflight)?;
+        Ok(())
     }
 
     /// Create a new [ManagedEnvironment] from a [PathEnvironment]
@@ -1373,13 +1377,8 @@ impl ManagedEnvironment {
         // for the bare repo we created above.
         let temp_floxmeta_git = generations.git().clone();
 
-        let mut generations = generations
-            .writable(
-                &flox.temp_dir,
-                &flox.system_user_name,
-                &flox.system_hostname,
-                &flox.argv,
-            )
+        let mut checkout = generations
+            .writable_for(flox)
             .map_err(ManagedEnvironmentError::CreateFloxmetaDir)?;
 
         // Add this environment as a new generation, which involves pushing to
@@ -1389,9 +1388,21 @@ impl ManagedEnvironment {
         } else {
             HistoryKind::Import
         };
-        generations
+        checkout
             .add_generation(&mut core_environment, kind)
             .map_err(ManagedEnvironmentError::CommitGeneration)?;
+
+        if flox.remote_sync {
+            let id = generations
+                .metadata()
+                .map_err(ManagedEnvironmentError::Generations)?
+                .history()
+                .preflight_id()
+                .ok_or(ManagedEnvironmentError::Preflight(
+                    PreflightError::Incomplete,
+                ))?;
+            Self::preflight(flox, &pointer, &generations, id)?;
+        }
 
         temp_floxmeta_git
             .add_remote(
@@ -1443,7 +1454,7 @@ impl ManagedEnvironment {
                 .map_err(FloxmetaBranchError::GitBranchHash)
                 .map_err(ManagedEnvironmentError::from)
         };
-        let candidate = local_revision()?;
+        let mut candidate = local_revision()?;
         let sync_branch = self.floxmeta_branch.remote_branch();
 
         // Ensure the environment builds before we push it,
@@ -1525,6 +1536,39 @@ impl ManagedEnvironment {
             }))?;
         }
 
+        if flox.remote_sync {
+            let mut snapshot = self.generations();
+            let checkout = snapshot
+                .writable_for(flox)
+                .map_err(ManagedEnvironmentError::Generations)?;
+            let checked_revision = || {
+                checkout
+                    .git()
+                    .branch_hash(self.floxmeta_branch.branch())
+                    .map_err(FloxmetaBranchError::GitBranchHash)
+                    .map_err(ManagedEnvironmentError::from)
+            };
+            if checked_revision()? != candidate {
+                return Err(ManagedEnvironmentError::ChangedDuringPush.into());
+            }
+            let existing = checkout
+                .metadata()
+                .map_err(ManagedEnvironmentError::Generations)?
+                .history()
+                .preflight_id();
+            let id = existing.unwrap_or_else(Uuid::new_v4);
+            Self::preflight(flox, &self.pointer, &checkout, id)?;
+            if local_revision()? != candidate {
+                return Err(ManagedEnvironmentError::ChangedDuringPush.into());
+            }
+            if existing.is_none() {
+                checkout
+                    .record_preflight(id)
+                    .map_err(ManagedEnvironmentError::Generations)?;
+                candidate = checked_revision()?;
+                self.lock_pointer()?;
+            }
+        }
         let result = git.push_ref(
             "dynamicorigin",
             format!("{candidate}:refs/heads/{sync_branch}"),

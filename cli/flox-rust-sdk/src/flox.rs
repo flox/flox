@@ -53,6 +53,7 @@ pub struct Flox {
     pub argv: Vec<String>,
 
     pub floxhub: Floxhub,
+    pub remote_sync: bool,
 
     /// Authentication with deferred credential loading and cached identity lookup.
     pub auth_context: AuthContext,
@@ -245,6 +246,7 @@ pub mod test_helpers {
             temp_dir,
             config_dir,
             runtime_dir,
+            remote_sync: false,
             floxhub: Floxhub::new(
                 Url::from_str("https://hub.flox.dev").unwrap(),
                 None,

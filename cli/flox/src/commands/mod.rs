@@ -493,6 +493,7 @@ impl FloxArgs {
             system_hostname,
             argv,
             auth_context: credential,
+            remote_sync: config.remote_sync(&floxhub),
             floxhub,
             floxhub_client,
             installable_locker: Default::default(),

@@ -124,6 +124,9 @@ pub struct FloxConfig {
     #[serde(default)]
     pub trusted_environments: HashMap<RemoteEnvironmentRef, EnvironmentTrust>,
 
+    /// Validate publications on FloxHub and synchronize remote mutations.
+    pub remote_sync: Option<bool>,
+
     /// The URL of the FloxHub instance to use
     pub floxhub_url: Option<Url>,
 
@@ -383,6 +386,12 @@ impl Display for InstallerChannel {
 }
 
 impl Config {
+    pub fn remote_sync(&self, floxhub: &Floxhub) -> bool {
+        self.flox.remote_sync.unwrap_or_else(|| {
+            !floxhub.is_hosted() && matches!(option_env!("FLOX_DEFAULT_REMOTE_SYNC"), Some("true"))
+        })
+    }
+
     /// The authn mode to use against `floxhub`.
     ///
     /// An explicit `floxhub_authn_mode` always wins. When it is unset, the
