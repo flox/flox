@@ -77,6 +77,80 @@ EOF
 
 # ---------------------------------------------------------------------------- #
 
+# bats test_tags=hermetic,remote,remote:push
+@test "remote push reports a server refusal and keeps the explicit draft for retry" {
+  make_empty_remote_env
+  local hook="$FLOXHUB_FLOXMETA_DIR/hooks/pre-receive"
+  local lock="$FLOX_CACHE_DIR/remote/$OWNER/test/.flox/env.lock"
+  local before
+  before=$(git -C "$FLOXHUB_FLOXMETA_DIR" rev-parse refs/heads/test)
+  with_latest_schema $'[vars]\nMESSAGE = "first"\nOTHER = "second"' >draft.toml
+  "$FLOX_BIN" edit -r "$OWNER/test" -f draft.toml
+  local candidate
+  candidate=$(jq -er .local_rev "$lock")
+
+  cat >"$hook" <<'EOF'
+#!/usr/bin/env bash
+echo "Environment is locked by another editor." >&2
+exit 1
+EOF
+  chmod +x "$hook"
+  run "$FLOX_BIN" push -r "$OWNER/test"
+  assert_failure
+  assert_output --partial "FloxHub rejected the push."
+  assert_output --partial "Environment is locked by another editor."
+  assert_equal "$(git -C "$FLOXHUB_FLOXMETA_DIR" rev-parse refs/heads/test)" "$before"
+  assert_equal "$(jq -r .local_rev "$lock")" "$candidate"
+
+  chmod -x "$hook"
+  "$FLOX_BIN" push -r "$OWNER/test"
+  assert_equal "$(git -C "$FLOXHUB_FLOXMETA_DIR" rev-parse refs/heads/test)" "$candidate"
+  jq -e --arg rev "$candidate" '.rev == $rev and .local_rev == null' "$lock"
+}
+
+# Suppress the client's push response, optionally after the server accepted it.
+function lose_push_response() {
+  export REAL_GIT
+  REAL_GIT=$(command -v git)
+  export GIT_PKG="$BATS_TEST_TMPDIR/git-wrapper"
+  mkdir -p "$GIT_PKG/bin"
+  cat >"$GIT_PKG/bin/git" <<'EOF'
+#!/usr/bin/env bash
+if [[ " $* " == *" push --porcelain dynamicorigin "* ]]; then
+  if [[ "$PUBLISH" == yes ]]; then
+    "$REAL_GIT" "$@" >/dev/null || exit 1
+  fi
+  echo "fatal: connection lost" >&2
+  exit 1
+fi
+exec "$REAL_GIT" "$@"
+EOF
+  chmod +x "$GIT_PKG/bin/git"
+}
+
+# bats test_tags=install,remote,remote:push
+@test "remote push confirms a lost response against the exact upstream revision" {
+  make_empty_remote_env
+  _FLOX_USE_CATALOG_MOCK="$GENERATED_DATA/resolve/hello.yaml" \
+    "$FLOX_BIN" install hello -r "$OWNER/test"
+  local lock="$FLOX_CACHE_DIR/remote/$OWNER/test/.flox/env.lock"
+  local candidate
+  candidate=$(jq -er .local_rev "$lock")
+  lose_push_response
+
+  export PUBLISH=no
+  run "$FLOX_BIN" push -r "$OWNER/test"
+  assert_failure
+  assert_output --partial "Could not confirm whether FloxHub accepted the push"
+  assert_equal "$(jq -r .local_rev "$lock")" "$candidate"
+
+  export PUBLISH=yes
+  run "$FLOX_BIN" push -r "$OWNER/test"
+  assert_success
+  assert_equal "$(git -C "$FLOXHUB_FLOXMETA_DIR" rev-parse refs/heads/test)" "$candidate"
+  jq -e --arg rev "$candidate" '.rev == $rev and .local_rev == null' "$lock"
+}
+
 # bats test_tags=hermetic,remote,remote:hermetic
 @test "r0: listing a remote environment does not create (visible) local files" {
   make_empty_remote_env
@@ -189,6 +263,31 @@ EOF
   run "$FLOX_BIN" activate --trust --reference "$OWNER/test" -c 'command -v hello'
   assert_success
   assert_output --partial "$FLOX_CACHE_DIR/remote/$OWNER/test/.flox/run/$NIX_SYSTEM.test-dev/bin/hello"
+}
+
+# bats test_tags=remote,activate,remote:activate
+@test "cached remote activation works offline and does not wait for a stalled fetch" {
+  make_empty_remote_env
+  local ref="$OWNER/test"
+  _FLOX_USE_CATALOG_MOCK="$GENERATED_DATA/resolve/hello.yaml" \
+    "$FLOX_BIN" install hello -r "$ref"
+
+  local repo="$FLOX_DATA_DIR/meta/$OWNER"
+  git -C "$repo" config remote.dynamicorigin.uploadpack false
+  run "$FLOX_BIN" list -r "$ref" --upstream
+  assert_failure
+  run "$FLOX_BIN" activate --trust -r "$ref" -c 'hello'
+  assert_success
+  assert_line "Hello, world!"
+
+  # Even a fetch whose errors are ignored must not block activation.
+  local stalled="$BATS_TEST_TMPDIR/stalled-upload-pack"
+  printf '#!/usr/bin/env bash\nsleep 30\n' >"$stalled"
+  chmod +x "$stalled"
+  git -C "$repo" config remote.dynamicorigin.uploadpack "$stalled"
+  run timeout 15 "$FLOX_BIN" activate --trust -r "$ref" -c 'hello'
+  assert_success
+  assert_line "Hello, world!"
 }
 
 # Activating a pip-providing remote environment must not fail (or write
@@ -358,26 +457,24 @@ EOF
 
 # ---------------------------------------------------------------------------- #
 
-@test "sanity check upgrade works for remote environments" {
-  skip "will be fixed by https://github.com/flox/flox/issues/1485"
-
+# bats test_tags=upgrade,remote,remote:push
+@test "an explicit push publishes the upgraded remote generation" {
   make_empty_remote_env
-
+  local ref="$OWNER/test"
   _FLOX_USE_CATALOG_MOCK="$GENERATED_DATA/resolve/old_hello.yaml" \
-    "$FLOX_BIN" install hello --reference "$OWNER/test"
+    "$FLOX_BIN" install hello -r "$ref"
+  "$FLOX_BIN" push -r "$ref"
 
-  run "$FLOX_BIN" list --reference "$OWNER/test"
-  assert_success
-  assert_output --partial "2.0"
-
+  local old new
+  old=$("$FLOX_BIN" list -r "$ref" --upstream)
   _FLOX_USE_CATALOG_MOCK="$GENERATED_DATA/resolve/hello.yaml" \
-    run "$FLOX_BIN" upgrade --reference "$OWNER/test"
+    "$FLOX_BIN" upgrade -r "$ref"
+  new=$("$FLOX_BIN" list -r "$ref")
+  assert_not_equal "$new" "$old"
+  assert_equal "$("$FLOX_BIN" list -r "$ref" --upstream)" "$old"
 
-  run "$FLOX_BIN" list --reference "$OWNER/test"
-  assert_success
-  assert_output --partial "2.12.1"
-
-  assert_output --partial "Upgraded 'hello'"
+  "$FLOX_BIN" push -r "$ref"
+  assert_equal "$("$FLOX_BIN" list -r "$ref" --upstream)" "$new"
 }
 
 # ---------------------------------------------------------------------------- #

@@ -132,6 +132,12 @@ pub enum ManagedEnvironmentError {
 
     #[error("failed to push environment")]
     Push(#[source] GitRemoteCommandError),
+    #[error("The local environment changed during validation.")]
+    ChangedDuringPush,
+    #[error("Could not confirm whether FloxHub accepted the push to '{0}'.")]
+    PushUnconfirmed(RemoteEnvironmentRef),
+    #[error("FloxHub accepted the push to '{0}', but synchronization could not be verified.")]
+    PushNotSynced(RemoteEnvironmentRef),
     #[error("cannot push environment that includes local environments")]
     PushWithLocalIncludes,
     #[error("failed to delete local environment branch")]
@@ -1429,7 +1435,15 @@ impl ManagedEnvironment {
     pub fn push(&mut self, flox: &Flox, force: bool) -> Result<PushResult, EnvironmentError> {
         // TODO: move git pushing logic into floxmeta_branch module
 
-        let project_branch = self.floxmeta_branch.branch();
+        // Pin the candidate so a concurrent local edit cannot be published
+        // in place of the generation we validate.
+        let git = self.floxmeta_branch.git();
+        let local_revision = || {
+            git.branch_hash(self.floxmeta_branch.branch())
+                .map_err(FloxmetaBranchError::GitBranchHash)
+                .map_err(ManagedEnvironmentError::from)
+        };
+        let candidate = local_revision()?;
         let sync_branch = self.floxmeta_branch.remote_branch();
 
         // Ensure the environment builds before we push it,
@@ -1478,7 +1492,15 @@ impl ManagedEnvironment {
             .compare_remote()
             .map_err(ManagedEnvironmentError::FloxmetaBranch)?;
 
-        if matches!(branch_ord, BranchOrd::Equal | BranchOrd::Behind) && !force {
+        if local_revision()? != candidate {
+            return Err(ManagedEnvironmentError::ChangedDuringPush.into());
+        }
+        if !force && branch_ord == BranchOrd::Equal {
+            // A previous push may have succeeded while its reply was lost.
+            self.lock_pointer()?;
+            return Ok(PushResult::UpToDate);
+        }
+        if !force && branch_ord == BranchOrd::Behind {
             return Ok(PushResult::UpToDate);
         }
 
@@ -1503,22 +1525,50 @@ impl ManagedEnvironment {
             }))?;
         }
 
-        self.floxmeta_branch
-            .git()
-            .push_ref(
-                "dynamicorigin",
-                format!("{}:{}", project_branch, sync_branch),
-                force,
-            )
-            .map_err(|err| match err {
-                GitRemoteCommandError::AccessDenied => ManagedEnvironmentError::AccessDenied,
-                _ => ManagedEnvironmentError::Push(err),
-            })?;
-
-        // update local environment branch, should be fast-forward and a noop if the branches didn't diverge
-        self.pull(flox, force)?;
-
+        let result = git.push_ref(
+            "dynamicorigin",
+            format!("{candidate}:refs/heads/{sync_branch}"),
+            force,
+        );
+        self.confirm_push(flox, &candidate, result)?;
         Ok(PushResult::Updated)
+    }
+
+    fn confirm_push(
+        &self,
+        flox: &Flox,
+        candidate: &str,
+        result: Result<PushFlag, GitRemoteCommandError>,
+    ) -> Result<(), ManagedEnvironmentError> {
+        let failure = match result {
+            Ok(_) => ManagedEnvironmentError::PushNotSynced(self.env_ref()),
+            Err(GitRemoteCommandError::AccessDenied) => {
+                return Err(ManagedEnvironmentError::AccessDenied);
+            },
+            Err(err @ (GitRemoteCommandError::Rejected(_) | GitRemoteCommandError::Diverged)) => {
+                return Err(ManagedEnvironmentError::Push(err));
+            },
+            Err(err) => {
+                debug!(%err, "Checking upstream after an inconclusive push");
+                ManagedEnvironmentError::PushUnconfirmed(self.env_ref())
+            },
+        };
+
+        // A lost response is safe to resolve only with fresh evidence. A
+        // pull could change the checkout and hide a concurrent update.
+        let state = self
+            .fetch_remote_state(flox)
+            .and_then(|()| self.floxmeta_branch.generation_lock().map_err(Into::into));
+        let lock = match state {
+            Ok(lock) if lock.rev == candidate && lock.local_rev.is_none() => lock,
+            Ok(_) => return Err(failure),
+            Err(err) => {
+                debug!(%err, "Could not verify pushed revision");
+                return Err(failure);
+            },
+        };
+        write_generation_lock(self.path.join(GENERATION_LOCK_FILENAME), &lock)?;
+        Ok(())
     }
 
     /// Pull new generation data from floxhub
@@ -3110,6 +3160,31 @@ mod compare_remote_tests {
 
         assert_eq!(env_a.push(&flox, false).unwrap(), PushResult::Updated);
         assert_eq!(env_a.compare_remote().unwrap(), BranchOrd::Equal);
+    }
+
+    #[test]
+    fn cached_equality_cannot_confirm_a_push_when_upstream_is_unreachable() {
+        let (flox, _temp_dir_handle, env, _other) = setup_env_pair("test-env");
+        let lock = env.floxmeta_branch.generation_lock().unwrap();
+        assert_eq!(env.compare_remote().unwrap(), BranchOrd::Equal);
+        let upstream = flox.floxhub.git_url().to_file_path().unwrap();
+        fs::rename(&upstream, flox.temp_dir.join("offline")).unwrap();
+
+        let lost_reply = GitRemoteCommandError::Command(GitCommandError::Command(
+            io::ErrorKind::ConnectionReset.into(),
+        ));
+        assert!(matches!(
+            env.confirm_push(&flox, &lock.rev, Err(lost_reply)),
+            Err(ManagedEnvironmentError::PushUnconfirmed(_))
+        ));
+        assert!(matches!(
+            env.confirm_push(&flox, &lock.rev, Ok(PushFlag::FastForward)),
+            Err(ManagedEnvironmentError::PushNotSynced(_))
+        ));
+        assert_eq!(
+            GenerationLock::read_maybe(env.path.join(GENERATION_LOCK_FILENAME)).unwrap(),
+            Some(lock)
+        );
     }
 
     /// Test that push returns UpToDate when already synced

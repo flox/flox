@@ -8,6 +8,7 @@ use std::str::FromStr;
 use std::sync::LazyLock;
 
 use chrono::{DateTime, Utc};
+use itertools::Itertools;
 use thiserror::Error;
 use tracing::debug;
 
@@ -212,7 +213,7 @@ pub enum PushFlag {
     /// https://git-scm.com/docs/git-push#Documentation/git-push.txt--1
     Create,
     /// `!`
-    /// for a successful forced update
+    /// for a rejected or failed ref update
     /// https://git-scm.com/docs/git-push#Documentation/git-push.txt--1-1
     Rejected,
     /// `=`
@@ -221,14 +222,9 @@ pub enum PushFlag {
     UptoDate,
 }
 impl PushFlag {
-    fn from_stdout(stdout: &str) -> Result<Self, String> {
-        let Some(status_line) = stdout.lines().nth(1) else {
-            return Err(stdout.to_string());
-        };
-        let Some((status, _)) = status_line.split_once('\t') else {
-            return Err(stdout.to_string());
-        };
-        status.parse()
+    fn from_stdout(stdout: &str) -> Option<(Self, &str)> {
+        let (flag, _, summary) = stdout.lines().nth(1)?.split('\t').collect_tuple()?;
+        Some((flag.parse().ok()?, summary))
     }
 }
 
@@ -790,25 +786,13 @@ impl GitCommandProvider {
             command.arg("--force");
         }
 
-        let flag = match GitCommandProvider::run_command(&mut command) {
-            Ok(out) => PushFlag::from_stdout(&out.to_string_lossy())
-                .expect("canonical git output should parse"),
-            Err(ref err @ GitCommandError::BadExit(_, _, ref stderr))
-                if stderr.contains("DENIED") || stderr.contains("Authentication failed") =>
-            {
-                debug!("Access denied: {err}");
-                return Err(GitRemoteCommandError::AccessDenied);
-            },
-            Err(ref err @ GitCommandError::BadExit(_, ref stdout, _))
-                if PushFlag::from_stdout(stdout) == Ok(PushFlag::Rejected) =>
-            {
-                debug!("Branches diverged: {err}");
-                return Err(GitRemoteCommandError::Diverged);
-            },
-            Err(e) => return Err(e.into()),
-        };
-
-        Ok(flag)
+        let out = GitCommandProvider::run_command(command.env("LC_ALL", "C"))?;
+        match PushFlag::from_stdout(&out.to_string_lossy()) {
+            Some((flag, _)) if flag != PushFlag::Rejected => Ok(flag),
+            _ => Err(GitRemoteCommandError::Command(
+                GitCommandError::InvalidOutput("missing or unexpected push status".to_owned()),
+            )),
+        }
     }
 
     /// Deletes the specified branch
@@ -929,6 +913,8 @@ pub enum GitRemoteCommandError {
     AccessDenied,
     #[error("branches diverged")]
     Diverged,
+    #[error("push rejected: {0}")]
+    Rejected(String),
     #[error("ref not found")]
     RefNotFound(String),
 }
@@ -941,16 +927,39 @@ const REMOTE_BRANCH_NOT_FOUND_ERR_PREFIX: &str = "warning: Could not find remote
 const REMOTE_BRANCH_NOT_FOUND_IN_UPSTREAM_ERR_PREFIX: &str = "fatal: Remote branch ";
 impl From<GitCommandError> for GitRemoteCommandError {
     fn from(err: GitCommandError) -> Self {
+        // A porcelain '!' also covers [remote failure], where the server
+        // may have updated the ref without returning a status.
+        if let GitCommandError::BadExit(_, stdout, stderr) = &err
+            && let Some((PushFlag::Rejected, summary)) = PushFlag::from_stdout(stdout)
+        {
+            if matches!(
+                summary,
+                "[rejected] (fetch first)" | "[rejected] (non-fast-forward)"
+            ) {
+                return Self::Diverged;
+            }
+            if let Some(reason) = summary
+                .strip_prefix("[remote rejected] (")
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                let message = stderr
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("remote: "))
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .join("\n");
+                return Self::Rejected(if message.is_empty() {
+                    reason.to_owned()
+                } else {
+                    message
+                });
+            }
+            return Self::Command(err);
+        }
         match err {
             ref e if e.is_access_denied() => {
                 debug!("Access denied: {err}");
                 GitRemoteCommandError::AccessDenied
-            },
-            GitCommandError::BadExit(_, ref stdout, _)
-                if stdout.contains("[rejected] (fetch first)") =>
-            {
-                debug!("Branches diverged: {err}");
-                GitRemoteCommandError::Diverged
             },
             GitCommandError::BadExit(_, _, ref stderr)
                 if stderr.starts_with(REF_NOT_FOUND_ERR_PREFIX) =>
@@ -2391,6 +2400,37 @@ pub mod tests {
             Err(GitCommandError::MissingRemoteBranch { .. })
         ));
         assert_eq!(mutable_git_state(&repo), before);
+    }
+
+    #[test]
+    fn failed_push_status_distinguishes_refusal_from_a_missing_reply() {
+        let failure = |summary: &str| {
+            GitRemoteCommandError::from(GitCommandError::BadExit(
+                1,
+                format!("To origin\n!\trefs/heads/main:refs/heads/main\t{summary}\nDone"),
+                "error: failed to push some refs".to_owned(),
+            ))
+        };
+
+        for reason in ["fetch first", "non-fast-forward"] {
+            assert!(matches!(
+                failure(&format!("[rejected] ({reason})")),
+                GitRemoteCommandError::Diverged
+            ));
+        }
+        assert!(matches!(
+            failure("[remote rejected] (environment busy)"),
+            GitRemoteCommandError::Rejected(reason) if reason == "environment busy"
+        ));
+        for summary in [
+            "[remote failure] (remote failed to report status)",
+            "unknown",
+        ] {
+            assert!(matches!(
+                failure(summary),
+                GitRemoteCommandError::Command(_)
+            ));
+        }
     }
 
     #[test]

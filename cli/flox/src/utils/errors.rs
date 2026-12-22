@@ -444,7 +444,27 @@ pub fn format_managed_error(err: &ManagedEnvironmentError) -> String {
             user,
         } => format_upstream_not_found(env_ref, user),
         ManagedEnvironmentError::UpstreamAlreadyExists { .. } => display_chain(err),
+        ManagedEnvironmentError::Push(GitRemoteCommandError::Rejected(reason)) => formatdoc! {"
+            FloxHub rejected the push.
+            {reason}
+
+            Resolve the reported problem and retry the push.
+        "},
+        ManagedEnvironmentError::Push(GitRemoteCommandError::Diverged) => formatdoc! {"
+            The environment changed on FloxHub during the push.
+            Review the upstream changes before retrying.
+        "},
         ManagedEnvironmentError::Push(_) => display_chain(err),
+        ManagedEnvironmentError::ChangedDuringPush => formatdoc! {"
+            {err}
+            Review the latest local changes before retrying the push.
+        "},
+        ManagedEnvironmentError::PushUnconfirmed(env_ref)
+        | ManagedEnvironmentError::PushNotSynced(env_ref) => formatdoc! {"
+            {err}
+            Your local changes have been kept.
+            Check the upstream manifest with 'flox list -r {env_ref} --upstream --config'.
+        "},
         ManagedEnvironmentError::PushWithLocalIncludes => display_chain(err),
         ManagedEnvironmentError::DeleteBranch(_) => display_chain(err),
         ManagedEnvironmentError::DeleteEnvironment(path, err) => formatdoc! {"
