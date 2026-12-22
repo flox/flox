@@ -67,6 +67,7 @@ pub struct FloxhubClient {
     pub(crate) factory: FactoryApiClient,
     /// Accounts inner client (hand-written), sharing the same reqwest client.
     pub(crate) accounts: AccountsApiClient,
+    pub(crate) preflight: crate::preflight::PreflightClient,
     config: FloxhubClientConfig,
 
     _mock_guard: Option<MockGuard>,
@@ -117,12 +118,17 @@ impl FloxhubClient {
             CatalogApiClient::new_with_client(&effective_url, http_client.clone(), catalog_hooks);
         let factory =
             FactoryApiClient::new_with_client(&effective_url, http_client.clone(), factory_hooks);
+        let preflight = crate::preflight::PreflightClient {
+            http: http_client.clone(),
+            authorize: pre_request,
+        };
         let accounts = AccountsApiClient::new_with_client(&effective_url, http_client);
 
         Ok(Self {
             catalog,
             factory,
             accounts,
+            preflight,
             config,
             _mock_guard: mock_guard,
         })

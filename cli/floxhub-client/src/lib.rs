@@ -35,6 +35,7 @@
 mod accounts;
 pub mod auth;
 pub mod client;
+pub mod preflight;
 mod config;
 mod error;
 mod factory;
