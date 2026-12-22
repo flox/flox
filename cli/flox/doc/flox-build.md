@@ -179,8 +179,7 @@ The committed `.flox/catalog.lock` is not changed.
 
 ## Building a simple pure package
 
-1. Run `flox edit` to open the manifest and add build instructions.
-   Every key under `[build]` is prefixed with the package name (`hello`):
+1. Add build instructions to the manifest:
 
 ```toml
 # file: .flox/env/manifest.toml
