@@ -109,25 +109,6 @@ EOF
 }
 
 # Suppress the client's push response, optionally after the server accepted it.
-function lose_push_response() {
-  export REAL_GIT
-  REAL_GIT=$(command -v git)
-  export GIT_PKG="$BATS_TEST_TMPDIR/git-wrapper"
-  mkdir -p "$GIT_PKG/bin"
-  cat >"$GIT_PKG/bin/git" <<'EOF'
-#!/usr/bin/env bash
-if [[ " $* " == *" push --porcelain dynamicorigin "* ]]; then
-  if [[ "$PUBLISH" == yes ]]; then
-    "$REAL_GIT" "$@" >/dev/null || exit 1
-  fi
-  echo "fatal: connection lost" >&2
-  exit 1
-fi
-exec "$REAL_GIT" "$@"
-EOF
-  chmod +x "$GIT_PKG/bin/git"
-}
-
 # bats test_tags=install,remote,remote:push
 @test "remote push confirms a lost response against the exact upstream revision" {
   make_empty_remote_env
@@ -272,6 +253,7 @@ EOF
   _FLOX_USE_CATALOG_MOCK="$GENERATED_DATA/resolve/hello.yaml" \
     "$FLOX_BIN" install hello -r "$ref"
 
+  export FLOX_REMOTE_SYNC=true
   local repo="$FLOX_DATA_DIR/meta/$OWNER"
   git -C "$repo" config remote.dynamicorigin.uploadpack false
   run "$FLOX_BIN" list -r "$ref" --upstream

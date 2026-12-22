@@ -454,3 +454,22 @@ recorded_resolved_rev() {
 #
 #
 # ============================================================================ #
+
+function lose_push_response() {
+  export REAL_GIT
+  REAL_GIT=$(command -v git)
+  export GIT_PKG="$BATS_TEST_TMPDIR/git-wrapper"
+  mkdir -p "$GIT_PKG/bin"
+  cat >"$GIT_PKG/bin/git" <<'EOF'
+#!/usr/bin/env bash
+if [[ " $* " == *" push --porcelain dynamicorigin "* ]]; then
+  if [[ "$PUBLISH" == yes ]]; then
+    "$REAL_GIT" "$@" >/dev/null || exit 1
+  fi
+  echo "fatal: connection lost" >&2
+  exit 1
+fi
+exec "$REAL_GIT" "$@"
+EOF
+  chmod +x "$GIT_PKG/bin/git"
+}

@@ -1,6 +1,8 @@
 """Local FloxEM preflight fixture for the remote command tests."""
 
 import json
+import os
+import subprocess
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -12,6 +14,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         request = self.rfile.read(int(self.headers["Content-Length"]))
         Path("request.json").write_bytes(request)
+        if Path("advance").exists():
+            repo = os.environ["FLOXHUB_FLOXMETA_DIR"]
+            revision = Path("advance").read_text().strip()
+            subprocess.run(
+                ["git", "-C", repo, "update-ref", "refs/heads/test", revision], check=True
+            )
         outcome = Path("outcome").read_text().strip() if Path("outcome").exists() else "built"
         if outcome == "failed":
             status = 422

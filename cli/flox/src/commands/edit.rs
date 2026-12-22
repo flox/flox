@@ -16,6 +16,7 @@ use flox_rust_sdk::models::environment::generations::{
     SyncToGenerationResult,
 };
 use flox_rust_sdk::models::environment::managed_environment::ManagedEnvironmentError;
+use flox_rust_sdk::models::environment::remote_environment::RemoteEnvironmentError;
 use flox_rust_sdk::models::environment::{
     ConcreteEnvironment,
     CoreEnvironmentError,
@@ -35,6 +36,7 @@ use super::{
     UninitializedEnvironment,
     activated_environments,
     environment_select,
+    prepare_remote_mutation,
 };
 use crate::commands::{EnvironmentSelectError, SHELL_COMPLETION_FILE, ensure_auth};
 use crate::utils::dialog::{Confirm, Dialog};
@@ -49,6 +51,10 @@ use crate::{environment_subcommand_metric, subcommand_metric};
 pub struct Edit {
     #[bpaf(external(environment_select), fallback(Default::default()))]
     environment: EnvironmentSelect,
+
+    /// Keep this remote change local until an explicit push
+    #[bpaf(long)]
+    local: bool,
 
     #[bpaf(external(edit_action), fallback(EditAction::EditManifest{file: None}))]
     action: EditAction,
@@ -88,7 +94,9 @@ impl Edit {
         subcommand_metric!("edit");
 
         // Ensure the user is logged in for the following remote operations
-        if let EnvironmentSelect::Remote(_) = self.environment {
+        if !self.local
+            && let EnvironmentSelect::Remote(_) = self.environment
+        {
             ensure_auth(&mut flox).await?;
         };
 
@@ -101,6 +109,12 @@ impl Edit {
             Err(EnvironmentSelectError::Anyhow(e)) => Err(e)?,
             Err(e) => Err(e)?,
         };
+        if matches!(
+            self.action,
+            EditAction::EditManifest { .. } | EditAction::Sync
+        ) {
+            prepare_remote_mutation(&mut flox, &mut detected_environment, self.local).await?;
+        }
         environment_subcommand_metric!("edit", detected_environment);
         // Capture the environment detail once, before the edit can create a new
         // generation, so both cli.environment.edit events for this invocation
@@ -384,6 +398,22 @@ impl Edit {
         result: Result<EditResult, EnvironmentError>,
     ) -> Result<Result<EditResult, EnvironmentError>, EnvironmentError> {
         match result {
+            Err(EnvironmentError::RemoteEnvironment(RemoteEnvironmentError::Mutation {
+                env_ref,
+                manifest,
+                source,
+            })) => {
+                // Keep the normal interactive correction loop for local validation errors.
+                match Self::make_interactively_recoverable(Err(*source)) {
+                    Err(source) => Err(RemoteEnvironmentError::Mutation {
+                        env_ref,
+                        manifest,
+                        source: Box::new(source),
+                    }
+                    .into()),
+                    recoverable => recoverable,
+                }
+            },
             Err(e @ EnvironmentError::Core(CoreEnvironmentError::Resolve(_)))
             | Err(e @ EnvironmentError::Core(CoreEnvironmentError::DeserializeManifest(_)))
             | Err(
@@ -988,6 +1018,7 @@ mod tests {
         fs::write(&composer_new_manifest_path, composer_manifest_contents).unwrap();
 
         Edit {
+            local: false,
             environment: EnvironmentSelect::Dir(composer.parent_path().unwrap()),
             action: EditAction::EditManifest {
                 file: Some(composer_new_manifest_path),
@@ -1041,6 +1072,7 @@ mod tests {
         fs::write(&composer_new_manifest_path, composer_new_manifest).unwrap();
 
         Edit {
+            local: false,
             environment: EnvironmentSelect::Dir(composer.parent_path().unwrap()),
             action: EditAction::EditManifest {
                 file: Some(composer_new_manifest_path),

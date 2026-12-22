@@ -12,7 +12,7 @@ use flox_rust_sdk::models::environment::generations::{
 use itertools::Itertools;
 use tracing::{debug, instrument};
 
-use crate::commands::{EnvironmentSelect, environment_select};
+use crate::commands::{EnvironmentSelect, environment_select, prepare_remote_mutation};
 use crate::environment_subcommand_metric;
 use crate::utils::events::env_detail_from_concrete;
 use crate::utils::message;
@@ -22,6 +22,10 @@ use crate::utils::message;
 pub struct Rollback {
     #[bpaf(external(environment_select), fallback(Default::default()))]
     environment: EnvironmentSelect,
+
+    /// Keep this remote change local until an explicit push
+    #[bpaf(long)]
+    local: bool,
 }
 
 impl Rollback {
@@ -31,11 +35,12 @@ impl Rollback {
         // which environment to use even when one of the choices is a path
         // environment (which fails when selected). We could be smarter about
         // this in the future.
-        let env = self
+        let mut env = self
             .environment
             .detect_concrete_environment(&mut flox, "Rollback using")
             .await?;
 
+        prepare_remote_mutation(&mut flox, &mut env, self.local).await?;
         environment_subcommand_metric!("generations::rollback", env);
         if let Err(err) =
             EventsHub::global().record_event(EventKind::CliEnvironmentGenerationsRollback(

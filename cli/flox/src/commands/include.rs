@@ -7,7 +7,12 @@ use indoc::indoc;
 use tracing::{debug, info_span, instrument};
 
 use super::EnvironmentSelect;
-use crate::commands::{display_command_help, environment_description, environment_select};
+use crate::commands::{
+    display_command_help,
+    environment_description,
+    environment_select,
+    prepare_remote_mutation,
+};
 use crate::environment_subcommand_metric;
 use crate::utils::events::env_detail_from_concrete;
 use crate::utils::message::{self, print_overridden_manifest_fields};
@@ -37,6 +42,10 @@ pub enum IncludeCommands {
 pub struct Upgrade {
     #[bpaf(external(environment_select), fallback(Default::default()))]
     environment: EnvironmentSelect,
+
+    /// Keep this remote change local until an explicit push
+    #[bpaf(long)]
+    local: bool,
 
     /// Name of included environment to check for changes
     #[bpaf(positional("included environment"))]
@@ -75,6 +84,7 @@ impl Upgrade {
             )
             .await?;
 
+        prepare_remote_mutation(&mut flox, &mut environment, self.local).await?;
         environment_subcommand_metric!("include::upgrade", environment);
         if let Err(err) = EventsHub::global().record_event(EventKind::CliEnvironmentIncludeUpgrade(
             CliEnvironmentPayload::new(env_detail_from_concrete(&flox, &environment)),

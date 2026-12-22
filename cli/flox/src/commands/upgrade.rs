@@ -14,7 +14,7 @@ use indoc::formatdoc;
 use tracing::{debug, info_span, instrument};
 
 use super::services::warn_manifest_changes_for_services;
-use super::{EnvironmentSelect, environment_select};
+use super::{EnvironmentSelect, environment_select, prepare_remote_mutation};
 use crate::commands::{ensure_auth, environment_description};
 use crate::utils::events::env_detail_from_concrete;
 use crate::utils::message::{self, stderr_supports_color};
@@ -31,6 +31,10 @@ use crate::{environment_subcommand_metric, subcommand_metric};
 pub struct Upgrade {
     #[bpaf(external(environment_select), fallback(Default::default()))]
     environment: EnvironmentSelect,
+
+    /// Keep this remote change local until an explicit push
+    #[bpaf(long)]
+    local: bool,
 
     /// Show available upgrades but do not apply them
     #[bpaf(long)]
@@ -53,7 +57,9 @@ impl Upgrade {
         );
 
         // Ensure the user is logged in for the following remote operations
-        if let EnvironmentSelect::Remote(_) = self.environment {
+        if !self.local
+            && let EnvironmentSelect::Remote(_) = self.environment
+        {
             ensure_auth(&mut flox).await?;
         };
 
@@ -61,6 +67,9 @@ impl Upgrade {
             .environment
             .detect_concrete_environment(&mut flox, "Upgrade")
             .await?;
+        if !self.dry_run {
+            prepare_remote_mutation(&mut flox, &mut concrete_environment, self.local).await?;
+        }
         environment_subcommand_metric!("upgrade", concrete_environment);
         if let Err(err) = EventsHub::global().record_event(EventKind::CliEnvironmentUpgrade(
             CliEnvironmentPayload::new(env_detail_from_concrete(&flox, &concrete_environment)),
@@ -376,6 +385,7 @@ mod tests {
 
         let hub = MockHub::install();
         Upgrade {
+            local: false,
             environment: EnvironmentSelect::Dir(environment.parent_path().unwrap()),
             dry_run: false,
             groups_or_iids: Vec::new(),
@@ -453,6 +463,7 @@ mod tests {
         environment.lockfile(&flox).unwrap();
 
         Upgrade {
+            local: false,
             environment: EnvironmentSelect::Dir(environment.parent_path().unwrap()),
             dry_run: true,
             groups_or_iids: Vec::new(),
@@ -509,6 +520,7 @@ mod tests {
         let dot_flox = environment.parent_path().unwrap().join(".flox");
 
         Upgrade {
+            local: false,
             environment: EnvironmentSelect::Dir(environment.parent_path().unwrap()),
             dry_run: true,
             groups_or_iids: Vec::new(),
@@ -583,6 +595,7 @@ mod tests {
         let dot_flox = environment.parent_path().unwrap().join(".flox");
 
         Upgrade {
+            local: false,
             environment: EnvironmentSelect::Dir(environment.parent_path().unwrap()),
             dry_run: false,
             groups_or_iids: Vec::new(),
@@ -656,6 +669,7 @@ mod tests {
         let dot_flox = environment.parent_path().unwrap().join(".flox");
 
         Upgrade {
+            local: false,
             environment: EnvironmentSelect::Dir(environment.parent_path().unwrap()),
             dry_run: true,
             groups_or_iids: vec!["toplevel".to_string()],
@@ -728,6 +742,7 @@ mod tests {
         environment.lockfile(&flox).unwrap();
 
         Upgrade {
+            local: false,
             environment: EnvironmentSelect::Dir(environment.parent_path().unwrap()),
             dry_run: true,
             groups_or_iids: Vec::new(),
@@ -813,6 +828,7 @@ mod tests {
         environment.lockfile(&flox).unwrap();
 
         Upgrade {
+            local: false,
             environment: EnvironmentSelect::Dir(environment.parent_path().unwrap()),
             dry_run: true,
             groups_or_iids: Vec::new(),
@@ -875,6 +891,7 @@ mod tests {
         let (subscriber, writer) = test_subscriber_message_only();
 
         Upgrade {
+            local: false,
             environment: EnvironmentSelect::Dir(environment.parent_path().unwrap()),
             dry_run: true,
             groups_or_iids: Vec::new(),
@@ -974,6 +991,7 @@ mod tests {
         environment.lockfile(&flox).unwrap();
 
         Upgrade {
+            local: false,
             environment: EnvironmentSelect::Dir(environment.parent_path().unwrap()),
             dry_run: true,
             groups_or_iids: Vec::new(),
@@ -1036,6 +1054,7 @@ mod tests {
         let (subscriber, writer) = test_subscriber_message_only();
 
         Upgrade {
+            local: false,
             environment: EnvironmentSelect::Dir(environment.parent_path().unwrap()),
             dry_run: true,
             groups_or_iids: Vec::new(),
@@ -1109,6 +1128,7 @@ mod tests {
         environment.lockfile(&flox).unwrap();
 
         Upgrade {
+            local: false,
             environment: EnvironmentSelect::Dir(environment.parent_path().unwrap()),
             dry_run: true,
             groups_or_iids: vec!["hello".to_string()],
@@ -1167,6 +1187,7 @@ mod tests {
         flox.floxhub_client = FloxhubClient::new(client_config(&server.base_url())).unwrap();
 
         Upgrade {
+            local: false,
             environment: EnvironmentSelect::Dir(environment.parent_path().unwrap()),
             dry_run: true,
             groups_or_iids: Vec::new(),
@@ -1199,6 +1220,7 @@ mod tests {
         let environment = new_named_path_environment(&flox, FORMER_DEFAULT_SYSTEMS, "name");
 
         Upgrade {
+            local: false,
             environment: EnvironmentSelect::Dir(environment.parent_path().unwrap()),
             dry_run: false,
             groups_or_iids: Vec::new(),
@@ -1239,6 +1261,7 @@ mod tests {
         flox.floxhub_client =
             catalog_replay_client(GENERATED_DATA.join("resolve/hello.yaml")).await;
         Upgrade {
+            local: false,
             environment: EnvironmentSelect::Dir(environment.parent_path().unwrap()),
             dry_run,
             groups_or_iids: Vec::new(),
@@ -1486,6 +1509,7 @@ mod tests {
         flox.floxhub_client =
             catalog_replay_client(GENERATED_DATA.join("resolve/hello.yaml")).await;
         Upgrade {
+            local: false,
             environment: EnvironmentSelect::Dir(environment.parent_path().unwrap()),
             dry_run: true,
             groups_or_iids: Vec::new(),

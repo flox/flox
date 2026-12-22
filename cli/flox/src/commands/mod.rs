@@ -1999,7 +1999,27 @@ async fn ensure_auth_allowing_expired(flox: &mut Flox) -> Result<String> {
     }
 }
 
+async fn prepare_remote_mutation(
+    flox: &mut Flox,
+    environment: &mut ConcreteEnvironment,
+    local: bool,
+) -> Result<()> {
+    if flox.remote_sync
+        && !local
+        && let ConcreteEnvironment::Remote(remote) = environment
+    {
+        ensure_auth(flox).await?;
+        remote.begin_sync(flox)?;
+    }
+    Ok(())
+}
+
 pub fn environment_description(environment: &ConcreteEnvironment) -> Result<String> {
+    if let ConcreteEnvironment::Remote(remote) = environment
+        && remote.is_syncing()
+    {
+        return Ok(format!("'{}' on FloxHub", remote.env_ref()));
+    }
     uninitialized_environment_description(&UninitializedEnvironment::from_concrete_environment(
         environment,
     ))

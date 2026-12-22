@@ -787,7 +787,7 @@ impl ManagedEnvironment {
     /// Guard against modifying an environment that is activated at a specific
     /// generation so that we don't create unnecessary branches in the generation
     /// history.
-    fn guard_generation_immutable(&self) -> Result<(), EnvironmentError> {
+    pub(super) fn guard_generation_immutable(&self) -> Result<(), EnvironmentError> {
         if let Some(generation) = self.generation {
             return Err(EnvironmentError::ManagedEnvironment(
                 ManagedEnvironmentError::Generations(
@@ -1449,12 +1449,7 @@ impl ManagedEnvironment {
         // Pin the candidate so a concurrent local edit cannot be published
         // in place of the generation we validate.
         let git = self.floxmeta_branch.git();
-        let local_revision = || {
-            git.branch_hash(self.floxmeta_branch.branch())
-                .map_err(FloxmetaBranchError::GitBranchHash)
-                .map_err(ManagedEnvironmentError::from)
-        };
-        let mut candidate = local_revision()?;
+        let mut candidate = self.local_revision()?;
         let sync_branch = self.floxmeta_branch.remote_branch();
 
         // Ensure the environment builds before we push it,
@@ -1503,7 +1498,7 @@ impl ManagedEnvironment {
             .compare_remote()
             .map_err(ManagedEnvironmentError::FloxmetaBranch)?;
 
-        if local_revision()? != candidate {
+        if self.local_revision()? != candidate {
             return Err(ManagedEnvironmentError::ChangedDuringPush.into());
         }
         if !force && branch_ord == BranchOrd::Equal {
@@ -1558,7 +1553,7 @@ impl ManagedEnvironment {
                 .preflight_id();
             let id = existing.unwrap_or_else(Uuid::new_v4);
             Self::preflight(flox, &self.pointer, &checkout, id)?;
-            if local_revision()? != candidate {
+            if self.local_revision()? != candidate {
                 return Err(ManagedEnvironmentError::ChangedDuringPush.into());
             }
             if existing.is_none() {
@@ -1637,8 +1632,6 @@ impl ManagedEnvironment {
         }
 
         let sync_branch = self.floxmeta_branch.remote_branch();
-        let project_branch = self.floxmeta_branch.branch();
-
         self.fetch_remote_state(flox)?;
 
         let branch_ord = self
@@ -1678,13 +1671,23 @@ impl ManagedEnvironment {
             }))?;
         }
 
-        // update the project branch to the remote branch, using `force` if specified
+        self.apply_revision(flox, &format!("refs/heads/{sync_branch}"), force)?;
+        Ok(PullResult::Updated)
+    }
+
+    pub(super) fn apply_revision(
+        &mut self,
+        flox: &Flox,
+        revision: &str,
+        force: bool,
+    ) -> Result<(), EnvironmentError> {
+        let project_branch = self.floxmeta_branch.branch();
         self.floxmeta_branch
             .git()
             .push_ref(
                 ".",
-                format!("refs/heads/{sync_branch}:refs/heads/{project_branch}",),
-                force, // Set the force parameter to false or true based on your requirement
+                format!("{revision}:refs/heads/{project_branch}"),
+                force,
             )
             .map_err(ManagedEnvironmentError::ApplyUpdates)?;
 
@@ -1693,7 +1696,15 @@ impl ManagedEnvironment {
         self.reset_local_env_to_current_generation(flox)?;
         self.build(flox)?;
 
-        Ok(PullResult::Updated)
+        Ok(())
+    }
+
+    pub(super) fn local_revision(&self) -> Result<String, ManagedEnvironmentError> {
+        self.floxmeta_branch
+            .git()
+            .branch_hash(self.floxmeta_branch.branch())
+            .map_err(FloxmetaBranchError::GitBranchHash)
+            .map_err(ManagedEnvironmentError::from)
     }
 
     /// Detach the environment from the remote repository.

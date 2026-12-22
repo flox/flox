@@ -10,7 +10,7 @@ use itertools::Itertools;
 use tracing::{debug, info_span, instrument};
 
 use super::services::warn_manifest_changes_for_services;
-use super::{EnvironmentSelect, environment_select};
+use super::{EnvironmentSelect, environment_select, prepare_remote_mutation};
 use crate::commands::{
     EnvironmentSelectError,
     NoEnvironmentError,
@@ -27,6 +27,10 @@ use crate::{environment_subcommand_metric, subcommand_metric};
 pub struct Uninstall {
     #[bpaf(external(environment_select), fallback(Default::default()))]
     environment: EnvironmentSelect,
+
+    /// Keep this remote change local until an explicit push
+    #[bpaf(long)]
+    local: bool,
 
     /// The install IDs or package paths of the packages to remove.
     /// Supports output specification: "pkg^out,man" to uninstall specific outputs.
@@ -49,7 +53,9 @@ impl Uninstall {
         );
 
         // Ensure the user is logged in for the following remote operations
-        if let EnvironmentSelect::Remote(_) = self.environment {
+        if !self.local
+            && let EnvironmentSelect::Remote(_) = self.environment
+        {
             ensure_auth(&mut flox).await?;
         };
 
@@ -70,6 +76,7 @@ impl Uninstall {
             )?,
             Err(e) => Err(e)?,
         };
+        prepare_remote_mutation(&mut flox, &mut concrete_environment, self.local).await?;
         environment_subcommand_metric!("uninstall", concrete_environment);
         if let Err(err) = EventsHub::global().record_event(EventKind::CliEnvironmentUninstall(
             CliEnvironmentPayload::new(env_detail_from_concrete(&flox, &concrete_environment)),

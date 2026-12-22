@@ -650,6 +650,45 @@ pub fn format_remote_error(err: &RemoteEnvironmentError) -> String {
     trace!("formatting remote_environment_error: {err:?}");
 
     match err {
+        RemoteEnvironmentError::Pull(env_ref, source) => formatdoc! {"
+            {err}
+            {cause}
+            Retry with 'flox pull -r {env_ref}' or use '--local' to work locally.
+        ", cause = format_error(source)},
+        RemoteEnvironmentError::LocalChanges(env_ref) => formatdoc! {"
+            {err}
+            Review your local work with 'flox list -r {env_ref} --config'.
+            Use '--local' to continue locally or 'flox push -r {env_ref}' to publish a draft.
+        "},
+        RemoteEnvironmentError::SaveManifest(_) => display_chain(err),
+        RemoteEnvironmentError::Mutation {
+            env_ref,
+            manifest,
+            source,
+        } => {
+            let path = shell_escape::unix::escape(manifest.to_string_lossy());
+            let reason = match source.as_ref() {
+                EnvironmentError::ManagedEnvironment(
+                    error @ (ManagedEnvironmentError::PushUnconfirmed(_)
+                    | ManagedEnvironmentError::PushNotSynced(_)),
+                ) => {
+                    return formatdoc! {"
+                    {error}
+                    Saved the proposed manifest to {path}.
+                    Check 'flox list -r {env_ref} --upstream --config' before retrying.
+                "};
+                },
+                EnvironmentError::ManagedEnvironment(ManagedEnvironmentError::Diverged(_)) => {
+                    "The upstream environment changed during this operation.".to_string()
+                },
+                other => format_error(other),
+            };
+            formatdoc! {"
+                {reason}
+                Saved the proposed manifest to {path}.
+                Review the latest changes before retrying with 'flox edit -r {env_ref} -f {path}'.
+            "}
+        },
         RemoteEnvironmentError::OpenManagedEnvironment(err) => formatdoc! {"
             Failed to open cloned remote environment: {err}
 

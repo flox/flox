@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use flox_core::activate::mode::ActivateMode;
@@ -53,6 +54,23 @@ const REMOTE_ENVIRONMENT_BASE_DIR: &str = "remote";
 #[derive(Debug, Error, strum::IntoStaticStr)]
 #[strum(serialize_all = "snake_case", prefix = "remote_environment.")]
 pub enum RemoteEnvironmentError {
+    #[error("Automatic synchronization would overwrite or publish existing local changes.")]
+    LocalChanges(RemoteEnvironmentRef),
+
+    #[error("Could not pull the latest version of '{0}'.")]
+    Pull(RemoteEnvironmentRef, #[source] Box<EnvironmentError>),
+
+    #[error("Could not save a copy of the manifest.")]
+    SaveManifest(#[source] std::io::Error),
+
+    #[error("Could not synchronize the environment.")]
+    Mutation {
+        env_ref: RemoteEnvironmentRef,
+        manifest: PathBuf,
+        #[source]
+        source: Box<EnvironmentError>,
+    },
+
     #[error("open managed environment")]
     OpenManagedEnvironment(#[source] ManagedEnvironmentError),
 
@@ -91,6 +109,8 @@ pub enum RemoteEnvironmentError {
 #[derive(Debug)]
 pub struct RemoteEnvironment {
     inner: ManagedEnvironment,
+    // Fixed before opening an editor or reading the old lockfile.
+    online_base: Option<String>,
     /// Specific generation to use, i.e. from `flox activate`
     /// This doesn't represent the live generation.
     generation: Option<GenerationId>,
@@ -298,7 +318,151 @@ impl RemoteEnvironment {
 
         // Note: Remote environments used to get reset to the latest upstream here.
         // Now they require explicit `pull`s to refresh upstream state.
-        Ok(Self { inner, generation })
+        Ok(Self {
+            inner,
+            generation,
+            online_base: None,
+        })
+    }
+
+    pub fn begin_sync(&mut self, flox: &Flox) -> Result<(), EnvironmentError> {
+        self.inner.guard_generation_immutable()?;
+        match self.pull(flox, false) {
+            Err(EnvironmentError::ManagedEnvironment(
+                ManagedEnvironmentError::CheckoutOutOfSync | ManagedEnvironmentError::Diverged(_),
+            )) => return Err(RemoteEnvironmentError::LocalChanges(self.env_ref()).into()),
+            Err(err) => {
+                return Err(RemoteEnvironmentError::Pull(self.env_ref(), Box::new(err)).into());
+            },
+            Ok(_) => {},
+        }
+        if self.compare_remote()? != BranchOrd::Equal {
+            return Err(RemoteEnvironmentError::LocalChanges(self.env_ref()).into());
+        }
+        self.online_base = Some(self.inner.local_revision()?);
+        Ok(())
+    }
+
+    pub fn is_syncing(&self) -> bool {
+        self.online_base.is_some()
+    }
+
+    fn check_base(&self, flox: &Flox, base: &str) -> Result<(), EnvironmentError> {
+        if self.inner.local_revision()? != base || self.inner.has_local_changes(flox)? {
+            return Err(RemoteEnvironmentError::LocalChanges(self.env_ref()).into());
+        }
+        Ok(())
+    }
+
+    // Keep the cached generation and its render usable until publication succeeds.
+    // Only the temporary branch is discarded on a confirmed rejection.
+    fn mutate<T>(
+        &mut self,
+        flox: &Flox,
+        contents: Option<&str>,
+        apply: impl FnOnce(&mut ManagedEnvironment) -> Result<T, EnvironmentError>,
+    ) -> Result<T, EnvironmentError> {
+        let Some(base) = self.online_base.clone() else {
+            return apply(&mut self.inner);
+        };
+        let mut manifest = contents
+            .map(|text| Self::save_manifest(flox, text))
+            .transpose()
+            .map_err(RemoteEnvironmentError::SaveManifest)?;
+        let dir = tempfile::tempdir_in(&flox.temp_dir)
+            .map_err(RemoteEnvironmentError::CreateTempDotFlox)?;
+        let path = dir.path().join(DOT_FLOX);
+        fs::create_dir(&path).map_err(RemoteEnvironmentError::CreateTempDotFlox)?;
+        write_generation_lock(path.join(GENERATION_LOCK_FILENAME), &GenerationLock {
+            version: flox_core::Version::<1>,
+            rev: base.clone(),
+            local_rev: None,
+        })
+        .map_err(ManagedEnvironmentError::from)?;
+        let mut staged = Self::new_in(flox, dir.path(), self.pointer().clone(), None)?;
+        let result = (|| {
+            if staged.inner.local_revision()? != base {
+                return Err(ManagedEnvironmentError::ChangedDuringPush.into());
+            }
+            let value = apply(&mut staged.inner)?;
+            if staged.inner.local_revision()? == base {
+                return Ok(value);
+            }
+            if manifest.is_none() {
+                let text = fs::read_to_string(staged.manifest_path(flox)?)
+                    .map_err(RemoteEnvironmentError::SaveManifest)?;
+                manifest = Some(
+                    Self::save_manifest(flox, &text)
+                        .map_err(RemoteEnvironmentError::SaveManifest)?,
+                );
+            }
+            self.publish_staged(flox, &base, &mut staged)?;
+            Ok(value)
+        })();
+        if let Err(err) = staged.delete(flox) {
+            tracing::warn!(%err, "Could not remove temporary checkout");
+        }
+        match (result, manifest) {
+            (Err(source), Some(file)) => {
+                let (_, manifest) = file
+                    .keep()
+                    .map_err(|err| RemoteEnvironmentError::SaveManifest(err.error))?;
+                Err(RemoteEnvironmentError::Mutation {
+                    env_ref: self.env_ref(),
+                    manifest,
+                    source: Box::new(source),
+                }
+                .into())
+            },
+            (result, _) => result,
+        }
+    }
+
+    fn publish_staged(
+        &mut self,
+        flox: &Flox,
+        base: &str,
+        staged: &mut Self,
+    ) -> Result<(), EnvironmentError> {
+        self.check_base(flox, base)?;
+        let push = staged.push(flox, false);
+        match &push {
+            Ok(_) if staged.compare_remote()? != BranchOrd::Equal => {
+                return Err(ManagedEnvironmentError::ChangedDuringPush.into());
+            },
+            Ok(_) => {},
+            // Keep the exact candidate locally so a later push can reconcile it.
+            Err(EnvironmentError::ManagedEnvironment(
+                ManagedEnvironmentError::PushUnconfirmed(_)
+                | ManagedEnvironmentError::PushNotSynced(_),
+            )) => {},
+            Err(_) => return push.map(|_| ()),
+        }
+        let revision = staged.inner.local_revision()?;
+        let update = self
+            .check_base(flox, base)
+            .and_then(|()| self.inner.apply_revision(flox, &revision, false));
+        if let Err(err) = update {
+            tracing::warn!(%err, "Could not update cached checkout after push");
+            push?;
+            return Err(ManagedEnvironmentError::PushNotSynced(self.env_ref()).into());
+        }
+        push?;
+        if self.inner.local_revision()? != revision || self.compare_remote()? != BranchOrd::Equal {
+            return Err(ManagedEnvironmentError::PushNotSynced(self.env_ref()).into());
+        }
+        self.online_base = Some(revision);
+        Ok(())
+    }
+
+    fn save_manifest(flox: &Flox, contents: &str) -> std::io::Result<tempfile::NamedTempFile> {
+        fs::create_dir_all(&flox.state_dir)?;
+        let mut file = tempfile::Builder::new()
+            .prefix("manifest-")
+            .suffix(".toml")
+            .tempfile_in(&flox.state_dir)?;
+        file.write_all(contents.as_bytes())?;
+        Ok(file)
     }
 
     pub fn owner(&self) -> &EnvironmentOwner {
@@ -414,9 +578,7 @@ impl Environment for RemoteEnvironment {
         packages: &[PackageToInstall],
         flox: &Flox,
     ) -> Result<InstallationAttempt, EnvironmentError> {
-        let result = self.inner.install(packages, flox)?;
-        // TODO: clean up git branch for temporary environment
-        Ok(result)
+        self.mutate(flox, None, |env| env.install(packages, flox))
     }
 
     /// Uninstall packages from the environment atomically
@@ -425,19 +587,14 @@ impl Environment for RemoteEnvironment {
         specs: Vec<UninstallSpec>,
         flox: &Flox,
     ) -> Result<UninstallationAttempt, EnvironmentError> {
-        let result = self.inner.uninstall(specs, flox)?;
-
-        Ok(result)
+        self.mutate(flox, None, |env| env.uninstall(specs, flox))
     }
 
     /// Atomically edit this environment, ensuring that it still builds
     fn edit(&mut self, flox: &Flox, contents: String) -> Result<EditResult, EnvironmentError> {
-        let result = self.inner.edit(flox, contents)?;
-        if result == EditResult::Unchanged {
-            return Ok(result);
-        }
-
-        Ok(result)
+        self.mutate(flox, Some(&contents), |env| {
+            env.edit(flox, contents.clone())
+        })
     }
 
     fn dry_upgrade(
@@ -454,9 +611,7 @@ impl Environment for RemoteEnvironment {
         flox: &Flox,
         groups_or_iids: &[&str],
     ) -> Result<UpgradeResult, EnvironmentError> {
-        let result = self.inner.upgrade(flox, groups_or_iids)?;
-
-        Ok(result)
+        self.mutate(flox, None, |env| env.upgrade(flox, groups_or_iids))
     }
 
     /// Upgrade environment with latest changes to included environments.
@@ -465,9 +620,7 @@ impl Environment for RemoteEnvironment {
         flox: &Flox,
         to_upgrade: Vec<String>,
     ) -> Result<UpgradeResult, EnvironmentError> {
-        let result = self.inner.include_upgrade(flox, to_upgrade)?;
-
-        Ok(result)
+        self.mutate(flox, None, |env| env.include_upgrade(flox, to_upgrade))
     }
 
     fn rendered_env_links(
@@ -559,8 +712,7 @@ impl GenerationsExt for RemoteEnvironment {
         flox: &Flox,
         generation: GenerationId,
     ) -> Result<(), EnvironmentError> {
-        self.inner.switch_generation(flox, generation)?;
-        Ok(())
+        self.mutate(flox, None, |env| env.switch_generation(flox, generation))
     }
 
     fn remote_lockfile_contents_for_current_generation(&self) -> Result<String, GenerationsError> {

@@ -50,7 +50,7 @@ use shell_gen::ShellWithPath;
 use tracing::{debug, info_span, instrument, span, warn};
 
 use super::services::warn_manifest_changes_for_services;
-use super::{EnvironmentSelect, environment_select};
+use super::{EnvironmentSelect, environment_select, prepare_remote_mutation};
 use crate::commands::{
     ConcreteEnvironment,
     EnvironmentSelectError,
@@ -72,6 +72,10 @@ use crate::{Exit, environment_subcommand_metric, subcommand_metric};
 pub struct Install {
     #[bpaf(external(environment_select), fallback(Default::default()))]
     environment: EnvironmentSelect,
+
+    /// Keep this remote change local until an explicit push
+    #[bpaf(long)]
+    local: bool,
 
     /// Option to specify a package ID
     #[bpaf(external(pkg_with_id_option), many)]
@@ -135,7 +139,9 @@ impl Install {
         );
 
         // Ensure the user is logged in for the following remote operations
-        if let EnvironmentSelect::Remote(_) = self.environment {
+        if !self.local
+            && let EnvironmentSelect::Remote(_) = self.environment
+        {
             ensure_auth(&mut flox).await?;
         }
 
@@ -184,6 +190,7 @@ impl Install {
             Err(EnvironmentSelectError::Anyhow(e)) => Err(e)?,
             Err(e) => Err(e)?,
         };
+        prepare_remote_mutation(&mut flox, &mut concrete_environment, self.local).await?;
         environment_subcommand_metric!("install", concrete_environment);
         if let Err(err) = EventsHub::global().record_event(EventKind::CliEnvironmentInstall(
             CliEnvironmentPayload::new(env_detail_from_concrete(&flox, &concrete_environment)),
@@ -1147,6 +1154,7 @@ mod tests {
 
         let _env = new_path_environment_in(&flox, "version = 1", tempdir.path());
         let install_cmd = Install {
+            local: false,
             environment: EnvironmentSelect::Dir(tempdir.path().to_path_buf()),
             id: vec![],
             packages: vec![pkg_path.to_string()],
@@ -1187,6 +1195,7 @@ mod tests {
         .await;
 
         Install {
+            local: false,
             environment: EnvironmentSelect::Dir(environment.parent_path().unwrap()),
             id: vec![],
             packages: vec!["curl".to_string()],
@@ -1225,6 +1234,7 @@ mod tests {
             catalog_replay_client(GENERATED_DATA.join("resolve/fd_8_3_1_after_hello.yaml")).await;
 
         Install {
+            local: false,
             environment: EnvironmentSelect::Dir(environment.parent_path().unwrap()),
             id: vec![],
             packages: vec!["fd@8.3.1".to_string()],
