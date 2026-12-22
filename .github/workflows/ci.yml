@@ -735,7 +735,10 @@ jobs:
 
   trigger-flox-installers-workflow:
     name: "Build installers"
-    if: ${{ (github.base_ref == 'refs/heads/main' || github.ref == 'refs/heads/main') && github.event_name == 'push' }}
+    # `scope` is skipped on push and the implicit `success()` counts every
+    # upstream job, not just `needs`, so without `!cancelled()` this job
+    # would be skipped on every push to main.
+    if: ${{ !cancelled() && needs.nix-build.result == 'success' && (github.base_ref == 'refs/heads/main' || github.ref == 'refs/heads/main') && github.event_name == 'push' }}
     runs-on: "blacksmith-2vcpu-ubuntu-2404"
     timeout-minutes: 120
 
