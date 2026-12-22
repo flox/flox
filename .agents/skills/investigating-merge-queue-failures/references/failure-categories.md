@@ -205,8 +205,10 @@ reach for "maybe the suite got too big" — check the healthy wall time and the
 ratio will be obvious.
 
 **Action:** treat as builder capacity. Worth recording which builder it landed
-on, as with 3d. The Linux `bats (…)` legs run on Blacksmith runners, not the
-builders, so a slow Linux leg points at the runner instead.
+on, as with 3d. The Linux `bats (…)` legs and
+`bats (aarch64-darwin, !containerize)` run on Blacksmith runners, not the
+builders, so a slow one points at the runner instead. Only `bats (aarch64-darwin, containerize)`
+still runs on the builders.
 
 ## 3c. Tailscale setup failure
 

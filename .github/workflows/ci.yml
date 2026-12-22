@@ -806,8 +806,11 @@ jobs:
   nix-build-bats-tests:
     name: "bats"
     # Linux tests run on the runner itself, with /nix on a sticky disk.
-    # Darwin tests still run on the Tailscale remote builders, driven from
-    # a small Linux runner.
+    # The darwin !containerize tests run on a macOS runner, with no sticky
+    # disk: Blacksmith has none for macOS, so the test closure comes from
+    # the cache on every run. The darwin containerize tests still run on the
+    # Tailscale remote builders, driven from a small Linux runner, because
+    # they need a container runtime the macOS runner doesn't have.
     runs-on: ${{ matrix.runner || 'blacksmith-2vcpu-ubuntu-2404' }}
     timeout-minutes: 90
 
@@ -825,7 +828,8 @@ jobs:
     #
     # On push to main only the Linux legs do work: they save the sticky
     # disks (only main may, see "Mount Nix store"). The darwin legs were
-    # already tested in the merge queue and skip their steps there.
+    # already tested in the merge queue and skip their steps there; the
+    # macOS one has no disk to save.
     if: ${{ !cancelled() && needs.nix-build.result == 'success' }}
 
     strategy:
@@ -846,13 +850,17 @@ jobs:
           - system: "aarch64-linux"
             runner: "blacksmith-16vcpu-ubuntu-2404-arm"
             local: true
+          - system: "aarch64-darwin"
+            test-tags: "!containerize"
+            runner: "blacksmith-12vcpu-macos-26"
+            local: true
 
     steps:
       - name: "Checkout"
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
 
       - name: "Create Nix store mount point"
-        if: ${{ matrix.local && needs.scope.outputs.heavy != 'false' }}
+        if: ${{ matrix.local && runner.os == 'Linux' && needs.scope.outputs.heavy != 'false' }}
         run: |
           sudo mkdir -p /nix/store
           sudo chmod -R 777 /nix
@@ -861,7 +869,7 @@ jobs:
       # container images the other tests never need. Not mounted on
       # light-scope runs, which run no tests and would only re-save it.
       - name: "Mount Nix store"
-        if: ${{ matrix.local && needs.scope.outputs.heavy != 'false' }}
+        if: ${{ matrix.local && runner.os == 'Linux' && needs.scope.outputs.heavy != 'false' }}
         uses: useblacksmith/stickydisk@74f3f01ab1392726dd6ee06904f0452b0ec1e151 # v1
         with:
           key: "${{ github.repository }}-nix-${{ github.job }}-${{ runner.arch }}-${{ matrix.test-tags == 'containerize' && 'containerize' || 'cli' }}"
@@ -872,7 +880,7 @@ jobs:
 
       # Only where the snapshot is saved, see above.
       - name: "Verify Nix store"
-        if: ${{ matrix.local && github.ref == 'refs/heads/main' && needs.scope.outputs.heavy != 'false' }}
+        if: ${{ matrix.local && runner.os == 'Linux' && github.ref == 'refs/heads/main' && needs.scope.outputs.heavy != 'false' }}
         run: ".github/scripts/verify-nix-store.sh"
 
       - name: "Setup upterm session"
@@ -884,7 +892,7 @@ jobs:
           wait-timeout-minutes: 15
 
       - name: "Setup"
-        if: ${{ needs.scope.outputs.heavy != 'false' && (matrix.local || github.event_name != 'push') }}
+        if: ${{ needs.scope.outputs.heavy != 'false' && ((matrix.local && runner.os == 'Linux') || github.event_name != 'push') }}
         uses: "./.github/actions/common-setup"
         with:
           GITHUB_ACCESS_TOKEN: "${{ secrets.MANAGED_FLOXBOT_GITHUB_ACCESS_TOKEN_REPO_SCOPE }}"
@@ -909,7 +917,7 @@ jobs:
       # runner user needs subordinate ID ranges, and 24.04's AppArmor
       # blocks unprivileged user namespaces by default.
       - name: "Prepare rootless podman"
-        if: ${{ matrix.local && needs.scope.outputs.heavy != 'false' }}
+        if: ${{ matrix.local && runner.os == 'Linux' && needs.scope.outputs.heavy != 'false' }}
         run: |
           command -v newuidmap || { sudo apt-get update && sudo apt-get install -y uidmap; }
           user="$(id -un)"
@@ -940,7 +948,7 @@ jobs:
 
       - name: "Run Bats Tests (./#flox-cli-tests)"
         timeout-minutes: 30
-        if: ${{ needs.scope.outputs.heavy != 'false' && (matrix.local || github.event_name != 'push') }}
+        if: ${{ needs.scope.outputs.heavy != 'false' && ((matrix.local && runner.os == 'Linux') || github.event_name != 'push') }}
         env:
           MATRIX_SYSTEM: ${{ matrix.system }}
           MATRIX_TEST_TAGS: ${{ matrix.test-tags }}
@@ -948,12 +956,12 @@ jobs:
           __ETC_PROFILE_NIX_SOURCED: "${{ matrix.local && '1' || '' }}"
           # NixOS sets this system-wide, so the shell-state tests expect it
           # before activation. Ubuntu doesn't; point it at Ubuntu's own.
-          LOCALE_ARCHIVE: "${{ matrix.local && '/usr/lib/locale/locale-archive' || '' }}"
+          LOCALE_ARCHIVE: "${{ matrix.local && runner.os == 'Linux' && '/usr/lib/locale/locale-archive' || '' }}"
         run: |
           if [ "${{ matrix.local }}" = true ]; then
             # The runner is ours alone, unlike the shared builders, so use
             # every CPU instead of the default 4 parallel tests.
-            FLOX_TEST_JOBS="$(nproc)" ./.github/scripts/local-execute-integration-tests.sh
+            FLOX_TEST_JOBS="$(getconf _NPROCESSORS_ONLN)" ./.github/scripts/local-execute-integration-tests.sh
           else
             ./.github/scripts/remote-execute-integration-tests.sh
           fi
@@ -972,7 +980,7 @@ jobs:
       # nix-daemon and whatever the tests left running from /nix (services,
       # sleeps, podman), which otherwise keeps the mount busy.
       - name: "Release /nix for sticky disk commit"
-        if: ${{ always() && matrix.local && needs.scope.outputs.heavy != 'false' }}
+        if: ${{ always() && matrix.local && runner.os == 'Linux' && needs.scope.outputs.heavy != 'false' }}
         run: |
           if [ "${{ github.ref == 'refs/heads/main' }}" = true ]; then
             read -r size used < <(df -B1 --output=size,used /nix | tail -1)
