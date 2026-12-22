@@ -60,9 +60,9 @@ there are local changes not reflected in the remote environment.
 
 When using the `--reference` flag, commands will operate on a
 copy of the environment stored in Flox's cache directory.
-Any changes made to an environment using the `--reference` flag,
-affect only the local copy and must be explicitly updated on FloxHub
-using [`flox-push(1)`](./flox-push.md).
+When [`remote_sync`](./flox-config.md) is enabled, remote changes pull first
+and publish automatically. With synchronization off or when editing with
+`--local`, use [`flox-push(1)`](./flox-push.md) to publish your changes.
 
 `flox pull --reference <owner>/<name>` will create such a local copy for the
 specified environment, or update an existing copy.

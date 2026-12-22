@@ -12,7 +12,7 @@ flox-generations-switch - switch to the provided generation
 # SYNOPSIS
 
 ```text
-flox [<general-options>] generations switch
+flox [<general-options>] generations switch [--local]
      [-d=<path> | -r=<owner/name>]
      <generation>
 ```
@@ -40,6 +40,7 @@ see the relationships between generations.
 # OPTIONS
 
 ```{.include}
+./include/remote-sync-option.md
 ./include/environment-options.md
 ./include/general-options.md
 ```

@@ -211,10 +211,22 @@ flox config --set 'trusted_environments."owner/name"' trust
     Values can be `"trust"` or `"deny"`
 
 `remote_sync`
-:   Require FloxHub to validate every target system before publishing an
-    environment. Only enable this on deployments with preflight support.
-    The deployment can set the default at build time. Standard builds
-    leave it off. Set `FLOX_REMOTE_SYNC=true` to enable it for one command.
+:   Automatically pull and publish changes to remote environments.
+    Standard builds leave this off. A build with a private FloxHub URL
+    compiled in enables it at that hub by default. Deployments can override
+    the build default with the `defaultRemoteSync` package option.
+    A configuration value or `FLOX_REMOTE_SYNC` overrides the build default.
+
+    When enabled, remote edits start from the latest upstream generation.
+    Publication requires a local build and successful validation of every
+    target system by FloxHub. This also applies to explicit pushes.
+    Deployments without the validation endpoint should set this to `false`.
+
+    Use `--local` on a single command to test a change before publishing.
+    For example, run `flox install -r owner/name --local hello`, then
+    `flox activate -r owner/name` to test the draft. Publish it with
+    `flox push -r owner/name`. Automatic edits stop if they would overwrite
+    local work or publish an existing draft.
 
 `upgrade_notifications`
 :   Print notification if upgrades are available on `flox activate`.

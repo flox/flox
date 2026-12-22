@@ -7,7 +7,7 @@ use anyhow::Result;
 use flox_core::activate::context::AutoActivateFishMode;
 use flox_core::data::environment_ref::RemoteEnvironmentRef;
 use flox_core::features::Features;
-use flox_core::floxhub::Floxhub;
+use flox_core::floxhub::{DEFAULT_FLOXHUB_URL, Floxhub};
 use floxhub_client::CatalogFlakeFetcher;
 use glob::{MatchOptions, Pattern};
 use serde::{Deserialize, Deserializer, Serialize, de};
@@ -387,8 +387,25 @@ impl Display for InstallerChannel {
 
 impl Config {
     pub fn remote_sync(&self, floxhub: &Floxhub) -> bool {
+        let build_default = match option_env!("FLOX_DEFAULT_REMOTE_SYNC") {
+            None => None,
+            Some("true") => Some(true),
+            Some("false") => Some(false),
+            Some(value) => panic!("invalid FLOX_DEFAULT_REMOTE_SYNC: {value}"),
+        };
+        self.resolve_remote_sync(floxhub, &DEFAULT_FLOXHUB_URL, build_default)
+    }
+
+    fn resolve_remote_sync(
+        &self,
+        floxhub: &Floxhub,
+        built_in: &Url,
+        build_default: Option<bool>,
+    ) -> bool {
+        // A build that ships its own hub defaults to online edits at that hub.
+        // Pointing a standard binary at a different URL must not enable publication.
         self.flox.remote_sync.unwrap_or_else(|| {
-            !floxhub.is_hosted() && matches!(option_env!("FLOX_DEFAULT_REMOTE_SYNC"), Some("true"))
+            !floxhub.is_hosted() && build_default.unwrap_or_else(|| floxhub.base_url() == built_in)
         })
     }
 
@@ -462,6 +479,25 @@ mod tests {
             let serialized = serde_json::to_string(&channel).unwrap();
             prop_assert_eq!(display_quoted, serialized);
         }
+    }
+
+    #[test]
+    fn remote_sync_defaults_to_the_bundled_private_hub() {
+        let hosted = Floxhub::new("https://hub.flox.dev".parse().unwrap(), None, None).unwrap();
+        let private =
+            Floxhub::new("https://hub.example.internal".parse().unwrap(), None, None).unwrap();
+        let mut config = Config::default();
+        assert!(!config.resolve_remote_sync(&hosted, hosted.base_url(), None));
+        assert!(!config.resolve_remote_sync(&hosted, private.base_url(), Some(true)));
+        assert!(!config.resolve_remote_sync(&private, hosted.base_url(), None));
+        assert!(config.resolve_remote_sync(&private, private.base_url(), None));
+        assert!(!config.resolve_remote_sync(&private, private.base_url(), Some(false)));
+        assert!(config.resolve_remote_sync(&private, hosted.base_url(), Some(true)));
+
+        config.flox.remote_sync = Some(false);
+        assert!(!config.resolve_remote_sync(&private, private.base_url(), Some(true)));
+        config.flox.remote_sync = Some(true);
+        assert!(config.resolve_remote_sync(&private, private.base_url(), Some(false)));
     }
 
     /// An explicit mode wins everywhere, the hosted FloxHub is token-only,

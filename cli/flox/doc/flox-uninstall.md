@@ -13,7 +13,7 @@ flox-uninstall - remove packages from an environment
 # SYNOPSIS
 
 ```text
-flox [<general options>] (uninstall|rm)
+flox [<general options>] (uninstall|rm) [--local]
      [-d=<path> | -r=<owner/name>]
      <packages>
 ```
@@ -46,6 +46,7 @@ or still has packages from an included environment.
 
 
 ```{.include}
+./include/remote-sync-option.md
 ./include/environment-options.md
 ./include/general-options.md
 ```

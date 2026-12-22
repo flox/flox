@@ -13,7 +13,7 @@ included environments
 # SYNOPSIS
 
 ```text
-flox [<general-options>] include upgrade
+flox [<general-options>] include upgrade [--local]
      [-d=<path> | -r=<owner/name>]
      [<included environment>]...
 ```
@@ -37,6 +37,7 @@ fetched for all included environments.
 :   Name of included environment to check for changes
 
 ```{.include}
+./include/remote-sync-option.md
 ./include/environment-options.md
 ./include/general-options.md
 ```

@@ -48,9 +48,18 @@ and [`flox-uninstall(1)`](./flox-uninstall.md) for editing the environment.
 
 When using the `--reference` flag, commands will operate on a
 **central persistent local copy** of the environment.
-Any changes made to an environment using the `--reference` flag,
-affect only the local copy and must be explicitly updated on FloxHub
-using `flox push --reference`
+Changes stay local until you run `flox push --reference <owner>/<name>`
+unless [`remote_sync`](./flox-config.md) is enabled.
+
+With automatic synchronization, changes are validated locally and on
+FloxHub before publication. Use `--local` when editing to defer publication.
+A successful automatic update confirms that FloxHub accepted the local
+revision. Distribution to other machines can take longer.
+
+If FloxHub refuses an automatic push, the cached generation stays in place.
+Review the saved manifest and any upstream changes before using the
+printed retry command. If the outcome is uncertain, check the upstream
+manifest with `flox list -r <owner>/<name> --upstream --config` first.
 
 ## Conflict resolution
 

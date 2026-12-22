@@ -22,7 +22,9 @@
   # ("token" or "kerberos"). Kerberos-authenticated on-premise deployments
   # build with "kerberos"; the hosted FloxHub always uses Auth0 regardless.
   defaultAuthnMode ? null,
-  defaultRemoteSync ? false,
+  # Override automatic publication for private hubs. By default it is enabled
+  # only for a private hub compiled into the CLI.
+  defaultRemoteSync ? null,
 }:
 let
   FLOX_VERSION = lib.fileContents "${flox-src}/VERSION";
@@ -67,7 +69,6 @@ let
       NIXPKGS_CACERT_BUNDLE_CRT = cacert.outPath + "/etc/ssl/certs/ca-bundle.crt";
 
       # Reexport of the platform flox is being built for
-      FLOX_DEFAULT_REMOTE_SYNC = lib.boolToString defaultRemoteSync;
       NIX_TARGET_SYSTEM = stdenv.targetPlatform.system;
     }
     // lib.optionalAttrs stdenv.hostPlatform.isDarwin {
@@ -75,6 +76,9 @@ let
     }
     // lib.optionalAttrs stdenv.hostPlatform.isLinux {
       LOCALE_ARCHIVE = "${glibcLocalesUtf8}/lib/locale/locale-archive";
+    }
+    // lib.optionalAttrs (defaultRemoteSync != null) {
+      FLOX_DEFAULT_REMOTE_SYNC = lib.boolToString defaultRemoteSync;
     }
     // lib.optionalAttrs (defaultAuthnMode != null) {
       FLOX_DEFAULT_AUTHN_MODE = defaultAuthnMode;

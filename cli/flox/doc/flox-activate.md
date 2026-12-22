@@ -36,6 +36,9 @@ Configures a shell with everything defined by the environment:
 * Runs hooks.
 * Starts services (if `--start-services` is specified).
 
+When a local render is available, `flox activate -r <owner>/<name>` uses it
+without waiting for a pull or server validation. This includes local drafts.
+
 Activating an environment from its cached lockfile does not require a FloxHub
 account. Activating a private remote environment (`-r`) requires login; see
 [`flox-auth(1)`](./flox-auth.md).

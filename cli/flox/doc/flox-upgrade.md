@@ -13,7 +13,7 @@ flox-upgrade - upgrade packages in an environment
 # SYNOPSIS
 
 ```text
-flox [<general-options>] upgrade
+flox [<general-options>] upgrade [--local]
      [-d=<path> | -r=<owner>/<name>]
      [--dry-run]
      [<package or pkg-group>]...
@@ -59,6 +59,7 @@ See [`manifest.toml(5)`](./manifest.toml.md) for more on using pkg-groups.
 :   Install ID or pkg-group to upgrade.
 
 ```{.include}
+./include/remote-sync-option.md
 ./include/environment-options.md
 ./include/general-options.md
 ```

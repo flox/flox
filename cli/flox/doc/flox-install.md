@@ -13,7 +13,7 @@ flox-install - install packages to an environment
 # SYNOPSIS
 
 ```text
-flox [<general options>] install
+flox [<general options>] install [--local]
      [-i <id>] <package>[@<version>]
      [-i <id>] <package>[^<outputs>]
      [[-i <id>] <package>] ...
@@ -94,6 +94,7 @@ reference.
 
 
 ```{.include}
+./include/remote-sync-option.md
 ./include/environment-options.md
 ./include/general-options.md
 ```

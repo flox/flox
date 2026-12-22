@@ -12,7 +12,7 @@ flox-generations-rollback - switch to the previous live generation
 # SYNOPSIS
 
 ```text
-flox [<general-options>] generations rollback
+flox [<general-options>] generations rollback [--local]
      [-d=<path> | -r=<owner/name>]
 ```
 
@@ -40,6 +40,7 @@ see the relationships between generations.
 # OPTIONS
 
 ```{.include}
+./include/remote-sync-option.md
 ./include/environment-options.md
 ./include/general-options.md
 ```
