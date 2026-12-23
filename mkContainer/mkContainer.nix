@@ -42,6 +42,7 @@ let
     match
     ;
   inherit (pkgs.lib)
+    escapeShellArgs
     optionalAttrs
     optionals
     optionalString
@@ -135,6 +136,8 @@ let
       flox_active_environments = "[]";
     };
     project_ctx = null;
+    # The prompt hook calls the flox CLI, which is not in the image.
+    disable_hook = true;
   };
 
   activateCtxJson = builtins.toJSON activateCtx;
@@ -142,6 +145,33 @@ let
     name = "activations-context";
     text = activateCtxJson;
   };
+
+  activateCommand = activateData: [
+    "${environment}/libexec/flox-activations"
+    "activate"
+    "--activate-data"
+    "${activateData}"
+  ];
+
+  inPlaceActivateCtxStorePath = pkgs.writeTextFile {
+    name = "activations-context-in-place";
+    text = builtins.toJSON (
+      activateCtx
+      // {
+        invocation_type = "inplace";
+      }
+    );
+  };
+
+  # For activating the environment when the entrypoint has been overridden.
+  # With arguments or a terminal it behaves like the entrypoint,
+  # otherwise it prints activation commands, like `flox activate` does.
+  activateScript = containerPkgs.writeShellScript "activate" ''
+    if [[ $# -eq 0 && ! -t 1 ]]; then
+      exec ${escapeShellArgs (activateCommand inPlaceActivateCtxStorePath)}
+    fi
+    exec ${escapeShellArgs (activateCommand activateCtxStorePath)} "$@"
+  '';
 
   buildLayeredImageArgs =
     optionalAttrs (isNixStoreUserOwned) {
@@ -180,6 +210,9 @@ let
         mkdir -m 1770 run
         mkdir -p -m 1770 run/flox
 
+        # Replaces the link to the environment's internal activate script.
+        ln -sfn ${activateScript} activate
+
         # Container runtimes read these files before entering the container.
         # Absolute store symlinks can escape their rootfs-scoped lookup. Copy
         # the generated records, replacing links rather than writing through
@@ -215,12 +248,7 @@ let
         #   podman run -i [SIC]
         #     -> launches crippled interactive shell with no controlling
         #        terminal .. kinda useless
-        Entrypoint = [
-          "${environment}/libexec/flox-activations"
-          "activate"
-          "--activate-data"
-          "${activateCtxStorePath}"
-        ];
+        Entrypoint = activateCommand activateCtxStorePath;
       };
 
       passthru = {
