@@ -129,8 +129,11 @@ Repeated invocations of the same package skip the download step.
     name (see "Specifying the Package").
     Accepts plain package names (e.g. `curl`, `ripgrep`) and custom
     catalog packages (e.g. `mycatalog/vim`).
-    Version constraints (`@`) and output selectors (`^`) are not
-    supported in this release.
+    Append `@<version>` to pin a version, for example
+    `curl@8.4.0` or `curl@^8`.
+    The constraint forms are the same as for `flox install`; see
+    [`flox-install(1)`](./flox-install.md).
+    Output selectors (`^`) are not supported in this release.
 
 `--reselect`
 :   Forget the saved package preference for `<command>`, resolve it again
@@ -180,12 +183,17 @@ $ flox run -p hello -- hello --help
 $ flox run -p hello -- hello --version
 ```
 
+Run a specific version of a package:
+
+```bash
+$ flox run -p curl@8.4.0 -- curl --version
+```
+
 # LIMITATIONS
 
 The following features are not yet supported and will be available
 in a future release:
 
-- Version constraints: `flox run -p curl@8.0 -- curl …`
 - Output selectors: `flox run -p foo^dev …`
 
 ## Binary cache requirement

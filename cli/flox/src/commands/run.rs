@@ -115,11 +115,11 @@ pub enum RunError {
     )]
     InvalidPackageSpec(String, #[source] RawManifestError),
 
-    /// Package spec uses unsupported syntax (`@`, `^`).
+    /// Package spec uses an output selector (`^`).
     #[error(
         "Unsupported package '{0}'.\n\
-         'flox run' accepts a plain package name or custom catalog package; \
-         version constraints ('@') and output selectors ('^') are not supported."
+         'flox run' accepts a package name, optionally with a version ('curl@8.4.0'); \
+         output selectors ('^') are not supported."
     )]
     UnsupportedPackageSpec(String),
 
@@ -259,7 +259,8 @@ pub enum ParsedArgs {
 /// Validated arguments produced by the POSIX state machine.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunArgs {
-    /// Package spec from `-p`/`--package` (plain form only).
+    /// Package spec from `-p`/`--package`: an attr-path or custom catalog
+    /// package, optionally followed by `@<version>`.
     ///
     /// `None` when no `-p` was given. Parsing accepts that; [`exec_run`]
     /// rejects it, because it is the only consumer that needs a package.
@@ -527,11 +528,23 @@ pub fn parse_run_args(args: Vec<OsString>) -> Result<ParsedArgs, RunError> {
 
 /// Reject package specs that use unsupported syntax.
 ///
-/// Accepts a plain attr-path (`cowsay`, `python3Packages.requests`) or a
-/// custom catalog package (`mycatalog/vim`). Version constraints (`@`) and
-/// output selectors (`^`) are not supported.
+/// Accepts an attr-path (`cowsay`, `python3Packages.requests`) or a custom
+/// catalog package (`mycatalog/vim`), optionally with a version constraint
+/// (`curl@8.4.0`, `curl@^8`). Output selectors (`^`) are not supported.
+///
+/// `CatalogPackage::from_str` folds everything after `@` into the version, so
+/// `curl@8.4.0^bin` parses as version `8.4.0^bin` with no outputs. A range's
+/// caret only starts a comparator (after start, whitespace, `|` or `,`), so a
+/// caret right after an alphanumeric or `.` is an output selector and is
+/// rejected here rather than sent to the resolver as an unmatchable version.
 pub fn validate_plain_package(pkg: &CatalogPackage, raw: &str) -> Result<(), RunError> {
-    if pkg.version.is_some() || pkg.outputs.is_some() {
+    let version_has_outputs = pkg.version.as_deref().is_some_and(|version| {
+        version
+            .as_bytes()
+            .windows(2)
+            .any(|w| w[1] == b'^' && (w[0].is_ascii_alphanumeric() || w[0] == b'.'))
+    });
+    if pkg.outputs.is_some() || version_has_outputs {
         return Err(RunError::UnsupportedPackageSpec(raw.to_string()));
     }
     Ok(())
@@ -1265,7 +1278,8 @@ pub fn print_help() {
 
         Options:
           -p, --package <PACKAGE>   Package that provides the command (optional;
-                                    looked up from the Flox Catalog when omitted)
+                                    looked up from the Flox Catalog when omitted).
+                                    Append @<version> to pin a version
               --reselect            Forget the saved package preference for the
                                     command, choose again, and run it
           -h, --help                Print this help
@@ -1280,9 +1294,10 @@ pub fn print_help() {
           flox run -p binutils -- readelf -a /bin/ls
           flox run -p hello -- hello --help
           flox run -p hello -- hello --version
+          flox run -p curl@8.4.0 -- curl --version
 
         Limitations:
-          Version constraints (@) and output selectors (^) are not supported.
+          Output selectors (^) are not supported.
 
         Caching:
           Downloaded store paths are registered as GC roots under
@@ -1694,12 +1709,25 @@ mod tests {
     }
 
     #[test]
-    fn validate_plain_package_rejects_version() {
-        let pkg: CatalogPackage = "curl@8.0".parse().unwrap();
-        assert!(matches!(
-            validate_plain_package(&pkg, "curl@8.0"),
-            Err(RunError::UnsupportedPackageSpec(_))
-        ));
+    fn validate_plain_package_accepts_version() {
+        for spec in ["curl@8.0", "curl@^8", "curl@>=1,^2", "curl@^1 || ^2"] {
+            let pkg: CatalogPackage = spec.parse().unwrap();
+            assert!(validate_plain_package(&pkg, spec).is_ok(), "{spec}");
+        }
+    }
+
+    #[test]
+    fn validate_plain_package_rejects_version_with_outputs() {
+        for spec in ["curl@8.4.0^bin", "curl@8.x^out"] {
+            let pkg: CatalogPackage = spec.parse().unwrap();
+            assert!(
+                matches!(
+                    validate_plain_package(&pkg, spec),
+                    Err(RunError::UnsupportedPackageSpec(_))
+                ),
+                "{spec}"
+            );
+        }
     }
 
     #[test]
