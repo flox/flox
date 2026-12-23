@@ -124,6 +124,10 @@ pub struct FloxConfig {
     #[serde(default)]
     pub trusted_environments: HashMap<RemoteEnvironmentRef, EnvironmentTrust>,
 
+    /// Pull and push changes to remote environments automatically.
+    #[serde(default)]
+    pub remote_sync: bool,
+
     /// The URL of the FloxHub instance to use
     pub floxhub_url: Option<Url>,
 

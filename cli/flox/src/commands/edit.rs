@@ -35,6 +35,7 @@ use super::{
     UninitializedEnvironment,
     activated_environments,
     environment_select,
+    remote_sync,
 };
 use crate::commands::{EnvironmentSelectError, SHELL_COMPLETION_FILE, ensure_auth};
 use crate::utils::dialog::{Confirm, Dialog};
@@ -49,6 +50,10 @@ use crate::{environment_subcommand_metric, subcommand_metric};
 pub struct Edit {
     #[bpaf(external(environment_select), fallback(Default::default()))]
     environment: EnvironmentSelect,
+
+    /// Keep this remote change local until 'flox push'.
+    #[bpaf(long)]
+    local: bool,
 
     #[bpaf(external(edit_action), fallback(EditAction::EditManifest{file: None}))]
     action: EditAction,
@@ -83,6 +88,7 @@ pub enum EditAction {
 impl Edit {
     #[instrument(name = "edit", skip_all)]
     pub async fn handle(self, mut flox: Flox) -> Result<()> {
+        flox.remote_sync &= !self.local;
         // Record subcommand metric prior to environment_subcommand_metric below
         // in case we error before then
         subcommand_metric!("edit");
@@ -223,14 +229,18 @@ impl Edit {
             bail!(ManagedEnvironmentError::CheckoutOutOfSync)
         };
 
+        let change = remote_sync::prepare(flox, environment)?;
         let active_environment = UninitializedEnvironment::from_concrete_environment(environment);
 
-        let result = match contents {
+        let (result, edited) = match contents {
             // If provided with the contents of a manifest file, either via a path to a file or via
             // contents piped to stdin, use those contents to try building the environment.
-            Some(new_manifest) => environment
-                .edit(flox, new_manifest)
-                .map_err(|err| add_package_suggestions(flox, err))?,
+            Some(new_manifest) => (
+                environment
+                    .edit(flox, new_manifest.clone())
+                    .map_err(|err| add_package_suggestions(flox, err))?,
+                new_manifest,
+            ),
             // If not provided with new manifest contents, let the user edit the file directly
             // via $EDITOR or $VISUAL (as long as `flox edit` was invoked interactively).
             None => Self::interactive_edit(flox, environment).await?,
@@ -254,6 +264,7 @@ impl Edit {
                 former_default_systems_removed,
                 ..
             } => {
+                remote_sync::publish(flox, environment, change, Some(&edited))?;
                 if let Some((from, to)) = schema_bumped {
                     let declared = from.toml_declaration();
                     if from.upgrade_may_change_outputs() {
@@ -324,7 +335,7 @@ impl Edit {
     async fn interactive_edit(
         flox: &Flox,
         environment: &mut dyn Environment,
-    ) -> Result<EditResult> {
+    ) -> Result<(EditResult, String)> {
         if !Dialog::can_prompt() {
             bail!("Can't edit interactively in non-interactive context")
         }
@@ -363,7 +374,7 @@ impl Edit {
                 .edit(flox, new_manifest.clone())
                 .map_err(|err| add_package_suggestions(flox, err));
             match Self::make_interactively_recoverable(result)? {
-                Ok(result) => return Ok(result),
+                Ok(result) => return Ok((result, new_manifest)),
 
                 // for recoverable errors, prompt the user to continue editing
                 Err(e) => {
@@ -989,6 +1000,7 @@ mod tests {
         fs::write(&composer_new_manifest_path, composer_manifest_contents).unwrap();
 
         Edit {
+            local: false,
             environment: EnvironmentSelect::Dir(composer.parent_path().unwrap()),
             action: EditAction::EditManifest {
                 file: Some(composer_new_manifest_path),
@@ -1042,6 +1054,7 @@ mod tests {
         fs::write(&composer_new_manifest_path, composer_new_manifest).unwrap();
 
         Edit {
+            local: false,
             environment: EnvironmentSelect::Dir(composer.parent_path().unwrap()),
             action: EditAction::EditManifest {
                 file: Some(composer_new_manifest_path),

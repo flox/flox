@@ -630,6 +630,35 @@ impl GitCommandProvider {
         Ok(())
     }
 
+    pub(crate) fn is_direct_child(
+        &self,
+        commit: &str,
+        parent: &str,
+    ) -> Result<bool, GitCommandError> {
+        let parents =
+            Self::run_command(
+                self.new_command()
+                    .args(["show", "-s", "--format=%P", commit]),
+            )?;
+        Ok(parents.to_string_lossy().trim() == parent)
+    }
+
+    /// Move a local branch only if it still points at the expected revision.
+    pub(crate) fn restore_branch(
+        &self,
+        name: &str,
+        before: &str,
+        attempted: &str,
+    ) -> Result<(), GitCommandError> {
+        Self::run_command(self.new_command().args([
+            "update-ref",
+            &format!("refs/heads/{name}"),
+            before,
+            attempted,
+        ]))?;
+        Ok(())
+    }
+
     /// Reset branch to rev or create it if it does not exist
     pub fn reset_branch(&self, name: &str, rev: &str) -> Result<(), GitCommandError> {
         GitCommandProvider::run_command(
@@ -832,7 +861,8 @@ impl GitCommandProvider {
                 return Err(GitRemoteCommandError::AccessDenied);
             },
             Err(ref err @ GitCommandError::BadExit(_, ref stdout, _))
-                if PushFlag::from_stdout(stdout) == Ok(PushFlag::Rejected) =>
+                if PushFlag::from_stdout(stdout) == Ok(PushFlag::Rejected)
+                    && stdout.contains("[rejected]") =>
             {
                 debug!("Branches diverged: {err}");
                 return Err(GitRemoteCommandError::Diverged);

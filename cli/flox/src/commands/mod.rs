@@ -25,6 +25,7 @@ mod publish;
 mod publish_credentials;
 mod pull;
 mod push;
+mod remote_sync;
 mod run;
 mod search;
 mod send_telemetry;
@@ -495,6 +496,7 @@ impl FloxArgs {
             auth_context: credential,
             floxhub,
             floxhub_client,
+            remote_sync: config.flox.remote_sync,
             installable_locker: Default::default(),
             #[allow(deprecated, reason = "This should be the only internal use")]
             features: {

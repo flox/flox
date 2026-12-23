@@ -637,3 +637,176 @@ EOF
   "$FLOX_BIN" push -r owner/test
   git -C "$FLOXHUB_FLOXMETA_DIR" show test:2/env/manifest.toml | grep '# draft'
 }
+
+@test "remote sync leaves local drafts alone until explicit push" {
+  make_empty_remote_env
+  export FLOX_REMOTE_SYNC=true
+  local original
+  original=$(git -C "$FLOXHUB_FLOXMETA_DIR" rev-parse test)
+  printf 'version = 1\n# draft\n' | "$FLOX_BIN" edit --local -r owner/test -f -
+  run "$FLOX_BIN" edit -r owner/test -f - <<<"version = 1"
+  assert_failure
+  assert_output --partial "Unpublished changes"
+  assert_equal "$(git -C "$FLOXHUB_FLOXMETA_DIR" rev-parse test)" "$original"
+  "$FLOX_BIN" push -r owner/test
+  git -C "$FLOXHUB_FLOXMETA_DIR" show test:2/env/manifest.toml | grep draft
+}
+
+@test "remote sync saves a refused interactive edit for retry" {
+  make_empty_remote_env
+  export FLOX_REMOTE_SYNC=true
+  reject_updates
+  export EDITOR="$PWD/editor"
+  export VISUAL="$EDITOR"
+  printf 'version = 1\n\n# exact edit\n# another line\n' >proposal.toml
+  cat >editor <<'EOF'
+#!/usr/bin/env bash
+cp proposal.toml "$1"
+EOF
+  chmod +x editor
+  require_expect
+  run expect -c '
+    set timeout 30
+    spawn $env(FLOX_BIN) edit -r owner/test
+    expect eof
+    exit [lindex [wait] 3]
+  '
+  assert_failure
+  assert_output --partial "aarch64-linux: cannot build package"
+  assert_output --partial "flox edit -r owner/test -f"
+  local saved
+  saved=$(find "$FLOX_CACHE_DIR" -maxdepth 1 -name 'manifest-*.toml')
+  cmp proposal.toml "$saved"
+  assert_output --partial "$saved"
+  chmod -x "$FLOXHUB_FLOXMETA_DIR/hooks/pre-receive"
+  "$FLOX_BIN" edit -r owner/test -f "$saved"
+  git -C "$FLOXHUB_FLOXMETA_DIR" show test:2/env/manifest.toml | grep 'exact edit'
+}
+
+@test "remote sync retries a refused install and publishes upgrade and uninstall" {
+  make_empty_remote_env
+  export FLOX_REMOTE_SYNC=true
+  export _FLOX_USE_CATALOG_MOCK="$GENERATED_DATA/resolve/old_hello.yaml"
+  reject_updates
+  run "$FLOX_BIN" install -r owner/test hello
+  assert_failure
+  assert_output --partial "aarch64-linux: cannot build package"
+  chmod -x "$FLOXHUB_FLOXMETA_DIR/hooks/pre-receive"
+  "$FLOX_BIN" install -r owner/test hello
+  export _FLOX_USE_CATALOG_MOCK="$GENERATED_DATA/resolve/hello.yaml"
+  "$FLOX_BIN" upgrade -r owner/test
+  export _FLOX_USE_CATALOG_MOCK="$GENERATED_DATA/empty.yaml"
+  "$FLOX_BIN" uninstall -r owner/test hello
+  assert_equal "$(git -C "$FLOXHUB_FLOXMETA_DIR" show test:metadata.json | jq -r .total_generations)" 4
+}
+
+@test "remote sync fetches upstream before editing and uses the current generation" {
+  make_empty_remote_env
+  export FLOX_REMOTE_SYNC=true
+  "$FLOX_BIN" pull -r owner/test
+  "$FLOX_BIN" pull owner/test
+  printf 'version = 1\n# upstream\n' | "$FLOX_BIN" edit -f -
+  "$FLOX_BIN" push
+  # Model a server that accepts a generation then records the previous live
+  # generation as current in a descendant commit.
+  cat >"$FLOXHUB_FLOXMETA_DIR/hooks/post-receive" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+read -r old new ref
+export GIT_INDEX_FILE="$PWD/hook-index"
+git read-tree "$new"
+blob=$(git show "$new:metadata.json" | jq '.history += [(.history[-1] |
+    .kind = "switch_generation" | .previous_generation = .current_generation | .current_generation = "2")]' | git hash-object -w --stdin)
+git update-index --add --cacheinfo "100644,$blob,metadata.json"
+git update-ref "$ref" "$(git commit-tree "$(git write-tree)" -p "$new" -m 'keep previous generation current')" "$new"
+EOF
+  chmod +x "$FLOXHUB_FLOXMETA_DIR/hooks/post-receive"
+  printf 'version = 1\n# pending\n' >pending.toml
+  run "$FLOX_BIN" edit -r owner/test -f pending.toml
+  assert_success
+  assert_output --partial "accepted generation 3"
+  assert_output --partial "Generation 2 is current"
+  local cached="$FLOX_CACHE_DIR/remote/owner/test/.flox"
+  assert_equal "$(jq -r .rev "$cached/env.lock")" "$(git -C "$FLOXHUB_FLOXMETA_DIR" rev-parse test)"
+  grep upstream "$cached/env/manifest.toml"
+  # Activation must use the cached current render, even if the server disappears.
+  mv "$FLOXHUB_FLOXMETA_DIR" "$FLOXHUB_FLOXMETA_DIR.offline"
+  _FLOX_TESTING_NO_BUILD=true run "$FLOX_BIN" activate --trust -r owner/test -- true
+  assert_success
+  mv "$FLOXHUB_FLOXMETA_DIR.offline" "$FLOXHUB_FLOXMETA_DIR"
+  chmod -x "$FLOXHUB_FLOXMETA_DIR/hooks/post-receive"
+  printf 'version = 1\n# fresh\n' | "$FLOX_BIN" edit -r owner/test -f -
+  git -C "$FLOXHUB_FLOXMETA_DIR" show test:3/env/manifest.toml | grep pending
+  git -C "$FLOXHUB_FLOXMETA_DIR" show test:4/env/manifest.toml | grep fresh
+  mv "$FLOXHUB_FLOXMETA_DIR" "$FLOXHUB_FLOXMETA_DIR.offline"
+  run "$FLOX_BIN" edit -r owner/test -f pending.toml
+  assert_failure
+  grep fresh "$cached/env/manifest.toml"
+}
+
+@test "remote sync leaves a disconnected automatic edit available to push" {
+  make_empty_remote_env
+  export FLOX_REMOTE_SYNC=true DROP_BEFORE=1
+  lose_push_reply
+  run "$FLOX_BIN" edit -r owner/test -f - <<'EOF'
+version = 1
+# disconnected
+EOF
+  assert_failure
+  assert_output --partial "Could not confirm"
+  assert_equal "$(cat "$PUSH_LOG")" push
+  unset GIT_PKG
+  "$FLOX_BIN" push -r owner/test
+  git -C "$FLOXHUB_FLOXMETA_DIR" show test:2/env/manifest.toml | grep disconnected
+}
+
+@test "remote sync does not publish directory changes or unchanged edits" {
+  make_empty_remote_env
+  export FLOX_REMOTE_SYNC=true
+  "$FLOX_BIN" pull owner/test
+  local original
+  original=$(git -C "$FLOXHUB_FLOXMETA_DIR" rev-parse test)
+  "$FLOX_BIN" edit -r owner/test -f .flox/env/manifest.toml
+  printf 'version = 1\n# directory\n' | "$FLOX_BIN" edit -f -
+  assert_equal "$(git -C "$FLOXHUB_FLOXMETA_DIR" rev-parse test)" "$original"
+}
+
+@test "remote sync deployment setting can be overridden per command" {
+  make_empty_remote_env
+  export FLOX_SYSTEM_CONFIG_DIR="$BATS_TEST_TMPDIR/site"
+  mkdir -p "$FLOX_SYSTEM_CONFIG_DIR"
+  echo 'remote_sync = true' >"$FLOX_SYSTEM_CONFIG_DIR/flox.toml"
+  printf 'version = 1\n# auto\n' | "$FLOX_BIN" edit -r owner/test -f -
+  git -C "$FLOXHUB_FLOXMETA_DIR" show test:2/env/manifest.toml | grep auto
+  printf 'version = 1\n# manual\n' | "$FLOX_BIN" edit --local -r owner/test -f -
+  assert_equal "$(git -C "$FLOXHUB_FLOXMETA_DIR" show test:metadata.json | jq -r .total_generations)" 2
+}
+
+@test "remote sync keeps a concurrent upstream edit when the local editor closes" {
+  make_empty_remote_env
+  export FLOX_REMOTE_SYNC=true
+  "$FLOX_BIN" pull owner/test
+  export EDITOR="$PWD/editor"
+  export VISUAL="$EDITOR"
+  cat >editor <<'EOF'
+#!/usr/bin/env bash
+set -e
+printf 'version = 1\n# concurrent writer\n' | "$FLOX_BIN" edit -f -
+"$FLOX_BIN" push
+printf 'version = 1\n# local edit\n' >"$1"
+EOF
+  chmod +x editor
+  require_expect
+  run expect -c '
+    set timeout 30
+    spawn $env(FLOX_BIN) edit -r owner/test
+    expect eof
+    exit [lindex [wait] 3]
+  '
+  assert_failure
+  assert_output --partial "environment changed on FloxHub"
+  git -C "$FLOXHUB_FLOXMETA_DIR" show test:2/env/manifest.toml | grep 'concurrent writer'
+  grep 'local edit' "$FLOX_CACHE_DIR"/manifest-*.toml
+  printf 'version = 1\n# retry\n' | "$FLOX_BIN" edit -r owner/test -f -
+  git -C "$FLOXHUB_FLOXMETA_DIR" show test:3/env/manifest.toml | grep retry
+}

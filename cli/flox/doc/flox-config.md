@@ -184,6 +184,17 @@ flox config --set 'trusted_environments."owner/name"' trust
     off network-mounted home directories.
     Flox uses this setting when `NIX_CACHE_HOME` is unset.
 
+`remote_sync`
+:   Set to `true` to pull before `edit`, `install`, `uninstall` and `upgrade` on
+    a remote environment and push the resulting generation to FloxHub.
+    The default is `false`. A system-wide `flox.toml` can enable this for a
+    deployment. `FLOX_REMOTE_SYNC` overrides the setting.
+
+    Use `--local` for one command to work with a cached draft.
+    Publish drafts with `flox push -r <owner>/<name>` before resuming
+    automatic updates. Changes in a linked directory stay local until
+    you run `flox push` there. Cached activation does not require a pull.
+
 `search_limit`
 :   How many items `flox search` should show by default.
 

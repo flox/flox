@@ -18,7 +18,7 @@ use super::generations::{
     GenerationsExt,
     WithOtherFields,
 };
-use super::managed_environment::{ManagedEnvironment, ManagedEnvironmentError};
+use super::managed_environment::{ManagedEnvironment, ManagedEnvironmentError, PushResult};
 use super::uninstall::UninstallSpec;
 use super::{
     CanonicalPath,
@@ -46,6 +46,7 @@ use crate::models::environment::floxmeta_branch::{
 use crate::models::environment::generations::SyncToGenerationResult;
 use crate::models::environment::managed_environment::GENERATION_LOCK_FILENAME;
 use crate::models::environment::path_environment::{InitCustomization, PathEnvironment};
+use crate::providers::git::GitRemoteCommandError;
 use crate::providers::lock_manifest::LockResult;
 
 const REMOTE_ENVIRONMENT_BASE_DIR: &str = "remote";
@@ -94,6 +95,50 @@ pub struct RemoteEnvironment {
     /// Specific generation to use, i.e. from `flox activate`
     /// This doesn't represent the live generation.
     generation: Option<GenerationId>,
+}
+
+/// The starting point of one automatic remote modification.
+#[derive(Debug)]
+pub struct RemoteChange {
+    before: String,
+}
+
+impl RemoteChange {
+    pub fn publish(self, env: &mut RemoteEnvironment, flox: &Flox) -> Result<(), EnvironmentError> {
+        let attempted = env.inner.verify_single_change(&self.before)?;
+        match env.inner.push_revision(flox, false, &attempted) {
+            Ok(PushResult::Updated) => Ok(()),
+            Ok(PushResult::UpToDate) => {
+                // Another writer may have already published this revision.
+                env.pull(flox, false)?;
+                if env.compare_remote()? != BranchOrd::Equal {
+                    return Err(ManagedEnvironmentError::PushUnconfirmed.into());
+                }
+                Ok(())
+            },
+            Err(
+                err @ EnvironmentError::ManagedEnvironment(
+                    ManagedEnvironmentError::AccessDenied
+                    | ManagedEnvironmentError::Diverged(_)
+                    | ManagedEnvironmentError::Push(_),
+                ),
+            ) => {
+                env.inner
+                    .restore_rejected_change(flox, &self.before, &attempted)?;
+                if matches!(
+                    err,
+                    EnvironmentError::ManagedEnvironment(
+                        ManagedEnvironmentError::Diverged(_)
+                            | ManagedEnvironmentError::Push(GitRemoteCommandError::Diverged)
+                    )
+                ) {
+                    return Err(ManagedEnvironmentError::RemoteChanged.into());
+                }
+                Err(err)
+            },
+            Err(err) => Err(err),
+        }
+    }
 }
 
 impl RemoteEnvironment {
@@ -296,8 +341,7 @@ impl RemoteEnvironment {
             }
         };
 
-        // Note: Remote environments used to get reset to the latest upstream here.
-        // Now they require explicit `pull`s to refresh upstream state.
+        // Opening a cached environment for activation must not wait for a pull.
         Ok(Self { inner, generation })
     }
 
@@ -311,6 +355,17 @@ impl RemoteEnvironment {
 
     pub fn pointer(&self) -> &ManagedPointer {
         self.inner.pointer()
+    }
+
+    /// Refresh before reading the manifest. Never publish existing local drafts implicitly.
+    pub fn prepare_change(&mut self, flox: &Flox) -> Result<RemoteChange, EnvironmentError> {
+        self.pull(flox, false)?;
+        if self.compare_remote()? != BranchOrd::Equal {
+            return Err(ManagedEnvironmentError::Unpublished(self.env_ref()).into());
+        }
+        Ok(RemoteChange {
+            before: self.inner.local_revision()?,
+        })
     }
 
     /// Push local changes to FloxHub for this remote environment

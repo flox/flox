@@ -138,6 +138,12 @@ pub enum ManagedEnvironmentError {
         "The local environment changed during the push. Review your local changes before retrying."
     )]
     ChangedDuringPush,
+    #[error(
+        "Unpublished changes in {0}. Run 'flox push -r {0}' before making another automatic change."
+    )]
+    Unpublished(RemoteEnvironmentRef),
+    #[error("The environment changed on FloxHub. Review the latest changes before retrying.")]
+    RemoteChanged,
     #[error("failed to push environment")]
     Push(#[source] GitRemoteCommandError),
     #[error("cannot push environment that includes local environments")]
@@ -1193,6 +1199,43 @@ impl ManagedEnvironment {
         Ok(lock.local_rev.unwrap_or(lock.rev))
     }
 
+    pub(crate) fn verify_single_change(
+        &self,
+        before: &str,
+    ) -> Result<String, ManagedEnvironmentError> {
+        let attempted = self.local_revision()?;
+        if !self
+            .floxmeta_branch
+            .git()
+            .is_direct_child(&attempted, before)
+            .map_err(ManagedEnvironmentError::Git)?
+        {
+            return Err(ManagedEnvironmentError::ChangedDuringPush);
+        }
+        Ok(attempted)
+    }
+
+    /// Undo a single rejected edit. Never reset to a moving upstream branch
+    /// or discard another writer's commit or uncommitted changes.
+    pub(crate) fn restore_rejected_change(
+        &mut self,
+        flox: &Flox,
+        before: &str,
+        attempted: &str,
+    ) -> Result<(), EnvironmentError> {
+        if self.has_local_changes(flox)? {
+            return Err(ManagedEnvironmentError::CheckoutOutOfSync.into());
+        }
+        self.floxmeta_branch
+            .git()
+            .restore_branch(self.floxmeta_branch.branch(), before, attempted)
+            .map_err(ManagedEnvironmentError::Git)?;
+        self.lock_pointer()?;
+        self.reset_local_env_to_current_generation(flox)?;
+        self.build(flox)?;
+        Ok(())
+    }
+
     /// Lock the environment to the current revision
     fn lock_pointer(&self) -> Result<(), ManagedEnvironmentError> {
         let lock_path = self.path.join(GENERATION_LOCK_FILENAME);
@@ -1440,9 +1483,16 @@ impl ManagedEnvironment {
 
     #[instrument(skip(self, flox), fields(progress = "Pushing updates to FloxHub"))]
     pub fn push(&mut self, flox: &Flox, force: bool) -> Result<PushResult, EnvironmentError> {
-        // TODO: move git pushing logic into floxmeta_branch module
-
         let submitted = self.local_revision()?;
+        self.push_revision(flox, force, &submitted)
+    }
+
+    pub(crate) fn push_revision(
+        &mut self,
+        flox: &Flox,
+        force: bool,
+        submitted: &str,
+    ) -> Result<PushResult, EnvironmentError> {
         let sync_branch = self.floxmeta_branch.remote_branch();
 
         // Ensure the environment builds before we push it,
@@ -1548,7 +1598,7 @@ impl ManagedEnvironment {
             || !self
                 .floxmeta_branch
                 .git()
-                .branch_contains_commit(&submitted, &lock.rev)
+                .branch_contains_commit(submitted, &lock.rev)
                 .map_err(ManagedEnvironmentError::Git)?
         {
             return Err(ManagedEnvironmentError::PushUnconfirmed.into());
