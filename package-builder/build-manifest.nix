@@ -85,7 +85,6 @@ pkgs.runCommand name
     nativeBuildInputs =
       with pkgs;
       [
-        cpio
         findutils
         gnutar
         gnused
@@ -123,12 +122,8 @@ pkgs.runCommand name
             # If no build script is provided copy the contents of install prefix
             # to the output directory, rewriting path references as we go.
             if [ -d ${install-prefix-contents} ]; then
-              mkdir $out
-              ( cd ${install-prefix-contents} && find . -print0 | \
-                cpio --null --create --format newc ) | \
-                sed --binary "s%${install-prefix}%$out%g" | \
-                ( cd $out && cpio --extract --make-directories --preserve-modification-time \
-                  --unconditional --no-absolute-filenames --quiet && chmod -R u+w . )
+              bash ${./copy-rewriting-path.bash} "${install-prefix-contents}" "$out" \
+                "${install-prefix}" "$out"
             else
               cp ${install-prefix-contents} $out
               sed --binary "s%${install-prefix}%$out%g" $out
@@ -228,12 +223,8 @@ pkgs.runCommand name
             renamed_out="$out.renamed.tmp" # N.B. on same filesystem as $out
             mv "$out" "$renamed_out"
             if [ -d "$renamed_out" ]; then
-              mkdir "$out"
-              ( cd "$renamed_out" && find . -print0 | \
-                cpio --null --create --format newc ) | \
-                sed --binary "s%${develop-copy-env-package}%${build-wrapper-env-package}%g" | \
-                ( cd $out && cpio --extract --make-directories --preserve-modification-time \
-                  --unconditional --no-absolute-filenames --quiet && chmod -R u+w . )
+              bash ${./copy-rewriting-path.bash} "$renamed_out" "$out" \
+                "${develop-copy-env-package}" "${build-wrapper-env-package}"
             else
               sed --binary "s%${develop-copy-env-package}%${build-wrapper-env-package}%g" < "$renamed_out" > "$out"
             fi
