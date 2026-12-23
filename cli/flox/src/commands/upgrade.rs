@@ -1318,6 +1318,8 @@ mod tests {
                 version: version.to_string(),
                 outputs_to_install: None,
                 outputs: BTreeMap::new(),
+                build_coordinate: None,
+                source_is_base_catalog: None,
                 system: "x86_64-linux".to_string(),
                 group: "toplevel".to_string(),
                 priority: 5,

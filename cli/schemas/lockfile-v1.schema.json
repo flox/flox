@@ -1,5 +1,31 @@
 {
   "$defs": {
+    "BuildCoordinate": {
+      "description": "The coordinate of a catalog build,\n`<src_rev_count>.<catalog_inputs_index>.<base_rev_count>`.",
+      "properties": {
+        "base_rev_count": {
+          "description": "Revision count of the base catalog the package was built against.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "catalog_inputs_index": {
+          "description": "Index of the catalog-inputs closure the package was built against:\n0 for none, then 1 and up for each distinct closure.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "src_rev_count": {
+          "description": "Revision count of the source the package was built from.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "src_rev_count",
+        "catalog_inputs_index",
+        "base_rev_count"
+      ],
+      "type": "object"
+    },
     "Compose": {
       "properties": {
         "composer": {
@@ -135,6 +161,17 @@
             "null"
           ]
         },
+        "build_coordinate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BuildCoordinate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The build this package was locked to.\nAbsent in locks written before the catalog reported it."
+        },
         "derivation": {
           "type": "string"
         },
@@ -200,6 +237,13 @@
         "scrape_date": {
           "format": "date-time",
           "type": "string"
+        },
+        "source_is_base_catalog": {
+          "description": "Whether the build's source is the base catalog,\nwhich shortens the build's label to its base revision.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "stabilities": {
           "items": {

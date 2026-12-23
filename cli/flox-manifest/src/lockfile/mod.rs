@@ -418,6 +418,8 @@ pub mod test_helpers {
             locked_url: "".to_string(),
             name: name.to_string(),
             outputs: Default::default(),
+            build_coordinate: None,
+            source_is_base_catalog: None,
             outputs_to_install: None,
             pname: name.to_string(),
             rev: "".to_string(),

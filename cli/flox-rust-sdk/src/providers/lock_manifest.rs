@@ -2349,7 +2349,8 @@ mod tests {
                 outputs: [("name".to_string(), "store_path".to_string())]
                     .into_iter()
                     .collect(),
-
+                build_coordinate: None,
+                source_is_base_catalog: None,
                 outputs_to_install: Some(vec!["name".to_string()]),
                 pname: "pname".to_string(),
                 rev: "rev".to_string(),
@@ -3882,11 +3883,14 @@ mod tests {
         );
     }
 
-    /// If all packages are already locked, return without locking/resolution
+    /// If all packages are already locked, return without locking/resolution.
+    /// Locked packages keep their recorded build.
     #[tokio::test]
     async fn lock_manifest_noop_if_fully_locked() {
         let (flox, _tempdir) = flox_instance();
-        let (foo_iid, foo_descriptor, foo_locked) = fake_catalog_package_lock("foo", None);
+        let (foo_iid, foo_descriptor, mut foo_locked) = fake_catalog_package_lock("foo", None);
+        foo_locked.build_coordinate = Some(flox_core::data::BuildCoordinate::new(10, 0, 100));
+        foo_locked.source_is_base_catalog = Some(false);
         let (bar_iid, bar_descriptor, bar_locked) = fake_flake_installable_lock("bar");
 
         let mut manifest = mk_test_manifest_from_contents(with_latest_schema(""));
@@ -3921,6 +3925,108 @@ mod tests {
 
         assert_eq!(locked_manifest, locked);
     }
+
+    /// Adding a package re-resolves its group. A package already in the group
+    /// keeps its derivation but records the build of the page it resolved
+    /// from, which can differ from the one in the seed lockfile.
+    #[tokio::test]
+    async fn relocked_package_records_the_build_of_the_new_resolution() {
+        let (foo_iid, foo_descriptor, mut foo_locked) = fake_catalog_package_lock("foo", None);
+        foo_locked.build_coordinate = Some(flox_core::data::BuildCoordinate::new(10, 0, 100));
+        foo_locked.source_is_base_catalog = Some(false);
+        let (bar_iid, bar_descriptor, _) = fake_catalog_package_lock("bar", None);
+
+        let mut seed_manifest = mk_test_manifest_from_contents(with_latest_schema(""));
+        let inner_seed_manifest = seed_manifest.as_latest_schema_mut();
+        inner_seed_manifest.options.systems = Some(vec![PackageSystem::Aarch64Darwin.to_string()]);
+        inner_seed_manifest
+            .install
+            .inner_mut()
+            .insert(foo_iid.clone(), foo_descriptor);
+        let seed = Lockfile {
+            version: Version::<1>,
+            manifest: seed_manifest.as_typed_only(),
+            packages: vec![foo_locked.clone().into()],
+            compose: None,
+        };
+
+        let mut manifest = seed_manifest.clone();
+        manifest
+            .as_latest_schema_mut()
+            .install
+            .inner_mut()
+            .insert(bar_iid.clone(), bar_descriptor);
+
+        let resolved = |locked: &LockedPackageCatalog, src_rev_count| PackageResolutionInfo {
+            attr_path: locked.attr_path.clone(),
+            pkg_path: locked.attr_path.clone(),
+            broken: Some(false),
+            catalog: Some("myorg".to_string()),
+            derivation: locked.derivation.clone(),
+            description: None,
+            insecure: Some(false),
+            install_id: locked.install_id.clone(),
+            license: None,
+            locked_url: locked.locked_url.clone(),
+            name: locked.name.clone(),
+            outputs: PackageOutputs(vec![]),
+            outputs_to_install: None,
+            pname: locked.pname.clone(),
+            rev: locked.rev.clone(),
+            rev_count: locked.rev_count,
+            rev_date: locked.rev_date,
+            scrape_date: None,
+            stabilities: None,
+            unfree: Some(false),
+            version: locked.version.clone(),
+            system: PackageSystem::Aarch64Darwin,
+            cache_uri: None,
+            missing_builds: None,
+            build_coordinate: BuildCoordinate {
+                src_rev_count,
+                catalog_inputs_index: 0,
+                base_rev_count: 101,
+            },
+            source_is_base_catalog: false,
+        };
+        let (_, _, bar_locked) = fake_catalog_package_lock("bar", None);
+        let mut client = MockClient::new();
+        reset_mocks(&mut client, vec![Response::Resolve(vec![
+            ResolvedPackageGroup {
+                msgs: vec![],
+                name: DEFAULT_GROUP_NAME.to_string(),
+                page: Some(CatalogPage {
+                    page: 2,
+                    complete: true,
+                    url: "url".to_string(),
+                    packages: Some(vec![resolved(&foo_locked, 10), resolved(&bar_locked, 20)]),
+                    msgs: vec![],
+                }),
+                candidate_pages: vec![],
+            },
+        ])]);
+
+        let packages = LockManifest::resolve_manifest(
+            &resolution(manifest.as_latest_schema()),
+            Some(&seed),
+            &client,
+            &InstallableLockerMock::new(),
+        )
+        .await
+        .unwrap();
+
+        let foo = packages
+            .iter()
+            .filter_map(LockedPackage::as_catalog_package_ref)
+            .find(|pkg| pkg.install_id == foo_iid)
+            .unwrap();
+        assert_eq!(foo.derivation, foo_locked.derivation);
+        assert_eq!(
+            foo.build_coordinate,
+            Some(flox_core::data::BuildCoordinate::new(10, 0, 101))
+        );
+    }
+
     proptest! {
         // This probably isn't the best suited for proptest as there are lots of
         // writes to disk.
