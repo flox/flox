@@ -46,8 +46,9 @@ jobs:
           # store behind for everyone else.
           commit: "${{ github.ref == 'refs/heads/main' }}"
 
-      - name: "Verify Nix store"
-        run: ".github/scripts/verify-nix-store.sh"
+      # No "Verify Nix store" here: this workflow never runs on main, so it
+      # never saves this disk. `cli-unit` in ci.yml saves it on main and
+      # verifies it there.
 
       - name: "Setup Nix"
         uses: "./.github/actions/common-setup"
