@@ -1,0 +1,150 @@
+@nix {"action":"start","id":181548267601920,"level":6,"parent":0,"text":"querying info about missing paths","type":0}
+@nix {"action":"start","fields":["https://cache.nixos.org/nix-cache-info"],"id":181548267601921,"level":4,"parent":0,"text":"downloading 'https://cache.nixos.org/nix-cache-info'","type":101}
+@nix {"action":"result","fields":[51,51,0,0],"id":181548267601921,"type":105}
+@nix {"action":"stop","id":181548267601921}
+@nix {"action":"start","fields":["/nix/store/lq43hfzpp8v2s9vwfrbhrx0grizymbd2-jq-1.8.2-bin","https://cache.nixos.org"],"id":181548267601922,"level":4,"parent":0,"text":"querying info about '/nix/store/lq43hfzpp8v2s9vwfrbhrx0grizymbd2-jq-1.8.2-bin' on 'https://cache.nixos.org'","type":109}
+@nix {"action":"start","fields":["/nix/store/vfnpxc2nmv1mwmx3bz63hkd8wyx5dvg0-hello-2.12.3","https://cache.nixos.org"],"id":181548267601923,"level":4,"parent":0,"text":"querying info about '/nix/store/vfnpxc2nmv1mwmx3bz63hkd8wyx5dvg0-hello-2.12.3' on 'https://cache.nixos.org'","type":109}
+@nix {"action":"start","fields":["https://cache.nixos.org/lq43hfzpp8v2s9vwfrbhrx0grizymbd2.narinfo"],"id":181548267601924,"level":4,"parent":181548267601922,"text":"downloading 'https://cache.nixos.org/lq43hfzpp8v2s9vwfrbhrx0grizymbd2.narinfo'","type":101}
+@nix {"action":"result","fields":[646,646,0,0],"id":181548267601924,"type":105}
+@nix {"action":"stop","id":181548267601922}
+@nix {"action":"stop","id":181548267601924}
+@nix {"action":"start","fields":["/nix/store/gncx3i2q7k2ysikaf884p8sjk8yxyq5s-jq-1.8.2","https://cache.nixos.org"],"id":181548267601925,"level":4,"parent":0,"text":"querying info about '/nix/store/gncx3i2q7k2ysikaf884p8sjk8yxyq5s-jq-1.8.2' on 'https://cache.nixos.org'","type":109}
+@nix {"action":"start","fields":["/nix/store/h3w3qfmgvlcdzy5c2icly1k300xwj67j-oniguruma-6.9.10-lib","https://cache.nixos.org"],"id":181548267601926,"level":4,"parent":0,"text":"querying info about '/nix/store/h3w3qfmgvlcdzy5c2icly1k300xwj67j-oniguruma-6.9.10-lib' on 'https://cache.nixos.org'","type":109}
+@nix {"action":"start","fields":["https://cache.nixos.org/vfnpxc2nmv1mwmx3bz63hkd8wyx5dvg0.narinfo"],"id":181548267601927,"level":4,"parent":181548267601923,"text":"downloading 'https://cache.nixos.org/vfnpxc2nmv1mwmx3bz63hkd8wyx5dvg0.narinfo'","type":101}
+@nix {"action":"result","fields":[562,562,0,0],"id":181548267601927,"type":105}
+@nix {"action":"stop","id":181548267601923}
+@nix {"action":"stop","id":181548267601927}
+@nix {"action":"start","fields":["/nix/store/hbm3p1v0bxydsbvy0zh2hbladdf9a4lh-libiconv-115.100.1","https://cache.nixos.org"],"id":181548267601928,"level":4,"parent":0,"text":"querying info about '/nix/store/hbm3p1v0bxydsbvy0zh2hbladdf9a4lh-libiconv-115.100.1' on 'https://cache.nixos.org'","type":109}
+@nix {"action":"start","fields":["https://cache.nixos.org/gncx3i2q7k2ysikaf884p8sjk8yxyq5s.narinfo"],"id":181548267601929,"level":4,"parent":181548267601925,"text":"downloading 'https://cache.nixos.org/gncx3i2q7k2ysikaf884p8sjk8yxyq5s.narinfo'","type":101}
+@nix {"action":"result","fields":[599,599,0,0],"id":181548267601929,"type":105}
+@nix {"action":"stop","id":181548267601925}
+@nix {"action":"stop","id":181548267601929}
+@nix {"action":"start","fields":["https://cache.nixos.org/h3w3qfmgvlcdzy5c2icly1k300xwj67j.narinfo"],"id":181548267601930,"level":4,"parent":181548267601926,"text":"downloading 'https://cache.nixos.org/h3w3qfmgvlcdzy5c2icly1k300xwj67j.narinfo'","type":101}
+@nix {"action":"result","fields":[577,577,0,0],"id":181548267601930,"type":105}
+@nix {"action":"stop","id":181548267601926}
+@nix {"action":"stop","id":181548267601930}
+@nix {"action":"start","fields":["https://cache.nixos.org/hbm3p1v0bxydsbvy0zh2hbladdf9a4lh.narinfo"],"id":181548267601931,"level":4,"parent":181548267601928,"text":"downloading 'https://cache.nixos.org/hbm3p1v0bxydsbvy0zh2hbladdf9a4lh.narinfo'","type":101}
+@nix {"action":"result","fields":[578,578,0,0],"id":181548267601931,"type":105}
+@nix {"action":"stop","id":181548267601928}
+@nix {"action":"stop","id":181548267601931}
+@nix {"action":"stop","id":181548267601920}
+@nix {"action":"msg","level":3,"msg":"these 5 paths will be fetched (1.6 MiB download, 44.9 MiB unpacked):"}
+@nix {"action":"msg","level":3,"msg":"  /nix/store/vfnpxc2nmv1mwmx3bz63hkd8wyx5dvg0-hello-2.12.3"}
+@nix {"action":"msg","level":3,"msg":"  /nix/store/gncx3i2q7k2ysikaf884p8sjk8yxyq5s-jq-1.8.2"}
+@nix {"action":"msg","level":3,"msg":"  /nix/store/lq43hfzpp8v2s9vwfrbhrx0grizymbd2-jq-1.8.2-bin"}
+@nix {"action":"msg","level":3,"msg":"  /nix/store/hbm3p1v0bxydsbvy0zh2hbladdf9a4lh-libiconv-115.100.1"}
+@nix {"action":"msg","level":3,"msg":"  /nix/store/h3w3qfmgvlcdzy5c2icly1k300xwj67j-oniguruma-6.9.10-lib"}
+@nix {"action":"start","id":181548267601932,"level":0,"parent":0,"text":"","type":102}
+@nix {"action":"start","id":181548267601933,"level":0,"parent":0,"text":"","type":104}
+@nix {"action":"start","id":181548267601934,"level":0,"parent":0,"text":"","type":103}
+@nix {"action":"result","fields":[0,0,0,0],"id":181548267601933,"type":105}
+@nix {"action":"result","fields":[0,2,0,0],"id":181548267601934,"type":105}
+@nix {"action":"result","fields":[101,31064],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[100,113096],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[0,0,0,0],"id":181548267601933,"type":105}
+@nix {"action":"result","fields":[0,3,0,0],"id":181548267601934,"type":105}
+@nix {"action":"result","fields":[101,40871],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[100,152296],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[0,0,0,0],"id":181548267601933,"type":105}
+@nix {"action":"result","fields":[0,5,0,0],"id":181548267601934,"type":105}
+@nix {"action":"result","fields":[101,215809],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[100,566608],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[0,0,0,0],"id":181548267601933,"type":105}
+@nix {"action":"result","fields":[0,5,0,0],"id":181548267601934,"type":105}
+@nix {"action":"result","fields":[101,1508394],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[100,46397408],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[0,0,0,0],"id":181548267601933,"type":105}
+@nix {"action":"result","fields":[0,5,0,0],"id":181548267601934,"type":105}
+@nix {"action":"result","fields":[101,1711713],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[100,47036488],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[0,0,0,0],"id":181548267601933,"type":105}
+@nix {"action":"result","fields":[0,5,1,0],"id":181548267601934,"type":105}
+@nix {"action":"result","fields":[101,1711713],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[100,47036488],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[0,0,0,0],"id":181548267601933,"type":105}
+@nix {"action":"result","fields":[0,5,2,0],"id":181548267601934,"type":105}
+@nix {"action":"result","fields":[101,1711713],"id":181548267601932,"type":106}
+@nix {"action":"start","fields":["/nix/store/hbm3p1v0bxydsbvy0zh2hbladdf9a4lh-libiconv-115.100.1","https://cache.nixos.org"],"id":181548267601935,"level":0,"parent":0,"text":"","type":108}
+@nix {"action":"result","fields":[100,47036488],"id":181548267601932,"type":106}
+@nix {"action":"start","fields":["/nix/store/hbm3p1v0bxydsbvy0zh2hbladdf9a4lh-libiconv-115.100.1","https://cache.nixos.org","local"],"id":181548267601936,"level":3,"parent":181548267601935,"text":"copying path '/nix/store/hbm3p1v0bxydsbvy0zh2hbladdf9a4lh-libiconv-115.100.1' from 'https://cache.nixos.org'","type":100}
+@nix {"action":"start","fields":["/nix/store/h3w3qfmgvlcdzy5c2icly1k300xwj67j-oniguruma-6.9.10-lib","https://cache.nixos.org"],"id":181548267601937,"level":0,"parent":0,"text":"","type":108}
+@nix {"action":"start","fields":["/nix/store/h3w3qfmgvlcdzy5c2icly1k300xwj67j-oniguruma-6.9.10-lib","https://cache.nixos.org","local"],"id":181548267601938,"level":3,"parent":181548267601937,"text":"copying path '/nix/store/h3w3qfmgvlcdzy5c2icly1k300xwj67j-oniguruma-6.9.10-lib' from 'https://cache.nixos.org'","type":100}
+@nix {"action":"start","fields":["https://cache.nixos.org/nar/0a9lam77r1pj9b5sraj5xsm7kd6h2gqpy0l2zji9y8vm3r3hn1ry.nar.zst"],"id":181548267601939,"level":4,"parent":181548267601936,"text":"downloading 'https://cache.nixos.org/nar/0a9lam77r1pj9b5sraj5xsm7kd6h2gqpy0l2zji9y8vm3r3hn1ry.nar.zst'","type":101}
+@nix {"action":"result","fields":[14892,1292585,0,0],"id":181548267601939,"type":105}
+@nix {"action":"start","fields":["https://cache.nixos.org/nar/1j8b66js8qnnwrl565c4qhps6lzqsyc4xxikmxz8v0189y9wpcy6.nar.zst"],"id":181548267601940,"level":4,"parent":181548267601938,"text":"downloading 'https://cache.nixos.org/nar/1j8b66js8qnnwrl565c4qhps6lzqsyc4xxikmxz8v0189y9wpcy6.nar.zst'","type":101}
+@nix {"action":"result","fields":[15775,203319,0,0],"id":181548267601940,"type":105}
+@nix {"action":"result","fields":[194196,1292585,0,0],"id":181548267601939,"type":105}
+@nix {"action":"result","fields":[32159,203319,0,0],"id":181548267601940,"type":105}
+@nix {"action":"result","fields":[203319,203319,0,0],"id":181548267601940,"type":105}
+@nix {"action":"stop","id":181548267601940}
+@nix {"action":"result","fields":[639080,639080,0,0],"id":181548267601938,"type":105}
+@nix {"action":"stop","id":181548267601938}
+@nix {"action":"stop","id":181548267601937}
+@nix {"action":"result","fields":[0,0,0,0],"id":181548267601933,"type":105}
+@nix {"action":"result","fields":[1,5,1,0],"id":181548267601934,"type":105}
+@nix {"action":"result","fields":[101,1711713],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[100,47036488],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[0,0,0,0],"id":181548267601933,"type":105}
+@nix {"action":"result","fields":[1,5,2,0],"id":181548267601934,"type":105}
+@nix {"action":"result","fields":[101,1711713],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[100,47036488],"id":181548267601932,"type":106}
+@nix {"action":"start","fields":["/nix/store/gncx3i2q7k2ysikaf884p8sjk8yxyq5s-jq-1.8.2","https://cache.nixos.org"],"id":181548267601941,"level":0,"parent":0,"text":"","type":108}
+@nix {"action":"start","fields":["/nix/store/gncx3i2q7k2ysikaf884p8sjk8yxyq5s-jq-1.8.2","https://cache.nixos.org","local"],"id":181548267601942,"level":3,"parent":181548267601941,"text":"copying path '/nix/store/gncx3i2q7k2ysikaf884p8sjk8yxyq5s-jq-1.8.2' from 'https://cache.nixos.org'","type":100}
+@nix {"action":"result","fields":[620162,1292585,0,0],"id":181548267601939,"type":105}
+@nix {"action":"start","fields":["https://cache.nixos.org/nar/16mpz9n7lzfhhy57v9hbwrw1z2mr5252rzj7l9gwj4xbg3qqpnbf.nar.zst"],"id":181548267601943,"level":4,"parent":181548267601942,"text":"downloading 'https://cache.nixos.org/nar/16mpz9n7lzfhhy57v9hbwrw1z2mr5252rzj7l9gwj4xbg3qqpnbf.nar.zst'","type":101}
+@nix {"action":"result","fields":[0,174938,0,0],"id":181548267601943,"type":105}
+@nix {"action":"result","fields":[1207168,1292585,0,0],"id":181548267601939,"type":105}
+@nix {"action":"result","fields":[174938,174938,0,0],"id":181548267601943,"type":105}
+@nix {"action":"stop","id":181548267601943}
+@nix {"action":"result","fields":[414312,414312,0,0],"id":181548267601942,"type":105}
+@nix {"action":"stop","id":181548267601942}
+@nix {"action":"stop","id":181548267601941}
+@nix {"action":"result","fields":[0,0,0,0],"id":181548267601933,"type":105}
+@nix {"action":"result","fields":[2,5,1,0],"id":181548267601934,"type":105}
+@nix {"action":"result","fields":[101,1711713],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[100,47036488],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[0,0,0,0],"id":181548267601933,"type":105}
+@nix {"action":"result","fields":[2,5,2,0],"id":181548267601934,"type":105}
+@nix {"action":"result","fields":[101,1711713],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[100,47036488],"id":181548267601932,"type":106}
+@nix {"action":"start","fields":["/nix/store/lq43hfzpp8v2s9vwfrbhrx0grizymbd2-jq-1.8.2-bin","https://cache.nixos.org"],"id":181548267601944,"level":0,"parent":0,"text":"","type":108}
+@nix {"action":"start","fields":["/nix/store/lq43hfzpp8v2s9vwfrbhrx0grizymbd2-jq-1.8.2-bin","https://cache.nixos.org","local"],"id":181548267601945,"level":3,"parent":181548267601944,"text":"copying path '/nix/store/lq43hfzpp8v2s9vwfrbhrx0grizymbd2-jq-1.8.2-bin' from 'https://cache.nixos.org'","type":100}
+@nix {"action":"result","fields":[1292585,1292585,0,0],"id":181548267601939,"type":105}
+@nix {"action":"stop","id":181548267601939}
+@nix {"action":"result","fields":[45830800,45830800,0,0],"id":181548267601936,"type":105}
+@nix {"action":"stop","id":181548267601936}
+@nix {"action":"stop","id":181548267601935}
+@nix {"action":"result","fields":[0,0,0,0],"id":181548267601933,"type":105}
+@nix {"action":"result","fields":[3,5,1,0],"id":181548267601934,"type":105}
+@nix {"action":"result","fields":[101,1711713],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[100,47036488],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[0,0,0,0],"id":181548267601933,"type":105}
+@nix {"action":"result","fields":[3,5,2,0],"id":181548267601934,"type":105}
+@nix {"action":"result","fields":[101,1711713],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[100,47036488],"id":181548267601932,"type":106}
+@nix {"action":"start","fields":["/nix/store/vfnpxc2nmv1mwmx3bz63hkd8wyx5dvg0-hello-2.12.3","https://cache.nixos.org"],"id":181548267601946,"level":0,"parent":0,"text":"","type":108}
+@nix {"action":"start","fields":["/nix/store/vfnpxc2nmv1mwmx3bz63hkd8wyx5dvg0-hello-2.12.3","https://cache.nixos.org","local"],"id":181548267601947,"level":3,"parent":181548267601946,"text":"copying path '/nix/store/vfnpxc2nmv1mwmx3bz63hkd8wyx5dvg0-hello-2.12.3' from 'https://cache.nixos.org'","type":100}
+@nix {"action":"start","fields":["https://cache.nixos.org/nar/145g1ksyin08hzh4xqf8fpanik76p334pilpisgwkjn2b2z7qw1w.nar.zst"],"id":181548267601948,"level":4,"parent":181548267601945,"text":"downloading 'https://cache.nixos.org/nar/145g1ksyin08hzh4xqf8fpanik76p334pilpisgwkjn2b2z7qw1w.nar.zst'","type":101}
+@nix {"action":"result","fields":[9807,9807,0,0],"id":181548267601948,"type":105}
+@nix {"action":"stop","id":181548267601948}
+@nix {"action":"result","fields":[39200,39200,0,0],"id":181548267601945,"type":105}
+@nix {"action":"stop","id":181548267601945}
+@nix {"action":"stop","id":181548267601944}
+@nix {"action":"result","fields":[0,0,0,0],"id":181548267601933,"type":105}
+@nix {"action":"result","fields":[4,5,1,0],"id":181548267601934,"type":105}
+@nix {"action":"result","fields":[101,1711713],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[100,47036488],"id":181548267601932,"type":106}
+@nix {"action":"start","fields":["https://cache.nixos.org/nar/0vhwilbijkg33gac21w3h4gb6slf2bf16r3vawskml4kjvc875dp.nar.zst"],"id":181548267601949,"level":4,"parent":181548267601947,"text":"downloading 'https://cache.nixos.org/nar/0vhwilbijkg33gac21w3h4gb6slf2bf16r3vawskml4kjvc875dp.nar.zst'","type":101}
+@nix {"action":"result","fields":[15807,31064,0,0],"id":181548267601949,"type":105}
+@nix {"action":"result","fields":[31064,31064,0,0],"id":181548267601949,"type":105}
+@nix {"action":"stop","id":181548267601949}
+@nix {"action":"result","fields":[113096,113096,0,0],"id":181548267601947,"type":105}
+@nix {"action":"stop","id":181548267601947}
+@nix {"action":"stop","id":181548267601946}
+@nix {"action":"result","fields":[0,0,0,0],"id":181548267601933,"type":105}
+@nix {"action":"result","fields":[5,5,0,0],"id":181548267601934,"type":105}
+@nix {"action":"result","fields":[101,1711713],"id":181548267601932,"type":106}
+@nix {"action":"result","fields":[100,47036488],"id":181548267601932,"type":106}
+@nix {"action":"stop","id":181548267601934}
+@nix {"action":"stop","id":181548267601933}
+@nix {"action":"stop","id":181548267601932}
