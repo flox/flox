@@ -567,3 +567,73 @@ EOF
   assert_success
   refute_output --partial "are local to"
 }
+
+reject_updates() {
+  cat >"$FLOXHUB_FLOXMETA_DIR/hooks/pre-receive" <<'EOF'
+#!/usr/bin/env bash
+echo "aarch64-linux: cannot build package" >&2
+exit 1
+EOF
+  chmod +x "$FLOXHUB_FLOXMETA_DIR/hooks/pre-receive"
+}
+
+@test "a refused explicit push keeps the complete local batch" {
+  make_empty_remote_env
+  local original
+  original=$(git -C "$FLOXHUB_FLOXMETA_DIR" rev-parse test)
+  for n in 2 3 4; do
+    printf 'version = 1\n# draft %s\n' "$n" | "$FLOX_BIN" edit -r owner/test -f -
+  done
+  reject_updates
+  run "$FLOX_BIN" push -r owner/test
+  assert_failure
+  assert_output --partial "aarch64-linux: cannot build package"
+  assert_equal "$(git -C "$FLOXHUB_FLOXMETA_DIR" rev-parse test)" "$original"
+  chmod -x "$FLOXHUB_FLOXMETA_DIR/hooks/pre-receive"
+  "$FLOX_BIN" push -r owner/test
+  assert_equal "$(git -C "$FLOXHUB_FLOXMETA_DIR" rev-list --count "$original..test")" 3
+}
+
+# Drop the Git response before or after receipt. Count the actual submissions.
+lose_push_reply() {
+  export REAL_SYNC_GIT="$(command -v git)"
+  export GIT_PKG="$BATS_TEST_TMPDIR/git-wrapper"
+  export PUSH_LOG="$BATS_TEST_TMPDIR/push-log"
+  mkdir -p "$GIT_PKG/bin"
+  cat >"$GIT_PKG/bin/git" <<'EOF'
+#!/usr/bin/env bash
+if [[ " $* " == *" push --porcelain dynamicorigin "* ]]; then
+  echo push >>"$PUSH_LOG"
+  if [[ "$DROP_BEFORE" != 1 ]]; then
+    "$REAL_SYNC_GIT" "$@" >/dev/null 2>&1
+  fi
+  exit 128
+fi
+exec "$REAL_SYNC_GIT" "$@"
+EOF
+  chmod +x "$GIT_PKG/bin/git"
+}
+
+@test "a lost push response is confirmed without resubmitting" {
+  make_empty_remote_env
+  printf 'version = 1\n# draft\n' | "$FLOX_BIN" edit -r owner/test -f -
+  lose_push_reply
+  run "$FLOX_BIN" push -r owner/test
+  assert_success
+  assert_equal "$(cat "$PUSH_LOG")" push
+  git -C "$FLOXHUB_FLOXMETA_DIR" show test:2/env/manifest.toml | grep '# draft'
+}
+
+@test "an unconfirmed push keeps the unpublished draft" {
+  make_empty_remote_env
+  printf 'version = 1\n# draft\n' | "$FLOX_BIN" edit -r owner/test -f -
+  lose_push_reply
+  export DROP_BEFORE=1
+  run "$FLOX_BIN" push -r owner/test
+  assert_failure
+  assert_output --partial "Could not confirm"
+  assert_equal "$(cat "$PUSH_LOG")" push
+  unset GIT_PKG
+  "$FLOX_BIN" push -r owner/test
+  git -C "$FLOXHUB_FLOXMETA_DIR" show test:2/env/manifest.toml | grep '# draft'
+}

@@ -805,7 +805,26 @@ impl GitCommandProvider {
 
         let flag = match GitCommandProvider::run_command(&mut command) {
             Ok(out) => PushFlag::from_stdout(&out.to_string_lossy())
-                .expect("canonical git output should parse"),
+                .map_err(|_| GitCommandError::InvalidOutput("missing push status".into()))?,
+            Err(GitCommandError::BadExit(_, stdout, stderr))
+                if stdout
+                    .lines()
+                    .any(|line| line.starts_with("!\t") && line.contains("[remote rejected]")) =>
+            {
+                // Only forward server messages, never Git's diagnostics or remote URL.
+                let reason = stderr
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("remote: "))
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                return Err(GitRemoteCommandError::Rejected(if reason.is_empty() {
+                    "The server declined the update.".to_owned()
+                } else {
+                    reason
+                }));
+            },
             Err(ref err @ GitCommandError::BadExit(_, _, ref stderr))
                 if stderr.contains("DENIED") || stderr.contains("Authentication failed") =>
             {
@@ -940,6 +959,8 @@ pub enum GitRemoteCommandError {
     Command(GitCommandError),
     #[error("access denied")]
     AccessDenied,
+    #[error("the server refused the change: {0}")]
+    Rejected(String),
     #[error("branches diverged")]
     Diverged,
     #[error("ref not found")]
