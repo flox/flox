@@ -1,6 +1,7 @@
 .DEFAULT_GOAL := all
 
-ALL = validate-build flox-build.mk build-manifest.nix nef/default.nix \
+SCRIPTS = validate-build copy-rewriting-path
+ALL = $(SCRIPTS) flox-build.mk build-manifest.nix nef/default.nix \
   $(addprefix nef/lib/,default.nix deepOverrides.nix dirToAttrs.nix extendAttrSet.nix instantiate.nix mkOverlay.nix reflect.nix)
 
 OS := $(shell uname -s)
@@ -24,7 +25,7 @@ libsandbox.so: sandbox.c closure.o
 libsandbox.dylib: sandbox.c closure.o
 	$(CC) -pthread -dynamiclib $^ -o $@
 
-validate-build: validate-build.bash
+$(SCRIPTS): %: %.bash
 	shellcheck $<
 	cp $< $@
 	chmod +x $@

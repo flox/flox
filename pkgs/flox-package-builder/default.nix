@@ -1,7 +1,6 @@
 {
   bash,
   coreutils,
-  cpio,
   daemonize,
   findutils,
   getopt,
@@ -30,7 +29,6 @@ stdenv.mkDerivation {
     for i in build-manifest.nix flox-build.mk validate-build.bash; do
       bash=${bash} \
       coreutils=${coreutils} \
-      cpio=${cpio} \
       daemonize=${daemonize} \
       findutils=${findutils} \
       getopt=${getopt} \
