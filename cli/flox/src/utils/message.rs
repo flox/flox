@@ -16,7 +16,12 @@ use flox_manifest::parsed::common::DEFAULT_GROUP_NAME;
 use flox_manifest::parsed::latest::{PkgGroups, SelectedOutputs};
 use flox_manifest::raw::{DEFAULT_SYSTEMS_STR, PackageToInstall, RETIRED_SYSTEM};
 use flox_rust_sdk::flox::Flox;
-use flox_rust_sdk::models::environment::{Environment, SingleSystemUpgradeDiff};
+use flox_rust_sdk::models::environment::managed_environment::ManagedEnvironment;
+use flox_rust_sdk::models::environment::{
+    ConcreteEnvironment,
+    Environment,
+    SingleSystemUpgradeDiff,
+};
 use indoc::formatdoc;
 use minus::{ExitStrategy, Pager, page_all};
 use tracing::{debug, info};
@@ -433,6 +438,21 @@ pub(crate) fn print_default_systems_changed(
     for system in change.added {
         info(format!("packages have been added for '{system}'"));
     }
+}
+
+pub(crate) fn local_change(env: &ConcreteEnvironment) {
+    if let ConcreteEnvironment::Managed(env) = env {
+        linked_directory_change(env);
+    }
+}
+
+pub(crate) fn linked_directory_change(env: &ManagedEnvironment) {
+    let Ok(dir) = env.parent_path() else { return };
+    info(formatdoc! {"
+        Changes to {name} are local to '{path}'.
+        Run 'flox push' in that directory to send them to FloxHub.",
+        name = env.env_ref(), path = dir.display()
+    });
 }
 
 /// Warns, when dropped, if the environment's manifest.toml had the systems

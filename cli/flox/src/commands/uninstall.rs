@@ -141,6 +141,7 @@ impl Uninstall {
         drop(former_default_systems_notice);
 
         warn_manifest_changes_for_services(&flox, &concrete_environment);
+        message::local_change(&concrete_environment);
 
         let hub = EventsHub::global();
         for modification in attempt.modifications.iter() {

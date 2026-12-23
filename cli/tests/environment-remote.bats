@@ -551,3 +551,19 @@ EOF
   cmp original .flox/env/manifest.toml
   cmp original.lock .flox/env/manifest.lock
 }
+
+@test "only a linked directory edit names its local copy and suggests push" {
+  make_empty_remote_env
+  "$FLOX_BIN" pull owner/test
+  printf 'version = 1\n# local\n' >draft.toml
+  run "$FLOX_BIN" edit -f draft.toml
+  assert_success
+  assert_output --partial "Changes to owner/test are local to '$PWD'."
+  assert_output --partial "Run 'flox push'"
+  run "$FLOX_BIN" edit -f draft.toml
+  assert_success
+  refute_output --partial "are local to"
+  run "$FLOX_BIN" edit -r owner/test -f draft.toml
+  assert_success
+  refute_output --partial "are local to"
+}
