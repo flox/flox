@@ -10,6 +10,7 @@ use std::num::NonZeroU8;
 use catalog_api_v1::types as api_types;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use tracing::debug;
 use url::Url;
 
 use crate::DEFAULT_STABILITY;
@@ -134,17 +135,76 @@ pub use api_types::{
     StorepathStatusResponse,
 };
 
-/// Give callers a stable warning list without exposing the generated response.
-/// An absent list is treated as empty.
-#[derive(Debug, Clone, PartialEq, Default)]
+/// Give callers a stable view of the published build without exposing the
+/// generated response. An absent warning list is treated as empty.
+#[derive(Debug, Clone, PartialEq)]
 pub struct PublishReceipt {
     pub warnings: Vec<PublishWarning>,
+    pub build_coordinate: BuildCoordinate,
+    /// Whether the build's source is its base catalog, which shows only the
+    /// base part of the coordinate.
+    pub source_is_base_catalog: bool,
 }
 
 impl From<PackageBuildResponse> for PublishReceipt {
     fn from(value: PackageBuildResponse) -> Self {
         Self {
             warnings: value.warnings,
+            build_coordinate: value.build_coordinate,
+            source_is_base_catalog: value.source_is_base_catalog,
+        }
+    }
+}
+
+/// A build that check-build reported as already published. The server sets
+/// every field but `version` on such an answer; the generated response
+/// leaves them optional only because a miss carries none of them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AlreadyPublishedBuild {
+    pub build_coordinate: BuildCoordinate,
+    /// Whether the build's source is its base catalog, which shows only the
+    /// base part of the coordinate.
+    pub source_is_base_catalog: bool,
+    pub version: Option<String>,
+    pub published_at: chrono::DateTime<chrono::Utc>,
+    pub source_rev: String,
+}
+
+impl TryFrom<CheckBuildResponse> for AlreadyPublishedBuild {
+    type Error = FloxhubClientError;
+
+    fn try_from(value: CheckBuildResponse) -> Result<Self, Self::Error> {
+        match (
+            value.build_coordinate,
+            value.source_is_base_catalog,
+            value.published_at,
+            value.source_rev,
+        ) {
+            (
+                Some(build_coordinate),
+                Some(source_is_base_catalog),
+                Some(published_at),
+                Some(source_rev),
+            ) => Ok(Self {
+                build_coordinate,
+                source_is_base_catalog,
+                version: value.version,
+                published_at,
+                source_rev,
+            }),
+            (build_coordinate, source_is_base_catalog, published_at, source_rev) => {
+                let missing: Vec<&str> = [
+                    ("build_coordinate", build_coordinate.is_none()),
+                    ("source_is_base_catalog", source_is_base_catalog.is_none()),
+                    ("published_at", published_at.is_none()),
+                    ("source_rev", source_rev.is_none()),
+                ]
+                .into_iter()
+                .filter_map(|(field, is_missing)| is_missing.then_some(field))
+                .collect();
+                debug!(?missing, "check-build hit is missing fields");
+                Err(FloxhubClientError::IncompleteAlreadyPublished)
+            },
         }
     }
 }

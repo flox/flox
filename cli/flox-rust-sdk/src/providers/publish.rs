@@ -9,6 +9,7 @@ use flox_manifest::parsed::latest::BuildSandbox;
 use floxhub_client::{
     BaseCatalogUrl,
     BaseCatalogUrlError,
+    BuildCoordinate,
     BuildType,
     CatalogClientTrait,
     CatalogFlakeFetcher,
@@ -132,6 +133,12 @@ pub enum PublishError {
     #[error("Publish canceled. The registered source was not changed.")]
     LineageChangeDeclined,
 
+    /// The registration a publish was bound to changed during the build.
+    #[error(
+        "The registered source changed while the package built. Run 'flox publish' again to review the new source."
+    )]
+    LineageChangedDuringBuild,
+
     /// A deep override attribute name failed the catalog's non-empty-name
     /// constraint. `deep_override_attr_paths_in` scans real directory and
     /// file names, which are never empty, so this should not occur in
@@ -179,7 +186,7 @@ impl LineageOverride {
 }
 
 /// Publish outcome that lets the command show warnings before polling.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PublishOutcome {
     /// `true` when the caller should wait for an external publisher to
     /// confirm completion (Publisher mode); `false` when the CLI has
@@ -188,6 +195,11 @@ pub struct PublishOutcome {
     pub needs_publisher_wait: bool,
     /// Non-fatal server diagnostics to display before completion polling.
     pub warnings: Vec<PublishWarning>,
+    /// Identifies the build the server recorded, which may be one that was
+    /// already published.
+    pub build_coordinate: BuildCoordinate,
+    /// Whether the build's source is its base catalog.
+    pub source_is_base_catalog: bool,
 }
 
 /// The `Publish` trait describes the high level behavior of publishing a package to a catalog.
@@ -255,6 +267,11 @@ async fn publish_build_with_confirmation(
     let result = client
         .publish_build(catalog_name, package_name, &build_info)
         .await;
+    if let Err(FloxhubClientError::SourceLineageChange(_)) = &result
+        && lineage_override != LineageOverride::Refuse
+    {
+        return Err(PublishError::LineageChangedDuringBuild);
+    }
     if let Err(FloxhubClientError::SourceLineageChange(change)) = &result
         && lineage_override == LineageOverride::Refuse
         && confirm(change).await?
@@ -915,6 +932,8 @@ where
         Ok(PublishOutcome {
             needs_publisher_wait,
             warnings: receipt.warnings,
+            build_coordinate: receipt.build_coordinate,
+            source_is_base_catalog: receipt.source_is_base_catalog,
         })
     }
 
@@ -1748,14 +1767,26 @@ pub mod tests {
             "locked_base_catalog_url": "https://github.com/flox/nixpkgs?rev=abc123"
         }))
         .unwrap();
+        let coordinate = serde_json::json!({
+            "src_rev_count": 42,
+            "catalog_inputs_index": 2,
+            "base_rev_count": 1078696
+        });
         let response_body = if warn_on_success {
-            serde_json::json!({"warnings": [{
-                "code": "input_lineage_changed",
-                "input": "dependency",
-                "message": INPUT_LINEAGE_WARNING
-            }]})
+            serde_json::json!({
+                "warnings": [{
+                    "code": "input_lineage_changed",
+                    "input": "dependency",
+                    "message": INPUT_LINEAGE_WARNING
+                }],
+                "build_coordinate": coordinate,
+                "source_is_base_catalog": false
+            })
         } else {
-            serde_json::json!({})
+            serde_json::json!({
+                "build_coordinate": coordinate,
+                "source_is_base_catalog": false
+            })
         };
         // Spelled out rather than taken from `LineageOverride::apply`, so a
         // regression there shows up as an unmatched request.
@@ -1885,15 +1916,11 @@ pub mod tests {
     }
 
     /// An override that was already granted is never widened after the
-    /// build: a refused bound publish stops so a re-run can confirm the new
-    /// registration.
+    /// build: a refused bound publish stops, without suggesting the flag it
+    /// already carried, so a re-run can confirm the new registration.
     #[tokio::test]
     async fn publish_lineage_refusal_of_a_granted_override_is_not_retried() {
-        let refusal = SourceLineageChange {
-            registered: "github.com/org/original (ref main)".to_owned(),
-            requested: "github.com/org/moved (ref release)".to_owned(),
-        }
-        .to_string();
+        let refusal = PublishError::LineageChangedDuringBuild.to_string();
         for lineage_override in [
             LineageOverride::Unbound,
             LineageOverride::Expected(RegisteredSource {
