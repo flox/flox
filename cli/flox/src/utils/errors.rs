@@ -730,6 +730,7 @@ pub fn format_resolve_error(err: &ResolveError) -> String {
 
             Supported systems are: aarch64-linux, x86_64-linux, aarch64-darwin
         "},
+        ResolveError::DefaultSystems(_) => display_chain(err),
         ResolveError::RetiredSystem { .. } => display_chain(err),
         ResolveError::SystemUnavailableInManifest { .. } => display_chain(err),
         ResolveError::ResolutionFailed(_) => display_chain(err),

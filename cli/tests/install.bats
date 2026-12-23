@@ -450,6 +450,8 @@ EOF
 # ---------------------------------------------------------------------------- #
 
 @test "flake: github ref added to manifest" {
+  # Not a catch-all, so the replay server answers /info/systems itself.
+  export _FLOX_USE_CATALOG_MOCK="$MANUALLY_GENERATED/store/empty.yaml"
   "$FLOX_BIN" init
   input_flake="github:nixos/nixpkgs/$TEST_NIXPKGS_REV_NEW#hello"
   run "$FLOX_BIN" install "$input_flake"
@@ -459,6 +461,8 @@ EOF
 }
 
 @test "flake: https ref added to manifest" {
+  # Not a catch-all, so the replay server answers /info/systems itself.
+  export _FLOX_USE_CATALOG_MOCK="$MANUALLY_GENERATED/store/empty.yaml"
   "$FLOX_BIN" init
   input_flake="https://github.com/nixos/nixpkgs/archive/$TEST_NIXPKGS_REV_NEW.tar.gz#hello"
   run "$FLOX_BIN" install "$input_flake"
@@ -472,6 +476,8 @@ EOF
 # bats test_tags=install:install-store-path
 @test "'flox install' install-store-path" {
   skip_x86_64_darwin_default_systems
+  # Not a catch-all, so the replay server answers /info/systems itself.
+  export _FLOX_USE_CATALOG_MOCK="$MANUALLY_GENERATED/store/empty.yaml"
   "$FLOX_BIN" init
   hello_store_path="$(nix build \
     --extra-experimental-features 'nix-command flakes' \
@@ -493,6 +499,8 @@ EOF
 # bats test_tags=install:install-store-path
 @test "'flox install' install-store-path from link" {
   skip_x86_64_darwin_default_systems
+  # Not a catch-all, so the replay server answers /info/systems itself.
+  export _FLOX_USE_CATALOG_MOCK="$MANUALLY_GENERATED/store/empty.yaml"
  "$FLOX_BIN" init
   vim_store_path="$(nix build \
     --extra-experimental-features 'nix-command flakes' \

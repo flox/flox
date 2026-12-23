@@ -38,7 +38,6 @@ use flox_manifest::parsed::latest::{
 };
 use flox_manifest::parsed::{Inner, latest};
 use flox_manifest::raw::{
-    DEFAULT_SYSTEMS_STR,
     MANIFEST_INSTALL_KEY,
     MANIFEST_OPTIONS_KEY,
     MANIFEST_SYSTEMS_KEY,
@@ -73,6 +72,7 @@ use crate::flox::Flox;
 use crate::models::environment::fetcher::IncludeFetcher;
 use crate::models::environment::{CoreEnvironmentError, EnvironmentError};
 use crate::providers::catalog::{UnknownStabilityError, check_stability_available};
+use crate::providers::default_systems::DefaultSystemsError;
 use crate::providers::flake_installable_locker::{
     FlakeInstallableError,
     FlakeInstallableToLock,
@@ -83,6 +83,9 @@ use crate::providers::flake_installable_locker::{
 pub enum ResolveError {
     #[error("failed to resolve packages")]
     CatalogResolve(#[from] floxhub_client::ResolveError),
+
+    #[error(transparent)]
+    DefaultSystems(#[from] DefaultSystemsError),
 
     // todo: this should probably part of some validation logic of the manifest file
     //       rather than occurring during the locking process creation
@@ -537,7 +540,48 @@ impl HeldBackGroup {
 /// and an optionally pre-existing lockfile.
 pub struct LockManifest;
 
+/// The merged manifest, unchanged, with the systems resolution locks for.
+#[derive(Debug, Clone)]
+pub struct ResolutionManifest {
+    manifest: ManifestLatest,
+    systems: Vec<String>,
+}
+
+impl ResolutionManifest {
+    pub fn manifest(&self) -> &ManifestLatest {
+        &self.manifest
+    }
+
+    /// `options.systems` if the manifest sets it, otherwise the catalog's
+    /// default, or none for a manifest that installs nothing.
+    pub fn systems(&self) -> &[String] {
+        &self.systems
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_systems(manifest: ManifestLatest, systems: Vec<String>) -> Self {
+        Self { manifest, systems }
+    }
+}
+
 impl LockManifest {
+    /// The systems to lock `merged` for. The catalog is asked only when the
+    /// manifest sets no `options.systems` and installs something.
+    pub(crate) async fn resolution_manifest(
+        flox: &Flox,
+        merged: &ManifestLatest,
+    ) -> Result<ResolutionManifest, ResolveError> {
+        let systems = match &merged.options.systems {
+            Some(systems) => systems.clone(),
+            None if merged.install.inner().is_empty() => vec![],
+            None => flox.default_systems().await?.to_vec(),
+        };
+        Ok(ResolutionManifest {
+            manifest: merged.clone(),
+            systems,
+        })
+    }
+
     #[allow(clippy::type_complexity)]
     fn seed_mapping(
         maybe_seed: Option<&Lockfile>,
@@ -555,7 +599,7 @@ impl LockManifest {
     /// Creates package groups from a flat map of (catalog) install descriptors
     ///
     /// A group is created for each unique combination of (`descriptor.package_group` ｘ `descriptor.systems``).
-    /// If descriptor.systems is [None], a group with `default_system` is created for each `package_group`.
+    /// If descriptor.systems is [None], a group for each of `resolution.systems()` is created for each `package_group`.
     /// Each group contains a list of package descriptors that belong to that group.
     ///
     /// `seed_lockfile` is used to provide existing derivations for packages that are already locked,
@@ -574,13 +618,13 @@ impl LockManifest {
     /// fallible conversions like that would be unnecessary,
     /// or would be pushed higher up.
     fn collect_resolution_package_groups(
-        manifest: &ManifestLatest,
+        resolution: &ResolutionManifest,
         seed: Option<&Lockfile>,
     ) -> Result<impl Iterator<Item = PackageGroup>, ResolveError> {
+        let manifest = resolution.manifest();
         let seed_locked_packages = Self::seed_mapping(seed)?;
         let seed_manifest = seed.map(Lockfile::migrated_manifest).transpose()?;
         let pkgs_by_group = manifest.catalog_pkgs_by_group();
-        let manifest_systems = manifest.options.systems.as_deref();
         let maybe_licenses = manifest
             .options
             .allow
@@ -593,9 +637,8 @@ impl LockManifest {
                     Some(licenses)
                 }
             });
-        let default_systems = &*DEFAULT_SYSTEMS_STR;
         let pkg_systems = |install_id: &str, pkg: &PackageDescriptorCatalog| {
-            let available_systems = manifest_systems.unwrap_or(default_systems);
+            let available_systems = resolution.systems();
             let package_systems = pkg.systems.as_deref();
             for system in package_systems.into_iter().flatten() {
                 if !available_systems.contains(system) {
@@ -607,8 +650,7 @@ impl LockManifest {
                 }
             }
             package_systems
-                .or(manifest_systems)
-                .unwrap_or(&*DEFAULT_SYSTEMS_STR)
+                .unwrap_or(available_systems)
                 .iter()
                 .sorted()
                 .map(|s| {
@@ -733,12 +775,20 @@ impl LockManifest {
         Self::check_retired_system(&merged, manifest.as_latest_schema(), compose.as_ref())
             .map_err(|e| EnvironmentError::Core(CoreEnvironmentError::Resolve(e)))?;
 
+        let resolution = Self::resolution_manifest(flox, &merged)
+            .await
+            .map_err(|e| EnvironmentError::Core(CoreEnvironmentError::Resolve(e)))?;
+
         let catalog = &flox.floxhub_client;
-        let packages =
-            Self::resolve_manifest(&merged, seed_lockfile, catalog, &flox.installable_locker)
-                .await
-                .map_err(|err| Self::mark_included_stability(err, manifest.as_latest_schema()))
-                .map_err(|e| EnvironmentError::Core(CoreEnvironmentError::Resolve(e)))?;
+        let packages = Self::resolve_manifest(
+            &resolution,
+            seed_lockfile,
+            catalog,
+            &flox.installable_locker,
+        )
+        .await
+        .map_err(|err| Self::mark_included_stability(err, manifest.as_latest_schema()))
+        .map_err(|e| EnvironmentError::Core(CoreEnvironmentError::Resolve(e)))?;
 
         let proposed_lockfile = Lockfile {
             version: Version,
@@ -793,7 +843,7 @@ impl LockManifest {
     /// resolves to need not be the page the group would choose unlocked, and
     /// comparing pages wouldn't show what keeps the group from upgrading.
     pub async fn find_held_back_groups(
-        manifest: &ManifestLatest,
+        manifest: &ResolutionManifest,
         seed_lockfile: Option<&Lockfile>,
         client: &impl floxhub_client::CatalogClientTrait,
     ) -> Result<Vec<HeldBackGroup>, ResolveError> {
@@ -1082,21 +1132,22 @@ impl LockManifest {
     /// and allows for potential parallelization in the future.
     #[instrument(skip_all, fields(progress = "Locking environment"))]
     async fn resolve_manifest(
-        manifest: &ManifestLatest,
+        resolution: &ResolutionManifest,
         seed_lockfile: Option<&Lockfile>,
         client: &impl floxhub_client::CatalogClientTrait,
         installable_locker: &impl InstallableLocker,
     ) -> Result<Vec<LockedPackage>, ResolveError> {
-        let catalog_groups = Self::collect_resolution_package_groups(manifest, seed_lockfile)?;
+        let manifest = resolution.manifest();
+        let catalog_groups = Self::collect_resolution_package_groups(resolution, seed_lockfile)?;
         let (mut already_locked_packages, groups_to_lock) =
             Self::split_fully_locked_groups(catalog_groups, seed_lockfile)?;
 
-        let flake_installables = Self::collect_flake_installables(manifest);
+        let flake_installables = Self::collect_flake_installables(resolution);
         let (already_locked_installables, installables_to_lock) =
             Self::split_locked_flake_installables(flake_installables, seed_lockfile)?;
 
         // Store paths are locked by definition
-        let locked_store_paths = Self::collect_store_paths(manifest)
+        let locked_store_paths = Self::collect_store_paths(resolution)
             .into_iter()
             .map(LockedPackage::StorePath)
             .collect();
@@ -1149,7 +1200,7 @@ impl LockManifest {
 
         // unpack locked packages from response
         let locked_packages: Vec<LockedPackage> =
-            Self::locked_packages_from_resolution(manifest, resolved)?
+            Self::locked_packages_from_resolution(resolution, resolved)?
                 .map(Into::into)
                 .collect();
 
@@ -1408,9 +1459,10 @@ impl LockManifest {
     ///       currently there is no api to request packages from specific pages
     /// TODO: handle json value conversion earlier in the shim (or the upstream spec)
     fn locked_packages_from_resolution<'manifest>(
-        manifest: &'manifest ManifestLatest,
+        resolution: &'manifest ResolutionManifest,
         groups: impl IntoIterator<Item = ResolvedPackageGroup> + 'manifest,
     ) -> Result<impl Iterator<Item = LockedPackageCatalog> + 'manifest, ResolveError> {
+        let manifest = resolution.manifest();
         let groups = groups.into_iter().collect::<Vec<_>>();
         let failed_group_indices = Self::detect_failed_resolutions(&groups);
         let failures = if failed_group_indices.is_empty() {
@@ -1422,7 +1474,7 @@ impl LockManifest {
                 .iter()
                 .map(|&i| groups[i].clone())
                 .collect::<Vec<_>>();
-            let failures = Self::collect_failures(&failed_groups, manifest)?;
+            let failures = Self::collect_failures(&failed_groups, resolution)?;
             Some(failures)
         };
         if let Some(failures) = failures
@@ -1459,8 +1511,9 @@ impl LockManifest {
     /// Constructs [ResolutionFailure]s from the failed groups
     fn collect_failures(
         failed_groups: &[ResolvedPackageGroup],
-        manifest: &ManifestLatest,
+        resolution: &ResolutionManifest,
     ) -> Result<Vec<ResolutionFailure>, ResolveError> {
+        let manifest = resolution.manifest();
         let mut failures = Vec::new();
         for group in failed_groups {
             tracing::debug!(
@@ -1509,7 +1562,7 @@ impl LockManifest {
                         tracing::debug!(kind = "version_not_found");
                         let Some(failure) = versions_at_other_stabilities.get(&inner.install_id)
                         else {
-                            Self::record_version_unavailable(&mut failures, inner, manifest);
+                            Self::record_version_unavailable(&mut failures, inner, resolution);
                             continue;
                         };
                         // The catalog sends one message per system; report
@@ -1527,7 +1580,7 @@ impl LockManifest {
                         tracing::debug!(kind = "attr_path_not_found.not_found_for_all_systems",);
                         ResolutionFailure::PackageUnavailableOnSomeSystems {
                             catalog_message: inner.clone(),
-                            invalid_systems: Self::determine_invalid_systems(inner, manifest)?,
+                            invalid_systems: Self::determine_invalid_systems(inner, resolution)?,
                         }
                     },
                     ResolutionMessage::AttrPathNotFoundSystemsNotOnSamePage(inner) => {
@@ -1567,7 +1620,7 @@ impl LockManifest {
     fn record_version_unavailable(
         failures: &mut Vec<ResolutionFailure>,
         msg: &MsgVersionNotFound,
-        manifest: &ManifestLatest,
+        resolution: &ResolutionManifest,
     ) {
         if msg.system.is_empty() {
             failures.push(ResolutionFailure::FallbackMessage {
@@ -1587,7 +1640,7 @@ impl LockManifest {
             reported.add_system(&msg.system);
             return;
         }
-        let failure = match VersionUnavailable::new(msg, manifest) {
+        let failure = match VersionUnavailable::new(msg, resolution) {
             Some(failure) => ResolutionFailure::VersionUnavailable(failure),
             None => ResolutionFailure::FallbackMessage {
                 msg: msg.msg.clone(),
@@ -1650,17 +1703,12 @@ impl LockManifest {
     /// available for
     fn determine_invalid_systems(
         r_msg: &MsgAttrPathNotFoundNotFoundForAllSystems,
-        manifest: &ManifestLatest,
+        resolution: &ResolutionManifest,
     ) -> Result<Vec<System>, ResolveError> {
-        let default_systems = HashSet::<_>::from_iter(DEFAULT_SYSTEMS_STR.iter());
         let valid_systems = HashSet::<_>::from_iter(&r_msg.valid_systems);
-        let manifest_systems = manifest
-            .options
-            .systems
-            .as_ref()
-            .map(HashSet::<_>::from_iter)
-            .unwrap_or(default_systems);
-        let pkg_descriptor = manifest
+        let manifest_systems = HashSet::<_>::from_iter(resolution.systems());
+        let pkg_descriptor = resolution
+            .manifest()
             .catalog_descriptor_with_id(&r_msg.install_id)
             .ok_or(ResolveError::InstallIdNotInManifest(
                 r_msg.install_id.clone(),
@@ -1778,8 +1826,9 @@ impl LockManifest {
     /// Collect store paths from the manifest and create a list of [LockedPackageStorePath].
     /// Since store paths are locked by definition,
     /// collection can directly map the descriptor to a locked package.
-    fn collect_store_paths(manifest: &ManifestLatest) -> Vec<LockedPackageStorePath> {
-        manifest
+    fn collect_store_paths(resolution: &ResolutionManifest) -> Vec<LockedPackageStorePath> {
+        resolution
+            .manifest()
             .install
             .inner()
             .iter()
@@ -1789,15 +1838,10 @@ impl LockManifest {
                     .map(|d| (install_id, d))
             })
             .flat_map(|(install_id, descriptor)| {
-                let systems = if let Some(ref d_systems) = descriptor.systems {
-                    d_systems.as_slice()
-                } else {
-                    manifest
-                        .options
-                        .systems
-                        .as_deref()
-                        .unwrap_or(&*DEFAULT_SYSTEMS_STR)
-                };
+                let systems = descriptor
+                    .systems
+                    .as_deref()
+                    .unwrap_or(resolution.systems());
 
                 systems.iter().map(move |system| LockedPackageStorePath {
                     install_id: install_id.clone(),
@@ -1838,17 +1882,17 @@ impl LockManifest {
     /// Collect flake installable descriptors from the manifest and create a list of
     /// [FlakeInstallableToLock] to be resolved.
     /// Each descriptor is resolved once per system supported by the manifest,
-    /// or other if not specified, for each system in [DEFAULT_SYSTEMS_STR].
+    /// or otherwise for each of [ResolutionManifest::systems].
     ///
     /// Unlike catalog packages, [FlakeInstallableToLock] are not affected by a seed lockfile.
     /// Already locked flake installables are split from the list in the second step using
     /// [Self::split_locked_flake_installables], based on the descriptor alone,
     /// no additional "marking" is needed.
     fn collect_flake_installables(
-        manifest: &ManifestLatest,
+        resolution: &ResolutionManifest,
     ) -> impl Iterator<Item = FlakeInstallableToLock> + '_ {
-        let default_systems = &*DEFAULT_SYSTEMS_STR;
-        manifest
+        resolution
+            .manifest()
             .install
             .inner()
             .iter()
@@ -1858,15 +1902,7 @@ impl LockManifest {
                     .map(|d| (install_id, d))
             })
             .flat_map(|(iid, d)| {
-                let systems = if let Some(ref d_systems) = d.systems {
-                    d_systems.as_slice()
-                } else {
-                    manifest
-                        .options
-                        .systems
-                        .as_deref()
-                        .unwrap_or(default_systems)
-                };
+                let systems = d.systems.as_deref().unwrap_or(resolution.systems());
                 systems.iter().map(move |s| FlakeInstallableToLock {
                     install_id: iid.clone(),
                     descriptor: d.clone(),
@@ -1928,13 +1964,14 @@ pub struct VersionUnavailable {
 
 impl VersionUnavailable {
     /// `None` when the manifest doesn't have the package.
-    fn new(msg: &MsgVersionNotFound, manifest: &ManifestLatest) -> Option<Self> {
-        let descriptor = manifest.catalog_descriptor_with_id(&msg.install_id)?;
+    fn new(msg: &MsgVersionNotFound, resolution: &ResolutionManifest) -> Option<Self> {
+        let descriptor = resolution
+            .manifest()
+            .catalog_descriptor_with_id(&msg.install_id)?;
         let mut requested_systems = descriptor
             .systems
             .as_deref()
-            .or(manifest.options.systems.as_deref())
-            .unwrap_or(&DEFAULT_SYSTEMS_STR)
+            .unwrap_or(resolution.systems())
             .to_vec();
         requested_systems.sort();
         Some(Self {
@@ -2212,10 +2249,9 @@ fn format_multiple_resolution_failures(failures: &[ResolutionFailure]) -> String
 
 #[cfg(test)]
 mod tests {
-    use std::sync::LazyLock;
+    use std::sync::{LazyLock, OnceLock};
 
     use flox_core::data::environment_ref::RemoteEnvironmentRef;
-    use flox_manifest::TypedOnly;
     use flox_manifest::lockfile::LockedInstallable;
     use flox_manifest::lockfile::test_helpers::{
         fake_catalog_package_lock,
@@ -2229,6 +2265,7 @@ mod tests {
         mk_test_manifest_from_contents,
     };
     use flox_manifest::test_helpers::with_latest_schema;
+    use flox_manifest::{Migrated, TypedOnly};
     use flox_test_utils::GENERATED_DATA;
     use floxhub_client::{
         ApiErrorResponse,
@@ -2242,6 +2279,7 @@ mod tests {
         PackageOutputs,
         PackageResolutionInfo,
         PackageSystem,
+        REPLAY_DEFAULT_SYSTEMS,
     };
     use indoc::indoc;
     use pollster::FutureExt;
@@ -2369,7 +2407,7 @@ mod tests {
     fn make_params_smoke() {
         let manifest = &*TEST_TYPED_MANIFEST_LATEST;
 
-        let params = LockManifest::collect_resolution_package_groups(manifest, None)
+        let params = LockManifest::collect_resolution_package_groups(&resolution(manifest), None)
             .unwrap()
             .collect::<Vec<_>>();
         assert_eq!(&params, &*TEST_RESOLUTION_PARAMS);
@@ -2448,9 +2486,10 @@ mod tests {
             stability: None,
         }];
 
-        let actual_params = LockManifest::collect_resolution_package_groups(&manifest, None)
-            .unwrap()
-            .collect::<Vec<_>>();
+        let actual_params =
+            LockManifest::collect_resolution_package_groups(&resolution(&manifest), None)
+                .unwrap()
+                .collect::<Vec<_>>();
 
         assert_eq!(actual_params, expected_params);
     }
@@ -2517,9 +2556,10 @@ mod tests {
             stability: None,
         }];
 
-        let actual_params = LockManifest::collect_resolution_package_groups(&manifest, None)
-            .unwrap()
-            .collect::<Vec<_>>();
+        let actual_params =
+            LockManifest::collect_resolution_package_groups(&resolution(&manifest), None)
+                .unwrap()
+                .collect::<Vec<_>>();
 
         assert_eq!(actual_params, expected_params);
     }
@@ -2547,7 +2587,8 @@ mod tests {
             .unwrap();
         let manifest = migrated.as_latest_schema();
 
-        let actual_result = LockManifest::collect_resolution_package_groups(manifest, None);
+        let resolved = resolution(manifest);
+        let actual_result = LockManifest::collect_resolution_package_groups(&resolved, None);
 
         assert!(
             matches!(actual_result, Err(ResolveError::SystemUnavailableInManifest {
@@ -2613,9 +2654,10 @@ mod tests {
             },
         ];
 
-        let actual_params = LockManifest::collect_resolution_package_groups(&manifest, None)
-            .unwrap()
-            .collect::<Vec<_>>();
+        let actual_params =
+            LockManifest::collect_resolution_package_groups(&resolution(&manifest), None)
+                .unwrap()
+                .collect::<Vec<_>>();
 
         assert_eq!(actual_params, expected_params);
     }
@@ -2640,7 +2682,7 @@ mod tests {
         );
 
         let actual_params = LockManifest::collect_resolution_package_groups(
-            &manifest,
+            &resolution(&manifest),
             Some(&*TEST_LOCKED_MANIFEST),
         )
         .unwrap()
@@ -2705,10 +2747,12 @@ mod tests {
 
         // ---------------------------------------------------------------------
 
-        let actual_params =
-            LockManifest::collect_resolution_package_groups(&manifest_before, Some(&seed))
-                .unwrap()
-                .collect::<Vec<_>>();
+        let actual_params = LockManifest::collect_resolution_package_groups(
+            &resolution(&manifest_before),
+            Some(&seed),
+        )
+        .unwrap()
+        .collect::<Vec<_>>();
 
         // the original derivation should be present and unchanged
         assert_eq!(
@@ -2755,10 +2799,12 @@ mod tests {
             .inner_mut()
             .insert(foo_after_iid.clone(), foo_after_descriptor.clone());
 
-        let actual_params =
-            LockManifest::collect_resolution_package_groups(&manifest_after, Some(&seed))
-                .unwrap()
-                .collect::<Vec<_>>();
+        let actual_params = LockManifest::collect_resolution_package_groups(
+            &resolution(&manifest_after),
+            Some(&seed),
+        )
+        .unwrap()
+        .collect::<Vec<_>>();
 
         // if the package changed, it should be re-resolved
         // i.e. the derivation should be None
@@ -2803,10 +2849,12 @@ mod tests {
             .inner_mut()
             .insert(foo_after_iid.clone(), foo_after_descriptor.clone());
 
-        let actual_params =
-            LockManifest::collect_resolution_package_groups(&manifest_after, Some(&seed))
-                .unwrap()
-                .collect::<Vec<_>>();
+        let actual_params = LockManifest::collect_resolution_package_groups(
+            &resolution(&manifest_after),
+            Some(&seed),
+        )
+        .unwrap()
+        .collect::<Vec<_>>();
 
         assert_eq!(
             actual_params[0].descriptors[0].derivation.as_ref(),
@@ -2851,18 +2899,20 @@ mod tests {
                 stability: Some("lts".to_string()),
             });
 
-        let actual_params =
-            LockManifest::collect_resolution_package_groups(&manifest_after, Some(&seed))
-                .unwrap()
-                .map(|group| {
-                    let derivations = group
-                        .descriptors
-                        .into_iter()
-                        .map(|descriptor| (descriptor.install_id, descriptor.derivation))
-                        .collect::<Vec<_>>();
-                    (group.name, group.stability, derivations)
-                })
+        let actual_params = LockManifest::collect_resolution_package_groups(
+            &resolution(&manifest_after),
+            Some(&seed),
+        )
+        .unwrap()
+        .map(|group| {
+            let derivations = group
+                .descriptors
+                .into_iter()
+                .map(|descriptor| (descriptor.install_id, descriptor.derivation))
                 .collect::<Vec<_>>();
+            (group.name, group.stability, derivations)
+        })
+        .collect::<Vec<_>>();
 
         assert_eq!(actual_params, vec![
             ("other".to_string(), None, vec![(
@@ -2906,18 +2956,20 @@ mod tests {
         let mut manifest_after = manifest_before.clone();
         manifest_after.options.stability = Some("stable".to_string());
 
-        let actual_params =
-            LockManifest::collect_resolution_package_groups(&manifest_after, Some(&seed))
-                .unwrap()
-                .map(|group| {
-                    let derivations = group
-                        .descriptors
-                        .into_iter()
-                        .map(|descriptor| (descriptor.install_id, descriptor.derivation))
-                        .collect::<Vec<_>>();
-                    (group.name, group.stability, derivations)
-                })
+        let actual_params = LockManifest::collect_resolution_package_groups(
+            &resolution(&manifest_after),
+            Some(&seed),
+        )
+        .unwrap()
+        .map(|group| {
+            let derivations = group
+                .descriptors
+                .into_iter()
+                .map(|descriptor| (descriptor.install_id, descriptor.derivation))
                 .collect::<Vec<_>>();
+            (group.name, group.stability, derivations)
+        })
+        .collect::<Vec<_>>();
 
         assert_eq!(actual_params, vec![
             ("other".to_string(), Some("stable".to_string()), vec![(
@@ -2970,9 +3022,10 @@ mod tests {
             stability: None,
         }];
 
-        let actual_params = LockManifest::collect_resolution_package_groups(&manifest, None)
-            .unwrap()
-            .collect::<Vec<_>>();
+        let actual_params =
+            LockManifest::collect_resolution_package_groups(&resolution(&manifest), None)
+                .unwrap()
+                .collect::<Vec<_>>();
 
         assert_eq!(actual_params, expected_params);
     }
@@ -2989,7 +3042,7 @@ mod tests {
             .inner_mut()
             .insert(foo_install_id.clone(), foo_descriptor.clone().into());
 
-        let expected: Vec<_> = DEFAULT_SYSTEMS_STR
+        let expected: Vec<_> = REPLAY_DEFAULT_SYSTEMS
             .iter()
             .map(|system| FlakeInstallableToLock {
                 install_id: foo_install_id.clone(),
@@ -2998,7 +3051,8 @@ mod tests {
             })
             .collect();
 
-        let actual: Vec<_> = LockManifest::collect_flake_installables(&manifest).collect();
+        let actual: Vec<_> =
+            LockManifest::collect_flake_installables(&resolution(&manifest)).collect();
 
         assert_eq!(actual, expected);
     }
@@ -3025,7 +3079,8 @@ mod tests {
             system: system.to_string(),
         }];
 
-        let actual: Vec<_> = LockManifest::collect_flake_installables(&manifest).collect();
+        let actual: Vec<_> =
+            LockManifest::collect_flake_installables(&resolution(&manifest)).collect();
 
         assert_eq!(actual, expected);
     }
@@ -3048,7 +3103,7 @@ mod tests {
             .inner_mut()
             .insert(bar_install_id.clone(), bar_descriptor.clone());
 
-        let expected: Vec<_> = DEFAULT_SYSTEMS_STR
+        let expected: Vec<_> = REPLAY_DEFAULT_SYSTEMS
             .iter()
             .map(|system| FlakeInstallableToLock {
                 install_id: foo_install_id.clone(),
@@ -3057,7 +3112,8 @@ mod tests {
             })
             .collect();
 
-        let actual: Vec<_> = LockManifest::collect_flake_installables(&manifest).collect();
+        let actual: Vec<_> =
+            LockManifest::collect_flake_installables(&resolution(&manifest)).collect();
 
         assert_eq!(actual, expected);
     }
@@ -3120,7 +3176,7 @@ mod tests {
         let manifest = &*TEST_TYPED_MANIFEST_LATEST;
 
         let locked_packages =
-            LockManifest::locked_packages_from_resolution(manifest, groups.clone())
+            LockManifest::locked_packages_from_resolution(&resolution(manifest), groups.clone())
                 .unwrap()
                 .collect::<Vec<_>>();
 
@@ -3276,7 +3332,7 @@ mod tests {
         .await;
 
         let locked_manifest = LockManifest::resolve_manifest(
-            manifest.as_latest_schema(),
+            &resolution(manifest.as_latest_schema()),
             None,
             &client,
             &InstallableLockerMock::new(),
@@ -3321,7 +3377,7 @@ mod tests {
         .await;
 
         let locked_manifest = LockManifest::resolve_manifest(
-            manifest.as_latest_schema(),
+            &resolution(manifest.as_latest_schema()),
             None,
             &client,
             &InstallableLockerMock::new(),
@@ -3361,7 +3417,7 @@ mod tests {
             catalog_replay_client(GENERATED_DATA.join("resolve/darwin_ps_incompatible.yaml")).await;
 
         let locked_manifest = LockManifest::resolve_manifest(
-            manifest.as_latest_schema(),
+            &resolution(manifest.as_latest_schema()),
             None,
             &client,
             &InstallableLockerMock::new(),
@@ -3403,7 +3459,7 @@ mod tests {
         let client = MockClient::new();
 
         let resolved_packages = LockManifest::resolve_manifest(
-            manifest.as_latest_schema(),
+            &resolution(manifest.as_latest_schema()),
             None,
             &client,
             &InstallableLockerMock::new(),
@@ -3425,10 +3481,12 @@ mod tests {
             hello_install_id.pkg-path = "hello"
         "#};
         let manifest = Manifest::parse_and_migrate(manifest_str, None).unwrap();
-        let package_groups: Vec<_> =
-            LockManifest::collect_resolution_package_groups(manifest.as_latest_schema(), None)
-                .unwrap()
-                .collect();
+        let package_groups: Vec<_> = LockManifest::collect_resolution_package_groups(
+            &resolution(manifest.as_latest_schema()),
+            None,
+        )
+        .unwrap()
+        .collect();
 
         assert_eq!(package_groups.len(), 1);
 
@@ -3441,7 +3499,7 @@ mod tests {
 
         // Derive the expectation from the source of truth so this test
         // doesn't encode a particular default set.
-        let expected_systems = DEFAULT_SYSTEMS_STR
+        let expected_systems = REPLAY_DEFAULT_SYSTEMS
             .iter()
             .sorted()
             .map(|s| PackageSystem::from_str(s).unwrap())
@@ -3488,8 +3546,9 @@ mod tests {
             .inner_mut()
             .insert(yeet_iid.clone(), yeet_descriptor.clone());
 
+        let resolved = resolution(&manifest);
         let groups =
-            LockManifest::collect_resolution_package_groups(&manifest, Some(&locked)).unwrap();
+            LockManifest::collect_resolution_package_groups(&resolved, Some(&locked)).unwrap();
 
         let (fully_locked, to_resolve): (Vec<_>, Vec<_>) =
             LockManifest::split_fully_locked_groups(groups, Some(&locked)).unwrap();
@@ -3588,9 +3647,10 @@ mod tests {
             .inner_mut()
             .insert(foo_iid, foo_descriptor_one_system.clone());
 
-        let groups = LockManifest::collect_resolution_package_groups(&manifest, Some(&locked))
-            .unwrap()
-            .collect::<Vec<_>>();
+        let groups =
+            LockManifest::collect_resolution_package_groups(&resolution(&manifest), Some(&locked))
+                .unwrap()
+                .collect::<Vec<_>>();
 
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].descriptors.len(), 1, "Expected only 1 descriptor");
@@ -3645,9 +3705,10 @@ mod tests {
             .inner_mut()
             .insert(foo_iid, foo_descriptor_two_systems.clone());
 
-        let groups = LockManifest::collect_resolution_package_groups(&manifest, Some(&locked))
-            .unwrap()
-            .collect::<Vec<_>>();
+        let groups =
+            LockManifest::collect_resolution_package_groups(&resolution(&manifest), Some(&locked))
+                .unwrap()
+                .collect::<Vec<_>>();
 
         assert_eq!(groups.len(), 1);
         assert_eq!(
@@ -3696,7 +3757,8 @@ mod tests {
             compose: None,
         };
 
-        let flake_installables = LockManifest::collect_flake_installables(&manifest);
+        let resolved = resolution(&manifest);
+        let flake_installables = LockManifest::collect_flake_installables(&resolved);
 
         let (locked, to_resolve): (Vec<_>, Vec<_>) =
             LockManifest::split_locked_flake_installables(flake_installables, Some(&locked))
@@ -3727,7 +3789,8 @@ mod tests {
             compose: None,
         };
 
-        let flake_installables = LockManifest::collect_flake_installables(&manifest);
+        let resolved = resolution(&manifest);
+        let flake_installables = LockManifest::collect_flake_installables(&resolved);
 
         let (locked, to_resolve): (Vec<_>, Vec<_>) =
             LockManifest::split_locked_flake_installables(flake_installables, Some(&locked))
@@ -3766,7 +3829,8 @@ mod tests {
             compose: None,
         };
 
-        let flake_installables = LockManifest::collect_flake_installables(&manifest);
+        let resolved = resolution(&manifest);
+        let flake_installables = LockManifest::collect_flake_installables(&resolved);
 
         let (locked, to_resolve): (Vec<_>, Vec<_>) =
             LockManifest::split_locked_flake_installables(flake_installables, Some(&locked))
@@ -3800,7 +3864,8 @@ mod tests {
         // system_2 is added to the manifest
         manifest.options.systems = Some(vec![system_1.to_string(), system_2.to_string()]);
 
-        let flake_installables = LockManifest::collect_flake_installables(&manifest);
+        let resolved = resolution(&manifest);
+        let flake_installables = LockManifest::collect_flake_installables(&resolved);
 
         let (locked, to_resolve): (Vec<_>, Vec<_>) =
             LockManifest::split_locked_flake_installables(flake_installables, Some(&locked))
@@ -3932,7 +3997,7 @@ mod tests {
         let client_mock = auto_recording_catalog_client("hello_aarch64-darwin");
 
         let resolved_packages = LockManifest::resolve_manifest(
-            &manifest,
+            &resolution(&manifest),
             Some(&locked),
             &client_mock,
             &PanickingLocker,
@@ -3972,7 +4037,7 @@ mod tests {
         locker_mock.push_lock_result(Ok(bar_locked.locked_installable));
 
         let resolved_packages = LockManifest::resolve_manifest(
-            &manifest,
+            &resolution(&manifest),
             Some(&locked),
             &MockClient::default(),
             &locker_mock,
@@ -4017,7 +4082,7 @@ mod tests {
 
         let locker_mock = InstallableLockerMock::new();
         let resolved_packages = LockManifest::resolve_manifest(
-            &manifest_priority_after,
+            &resolution(&manifest_priority_after),
             Some(&locked),
             &MockClient::default(),
             &locker_mock,
@@ -4058,7 +4123,7 @@ mod tests {
         let client = MockClient::new();
         assert!(matches!(
             LockManifest::resolve_manifest(
-                &manifest,
+                &resolution(&manifest),
                 Some(&locked),
                 &client,
                 &InstallableLockerMock::new()
@@ -4094,10 +4159,14 @@ mod tests {
             Response::GetBaseCatalog(BaseCatalogInfo::new_mock()),
         ]);
 
-        let err =
-            LockManifest::resolve_manifest(&manifest, None, &client, &InstallableLockerMock::new())
-                .await
-                .unwrap_err();
+        let err = LockManifest::resolve_manifest(
+            &resolution(&manifest),
+            None,
+            &client,
+            &InstallableLockerMock::new(),
+        )
+        .await
+        .unwrap_err();
 
         let ResolveError::UnknownStability {
             setting,
@@ -4136,10 +4205,14 @@ mod tests {
             Response::GetBaseCatalog(BaseCatalogInfo::new_mock()),
         ]);
 
-        let err =
-            LockManifest::resolve_manifest(&manifest, None, &client, &InstallableLockerMock::new())
-                .await
-                .unwrap_err();
+        let err = LockManifest::resolve_manifest(
+            &resolution(&manifest),
+            None,
+            &client,
+            &InstallableLockerMock::new(),
+        )
+        .await
+        .unwrap_err();
 
         let ResolveError::UnknownStability { setting, .. } = err else {
             panic!("expected an unknown stability error, got: {err:?}");
@@ -4198,9 +4271,14 @@ mod tests {
         let mut client = MockClient::new();
         reset_mocks(&mut client, responses);
 
-        LockManifest::resolve_manifest(&manifest, None, &client, &InstallableLockerMock::new())
-            .await
-            .unwrap_err()
+        LockManifest::resolve_manifest(
+            &resolution(&manifest),
+            None,
+            &client,
+            &InstallableLockerMock::new(),
+        )
+        .await
+        .unwrap_err()
     }
 
     fn catalog_error_response(status: u16) -> Response {
@@ -4280,7 +4358,7 @@ mod tests {
         .await;
         assert!(matches!(
             LockManifest::resolve_manifest(
-                manifest.as_latest_schema(),
+                &resolution(manifest.as_latest_schema()),
                 None,
                 &client,
                 &InstallableLockerMock::new()
@@ -4455,7 +4533,8 @@ mod tests {
         systems = ["aarch64-linux", "x86_64-linux"]
         "#});
         let manifest = toml_edit::de::from_str::<ManifestLatest>(&manifest_contents).unwrap();
-        let installables = LockManifest::collect_flake_installables(&manifest).collect::<Vec<_>>();
+        let installables =
+            LockManifest::collect_flake_installables(&resolution(&manifest)).collect::<Vec<_>>();
         assert_eq!(installables.len(), 1);
         assert_eq!(installables[0].system.as_str(), "x86_64-linux");
     }
@@ -5222,7 +5301,7 @@ mod tests {
             },
         ])]);
         let err = LockManifest::resolve_manifest(
-            manifest.as_latest_schema(),
+            &resolution(manifest.as_latest_schema()),
             None,
             &client,
             &InstallableLockerMock::new(),
@@ -5382,16 +5461,16 @@ mod tests {
                 go.pkg-path = "go"
                 go.version = ">= 1.23"
             "#},
-            DEFAULT_SYSTEMS_STR
+            REPLAY_DEFAULT_SYSTEMS
                 .iter()
                 .map(|system| version_not_found_unannotated("go", system))
                 .collect(),
         )
         .await;
-        let requested = DEFAULT_SYSTEMS_STR
+        let requested = REPLAY_DEFAULT_SYSTEMS
             .iter()
             .sorted()
-            .map(String::as_str)
+            .copied()
             .collect::<Vec<_>>();
 
         assert_eq!(failures, vec![version_unavailable(
@@ -6856,9 +6935,13 @@ mod tests {
         let mut client = MockClient::new();
         reset_mocks(&mut client, vec![Response::Resolve(vec![])]);
 
-        let found = LockManifest::find_held_back_groups(manifest.as_latest_schema(), None, &client)
-            .await
-            .unwrap();
+        let found = LockManifest::find_held_back_groups(
+            &resolution(manifest.as_latest_schema()),
+            None,
+            &client,
+        )
+        .await
+        .unwrap();
 
         assert_eq!(found, vec![]);
         assert_eq!(*client.last_candidate_pages.lock().unwrap(), Some(1));
@@ -6881,7 +6964,7 @@ mod tests {
         let client = MockClient::new();
 
         let found = LockManifest::find_held_back_groups(
-            manifest.as_latest_schema(),
+            &resolution(manifest.as_latest_schema()),
             Some(&*TEST_LOCKED_MANIFEST),
             &client,
         )
@@ -6905,11 +6988,208 @@ mod tests {
         "#}));
         let client = MockClient::new();
 
-        let found = LockManifest::find_held_back_groups(manifest.as_latest_schema(), None, &client)
-            .await
-            .unwrap();
+        let found = LockManifest::find_held_back_groups(
+            &resolution(manifest.as_latest_schema()),
+            None,
+            &client,
+        )
+        .await
+        .unwrap();
 
         assert_eq!(found, vec![]);
         assert_eq!(*client.last_candidate_pages.lock().unwrap(), None);
+    }
+
+    /// `manifest` resolved for its `options.systems`, else the replay default.
+    fn resolution(manifest: &ManifestLatest) -> ResolutionManifest {
+        let systems = manifest.options.systems.clone().unwrap_or_else(|| {
+            REPLAY_DEFAULT_SYSTEMS
+                .iter()
+                .map(|system| system.to_string())
+                .collect()
+        });
+        ResolutionManifest::with_systems(manifest.clone(), systems)
+    }
+
+    /// A `Flox` whose catalog's default systems are `systems`.
+    fn flox_with_default_systems(systems: &[&str]) -> (Flox, tempfile::TempDir) {
+        let (mut flox, tempdir) = flox_instance();
+        flox.default_systems_memo = OnceLock::from(
+            systems
+                .iter()
+                .map(|system| system.to_string())
+                .collect::<Vec<_>>(),
+        );
+        (flox, tempdir)
+    }
+
+    /// A `Flox` whose unreachable catalog must be asked for the default.
+    fn flox_asking_unreachable_catalog() -> (Flox, tempfile::TempDir) {
+        let (mut flox, tempdir) = flox_instance();
+        flox.default_systems_memo = OnceLock::new();
+        (flox, tempdir)
+    }
+
+    fn manifest_with_foo(extra: &str) -> Manifest<Migrated> {
+        mk_test_manifest_from_contents(with_latest_schema(format!(
+            "[install]\nfoo.pkg-path = \"foo\"\n{extra}"
+        )))
+    }
+
+    #[tokio::test]
+    async fn resolution_manifest_locks_for_a_public_style_default() {
+        let (flox, _tempdir) = flox_with_default_systems(&REPLAY_DEFAULT_SYSTEMS);
+        let manifest = manifest_with_foo("");
+
+        let resolution = LockManifest::resolution_manifest(&flox, manifest.as_latest_schema())
+            .await
+            .unwrap();
+
+        assert_eq!(resolution.systems(), REPLAY_DEFAULT_SYSTEMS);
+    }
+
+    #[tokio::test]
+    async fn linux_only_default_refuses_a_darwin_package() {
+        let (flox, _tempdir) = flox_with_default_systems(&["aarch64-linux", "x86_64-linux"]);
+        let manifest = manifest_with_foo("foo.systems = [\"aarch64-darwin\"]\n");
+        let resolution = LockManifest::resolution_manifest(&flox, manifest.as_latest_schema())
+            .await
+            .unwrap();
+
+        assert_eq!(resolution.systems(), ["aarch64-linux", "x86_64-linux"]);
+        let Err(ResolveError::SystemUnavailableInManifest {
+            install_id,
+            system,
+            enabled_systems,
+        }) = LockManifest::collect_resolution_package_groups(&resolution, None)
+        else {
+            panic!("expected SystemUnavailableInManifest");
+        };
+        assert_eq!(
+            (install_id.as_str(), system.as_str(), enabled_systems),
+            ("foo", "aarch64-darwin", vec![
+                "aarch64-linux".to_string(),
+                "x86_64-linux".to_string()
+            ])
+        );
+    }
+
+    #[tokio::test]
+    async fn explicit_options_systems_override_the_default_without_asking() {
+        let (flox, _tempdir) = flox_asking_unreachable_catalog();
+        let manifest = manifest_with_foo("\n[options]\nsystems = [\"x86_64-linux\"]\n");
+
+        let resolution = LockManifest::resolution_manifest(&flox, manifest.as_latest_schema())
+            .await
+            .unwrap();
+
+        assert_eq!(resolution.systems(), ["x86_64-linux"]);
+        assert!(flox.default_systems_memo.get().is_none());
+    }
+
+    #[tokio::test]
+    async fn empty_environment_does_not_ask_for_the_default() {
+        let (flox, _tempdir) = flox_asking_unreachable_catalog();
+
+        let resolution = LockManifest::resolution_manifest(&flox, &ManifestLatest::default())
+            .await
+            .unwrap();
+
+        assert_eq!(resolution.systems(), [] as [&str; 0]);
+    }
+
+    #[tokio::test]
+    async fn locking_packages_fails_when_the_default_is_unavailable() {
+        let (flox, _tempdir) = flox_asking_unreachable_catalog();
+        let manifest = manifest_with_foo("");
+
+        let err = LockManifest::resolution_manifest(&flox, manifest.as_latest_schema())
+            .await
+            .unwrap_err();
+
+        assert!(matches!(err, ResolveError::DefaultSystems(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn lock_update_drops_systems_no_longer_in_the_default() {
+        let (flox, _tempdir) = flox_with_default_systems(&["aarch64-linux", "x86_64-linux"]);
+        let manifest = manifest_with_foo("");
+        let (_, _, fake_locked) = fake_catalog_package_lock("foo", None);
+        let packages = ["aarch64-darwin", "aarch64-linux", "x86_64-linux"]
+            .map(|system| {
+                LockedPackageCatalog {
+                    install_id: "foo".to_string(),
+                    system: system.to_string(),
+                    ..fake_locked.clone()
+                }
+                .into()
+            })
+            .to_vec();
+        let seed = Lockfile {
+            version: Version::<1>,
+            manifest: manifest.as_typed_only(),
+            packages,
+            compose: None,
+        };
+
+        let lockfile = LockManifest::lock_manifest(
+            &flox,
+            &manifest.as_migrated_typed_only(),
+            Some(&seed),
+            &IncludeFetcher {
+                base_directory: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let locked_systems = lockfile
+            .packages
+            .iter()
+            .map(|package| package.system().to_string())
+            .sorted()
+            .collect::<Vec<_>>();
+        assert_eq!(locked_systems, ["aarch64-linux", "x86_64-linux"]);
+        assert_eq!(
+            lockfile
+                .migrated_manifest()
+                .unwrap()
+                .as_latest_schema()
+                .options
+                .systems,
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn lock_update_keeps_systems_the_manifest_lists() {
+        let (flox, _tempdir) = flox_with_default_systems(&["aarch64-linux", "x86_64-linux"]);
+        let manifest = manifest_with_foo("\n[options]\nsystems = [\"aarch64-darwin\"]\n");
+        let (_, _, fake_locked) = fake_catalog_package_lock("foo", None);
+        let seed = Lockfile {
+            version: Version::<1>,
+            manifest: manifest.as_typed_only(),
+            packages: vec![
+                LockedPackageCatalog {
+                    install_id: "foo".to_string(),
+                    ..fake_locked
+                }
+                .into(),
+            ],
+            compose: None,
+        };
+
+        let lockfile = LockManifest::lock_manifest(
+            &flox,
+            &manifest.as_migrated_typed_only(),
+            Some(&seed),
+            &IncludeFetcher {
+                base_directory: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(lockfile.packages, seed.packages);
     }
 }
