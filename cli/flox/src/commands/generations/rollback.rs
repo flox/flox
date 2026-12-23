@@ -58,6 +58,9 @@ impl Rollback {
 
         debug!(%previously_active_generation_id, "target generation determined, attempting rollback");
         env.switch_generation(&flox, previously_active_generation_id)?;
+        if let GenerationsEnvironment::Managed(dir) = &env {
+            message::linked_directory_change(dir);
+        }
         message::updated(format!(
             "Switched to generation {previously_active_generation_id}"
         ));

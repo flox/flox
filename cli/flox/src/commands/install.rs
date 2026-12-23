@@ -299,6 +299,7 @@ impl Install {
                 message::warning(warning);
             }
             warn_manifest_changes_for_services(&flox, &concrete_environment);
+            message::local_change(&concrete_environment);
         }
 
         // Both telemetry stacks emit in parallel through the dormant

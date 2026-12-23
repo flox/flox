@@ -45,6 +45,9 @@ impl Switch {
         let to = self.target_generation;
         debug!(%to, "target generation provided, attempting rollback");
         env.switch_generation(&flox, to)?;
+        if let GenerationsEnvironment::Managed(dir) = &env {
+            message::linked_directory_change(dir);
+        }
         message::updated(format!("Switched to generation {to}"));
         Ok(())
     }

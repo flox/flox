@@ -114,6 +114,7 @@ impl Upgrade {
 
             // `store_path` is only set when the upgrade wrote a new lockfile.
             if result.store_path.is_some() {
+                message::local_change(&environment);
                 message::print_default_systems_changed(
                     result.old_lockfile.as_ref(),
                     &result.new_lockfile,

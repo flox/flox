@@ -279,6 +279,7 @@ impl Edit {
                 }
 
                 warn_manifest_changes_for_services(flox, environment);
+                message::local_change(environment);
 
                 message::print_default_systems_changed(
                     old_lockfile.as_ref().as_ref(),
