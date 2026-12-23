@@ -1092,6 +1092,20 @@ manifest packages were built via the traditional flox manifest workflow.*/
     ///      "title": "Already Published",
     ///      "type": "boolean"
     ///    },
+    ///    "build_coordinate": {
+    ///      "oneOf": [
+    ///        {
+    ///          "type": "null"
+    ///        },
+    ///        {
+    ///          "allOf": [
+    ///            {
+    ///              "$ref": "#/components/schemas/BuildCoordinate"
+    ///            }
+    ///          ]
+    ///        }
+    ///      ]
+    ///    },
     ///    "lineage_changed": {
     ///      "title": "Lineage Changed",
     ///      "description": "Whether publishing from the requested source would replace `registered_source`.",
@@ -1121,6 +1135,14 @@ manifest packages were built via the traditional flox manifest workflow.*/
     ///        }
     ///      ]
     ///    },
+    ///    "source_is_base_catalog": {
+    ///      "title": "Source Is Base Catalog",
+    ///      "description": "Whether the build's source revision is its base catalog revision, as for nixpkgs builds and variants such as `flox-cuda`. Set on a hit.",
+    ///      "type": [
+    ///        "boolean",
+    ///        "null"
+    ///      ]
+    ///    },
     ///    "source_rev": {
     ///      "title": "Source Rev",
     ///      "type": [
@@ -1135,6 +1157,13 @@ manifest packages were built via the traditional flox manifest workflow.*/
     ///        "null"
     ///      ],
     ///      "format": "date-time"
+    ///    },
+    ///    "version": {
+    ///      "title": "Version",
+    ///      "type": [
+    ///        "string",
+    ///        "null"
+    ///      ]
     ///    }
     ///  }
     ///}
@@ -1143,6 +1172,8 @@ manifest packages were built via the traditional flox manifest workflow.*/
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
     pub struct CheckBuildResponse {
         pub already_published: bool,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub build_coordinate: ::std::option::Option<BuildCoordinate>,
         ///Whether publishing from the requested source would replace `registered_source`.
         #[serde(default)]
         pub lineage_changed: bool,
@@ -1153,12 +1184,17 @@ manifest packages were built via the traditional flox manifest workflow.*/
         ///The package's current source registration, if any.
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub registered_source: ::std::option::Option<RegisteredSource>,
+        ///Whether the build's source revision is its base catalog revision, as for nixpkgs builds and variants such as `flox-cuda`. Set on a hit.
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub source_is_base_catalog: ::std::option::Option<bool>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub source_rev: ::std::option::Option<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         pub source_rev_date: ::std::option::Option<
             ::chrono::DateTime<::chrono::offset::Utc>,
         >,
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub version: ::std::option::Option<::std::string::String>,
     }
     impl ::std::convert::From<&CheckBuildResponse> for CheckBuildResponse {
         fn from(value: &CheckBuildResponse) -> Self {
@@ -2820,7 +2856,19 @@ Examples: `owner.package`, `owner.*` for the whole catalog, and
     ///{
     ///  "title": "PackageBuildResponse",
     ///  "type": "object",
+    ///  "required": [
+    ///    "build_coordinate",
+    ///    "source_is_base_catalog"
+    ///  ],
     ///  "properties": {
+    ///    "build_coordinate": {
+    ///      "$ref": "#/components/schemas/BuildCoordinate"
+    ///    },
+    ///    "source_is_base_catalog": {
+    ///      "title": "Source Is Base Catalog",
+    ///      "description": "Whether the build's source revision is its base catalog revision, as for nixpkgs builds and variants such as `flox-cuda`. Clients that show a coordinate to people show only its base part for such a build.",
+    ///      "type": "boolean"
+    ///    },
     ///    "warnings": {
     ///      "title": "Warnings",
     ///      "type": "array",
@@ -2834,19 +2882,15 @@ Examples: `owner.package`, `owner.*` for the whole catalog, and
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
     pub struct PackageBuildResponse {
+        pub build_coordinate: BuildCoordinate,
+        ///Whether the build's source revision is its base catalog revision, as for nixpkgs builds and variants such as `flox-cuda`. Clients that show a coordinate to people show only its base part for such a build.
+        pub source_is_base_catalog: bool,
         #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
         pub warnings: ::std::vec::Vec<PublishWarning>,
     }
     impl ::std::convert::From<&PackageBuildResponse> for PackageBuildResponse {
         fn from(value: &PackageBuildResponse) -> Self {
             value.clone()
-        }
-    }
-    impl ::std::default::Default for PackageBuildResponse {
-        fn default() -> Self {
-            Self {
-                warnings: Default::default(),
-            }
         }
     }
     ///The publish request body. Undeclared fields are ignored.
