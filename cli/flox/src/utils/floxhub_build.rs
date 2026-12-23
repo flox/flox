@@ -3,29 +3,9 @@
 use std::fmt::{Display, Formatter};
 
 use anyhow::Result;
-use floxhub_client::BuildCoordinate;
+use flox_core::data::BuildCoordinate;
 use itertools::Itertools;
 use url::Url;
-
-/// A build's coordinate as people read it: the base revision count alone
-/// when the build's source is the base catalog, `src.idx.base` otherwise.
-pub fn short_label(coordinate: &BuildCoordinate, source_is_base_catalog: bool) -> String {
-    if source_is_base_catalog {
-        coordinate.base_rev_count.to_string()
-    } else {
-        full_label(coordinate)
-    }
-}
-
-/// `src.idx.base`, which is how FloxHub addresses a build.
-fn full_label(coordinate: &BuildCoordinate) -> String {
-    let BuildCoordinate {
-        src_rev_count,
-        catalog_inputs_index,
-        base_rev_count,
-    } = coordinate;
-    format!("{src_rev_count}.{catalog_inputs_index}.{base_rev_count}")
-}
 
 /// One line of the `Builds:` block: a build and the systems it was built for.
 #[derive(Debug)]
@@ -38,7 +18,7 @@ pub struct CoordinateLine {
 /// Renders `<coordinate>\t<systems>`, used with [table_writer](crate::utils::table::table_writer) to align the cells.
 impl Display for CoordinateLine {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        let label = short_label(&self.coordinate, self.source_is_base_catalog);
+        let label = self.coordinate.label(Some(self.source_is_base_catalog));
         let systems = self.systems.iter().sorted().join(", ");
         write!(f, "{label}\t{systems}")
     }
@@ -68,7 +48,7 @@ pub fn package_page_url(
 }
 
 /// The build's page on FloxHub, addressed by the full coordinate even when
-/// [short_label] shows only its base part.
+/// its label shows only the base part.
 pub fn build_page_url(
     floxhub_base_url: &Url,
     catalog: Option<&str>,
@@ -79,7 +59,7 @@ pub fn build_page_url(
     url.path_segments_mut()
         .map_err(|()| anyhow::anyhow!("FloxHub URL '{floxhub_base_url}' cannot be a base"))?
         .push("build")
-        .push(&full_label(coordinate));
+        .push(&coordinate.label(None).to_string());
     Ok(url)
 }
 
@@ -88,22 +68,7 @@ mod tests {
     use super::*;
 
     fn coordinate() -> BuildCoordinate {
-        BuildCoordinate {
-            src_rev_count: 42,
-            catalog_inputs_index: 2,
-            base_rev_count: 1078696,
-        }
-    }
-
-    #[test]
-    fn labels_show_the_base_part_for_base_catalog_sources() {
-        assert_eq!(
-            (
-                short_label(&coordinate(), false),
-                short_label(&coordinate(), true)
-            ),
-            ("42.2.1078696".to_string(), "1078696".to_string())
-        );
+        BuildCoordinate::new(42, 2, 1078696)
     }
 
     /// The link keeps an on-premise base URL's path prefix and addresses a
