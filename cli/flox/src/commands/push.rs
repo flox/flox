@@ -166,6 +166,11 @@ fn handle_managed_environment_push(
             let message = push_message(&pointer, force, false)?;
             message::updated(message);
         },
+        PushResult::Reselected { pushed, selected } => {
+            message::updated(format!(
+                "Pushed generation {pushed}. FloxHub selected generation {selected}."
+            ));
+        },
         PushResult::UpToDate => {
             message::info(formatdoc! {"
                 No changes to push for {name}.
@@ -190,6 +195,11 @@ fn handle_remote_environment_push(
         PushResult::Updated => {
             let message = push_message(remote_env.pointer(), force, false)?;
             message::updated(message);
+        },
+        PushResult::Reselected { pushed, selected } => {
+            message::updated(format!(
+                "Pushed generation {pushed}. FloxHub selected generation {selected}."
+            ));
         },
         PushResult::UpToDate => {
             message::info(formatdoc! {"
