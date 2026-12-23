@@ -949,6 +949,26 @@ jobs:
             sudo mv /etc/profile.d/blacksmith.sh /etc/blacksmith-profile.sh.disabled
           fi
 
+      # EXPERIMENT (not for merge): the runner's hostname doesn't resolve,
+      # and lookups of it time out. Map it to loopback.
+      - name: "Experiment: resolve the runner's hostname"
+        if: ${{ matrix.local && runner.os == 'macOS' }}
+        run: |
+          h="$(hostname)"
+          s="$(scutil --get LocalHostName 2>/dev/null || true)"
+          printf '127.0.0.1 %s %s %s.local\n::1 %s %s %s.local\n' "$h" "${h%.local}" "$s" "$h" "${h%.local}" "$s" | sudo tee -a /etc/hosts
+          sudo dscacheutil -flushcache || true
+          sudo killall -HUP mDNSResponder || true
+
+      # EXPERIMENT (not for merge): restore the Nix store the tests left
+      # behind last time from the Actions cache (Blacksmith's, if it covers
+      # macOS), and save it at the end when the key missed.
+      - name: "Experiment: restore and save the Nix store"
+        if: ${{ matrix.local && runner.os == 'macOS' }}
+        uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: "nix-bats-darwin-exp1-${{ hashFiles('flake.lock') }}"
+
       # DEBUG (not for merge): mark when the tests start, see below.
       - name: "Debug: mark test start"
         if: ${{ matrix.local && runner.os == 'macOS' }}
