@@ -949,6 +949,15 @@ jobs:
             sudo mv /etc/profile.d/blacksmith.sh /etc/blacksmith-profile.sh.disabled
           fi
 
+      # DEBUG (not for merge): mark when the tests start, see below.
+      - name: "Debug: mark test start"
+        if: ${{ matrix.local && runner.os == 'macOS' }}
+        run: |
+          date +%s > "$RUNNER_TEMP/bats-start"
+          echo "hostname: $(hostname)"
+          time python3 -c 'import socket; print(socket.gethostbyname(socket.gethostname()))' || true
+          time python3 -c 'import socket; print(socket.getfqdn())' || true
+
       - name: "Run Bats Tests (./#flox-cli-tests)"
         timeout-minutes: 30
         if: ${{ needs.scope.outputs.heavy != 'false' && ((matrix.local && runner.os == 'Linux') || github.event_name != 'push') }}
@@ -969,6 +978,51 @@ jobs:
           else
             ./.github/scripts/remote-execute-integration-tests.sh
           fi
+
+      # DEBUG (not for merge): which store paths the tests added, whether
+      # each was substituted or built here, and how fast each cache answers.
+      - name: "Debug: store paths added during the tests"
+        if: ${{ always() && matrix.local && runner.os == 'macOS' }}
+        run: |
+          set +e
+          start="$(cat "$RUNNER_TEMP/bats-start")"
+          jq() { nix run --inputs-from . nixpkgs#jq -- "$@"; }
+          nix path-info --all --json > "$RUNNER_TEMP/paths.json"
+          jq -r --argjson start "$start" '
+            (if type == "array" then map({key: .path, value: .}) | from_entries else . end)
+            | to_entries
+            | map(select(.value.registrationTime >= $start))
+            | sort_by(.value.registrationTime)
+            | .[]
+            | [ (.value.registrationTime | todate),
+                (if .value.ultimate then "built" else "substituted" end),
+                (.value.narSize / 1048576 | . * 10 | round / 10 | tostring) + "M",
+                ((.value.signatures // []) | map(split(":")[0]) | join(",")),
+                .key ] | @tsv' "$RUNNER_TEMP/paths.json" > "$RUNNER_TEMP/added.tsv"
+          echo "::group::Summary"
+          awk -F'\t' '{n[$2]++; s[$2]+=$3} END {for (k in n) print k": "n[k]" paths, "s[k]" MiB"}' "$RUNNER_TEMP/added.tsv"
+          awk -F'\t' '$2=="substituted"{n[$4]++} END {for (k in n) print "signed by "k": "n[k]}' "$RUNNER_TEMP/added.tsv"
+          echo "::endgroup::"
+          echo "::group::All added paths"
+          cat "$RUNNER_TEMP/added.tsv"
+          echo "::endgroup::"
+          echo "::group::Cache latency and throughput"
+          for c in https://cache.nixos.org https://cache.flox.dev https://cache.floxsdlc.com; do
+            for i in 1 2 3; do
+              curl -s -o /dev/null -w "$c nix-cache-info: dns %{time_namelookup}s connect %{time_connect}s tls %{time_appconnect}s ttfb %{time_starttransfer}s total %{time_total}s\n" "$c/nix-cache-info"
+            done
+          done
+          # Largest substituted paths: time their narinfo and NAR from each cache.
+          sort -t$'\t' -k3 -rn "$RUNNER_TEMP/added.tsv" | awk -F'\t' '$2=="substituted"' | head -3 | cut -f5 |
+          while read -r p; do
+            h="$(basename "$p" | cut -d- -f1)"
+            for c in https://cache.nixos.org https://cache.flox.dev https://cache.floxsdlc.com; do
+              url="$(curl -sf "$c/$h.narinfo" | awk '/^URL:/{print $2}')"
+              [ -n "$url" ] || { echo "$c: $p not there"; continue; }
+              curl -s -o /dev/null -w "$c $(basename "$p"): %{size_download} B in %{time_total}s, ttfb %{time_starttransfer}s, %{speed_download} B/s\n" "$c/$url"
+            done
+          done
+          echo "::endgroup::"
 
       - name: "Restore the runner's profile script"
         if: ${{ always() && matrix.local }}
