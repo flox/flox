@@ -37,7 +37,6 @@ endef
 # Substitute Nix store paths for packages required by this Makefile.
 __bash := @bash@
 __coreutils := @coreutils@
-__cpio := @cpio@
 __daemonize := @daemonize@
 __findutils := @findutils@
 __gitMinimal := @gitMinimal@
@@ -59,7 +58,6 @@ _cat := $(call __package_bin,$(__coreutils),cat)
 _chmod := $(call __package_bin,$(__coreutils),chmod)
 _comm := $(call __package_bin,$(__coreutils),comm)
 _cp := $(call __package_bin,$(__coreutils),cp)
-_cpio := $(call __package_bin,$(__cpio),cpio)
 _cut := $(call __package_bin,$(__coreutils),cut)
 _daemonize := $(call __package_bin,$(__daemonize),daemonize)
 _date := $(call __package_bin,$(__coreutils),date)
@@ -88,6 +86,8 @@ _touch := $(call __package_bin,$(__coreutils),touch)
 _t3 := $(call __package_bin,$(__t3),t3) --relative $(if $(NO_COLOR),,--forcecolor)
 _tr := $(call __package_bin,$(__coreutils),tr)
 _uname := $(call __package_bin,$(__coreutils),uname)
+
+_copy_rewriting_path_env := $(if $(filter @%@,$(__gnutar)),,PATH="$(__gnutar)/bin:$(__gnused)/bin:$(__coreutils)/bin")
 
 # Identify path to build-manifest.nix, in same directory as this Makefile.
 _libexec_dir := $(realpath $(dir $(lastword $(MAKEFILE_LIST))))
@@ -581,13 +581,9 @@ define BUILD_local_template =
 	@# in which it was built.
 	@#
 	$(_VV_) if [ -d "$$($(_pvarname)_tmp_out)" ]; then \
-	  $(_mkdir) -p $$($(_pvarname)_tmp_out).new && \
-	  set -o pipefail && \
-	    ( cd $$($(_pvarname)_tmp_out) && $(_find) . -print0 | \
-	      $(_cpio) --null --create --format newc ) | \
-	    $(_sed) --binary "s%$$($(_pvarname)_develop_copy_env)%$$($(_pvarname)_build_wrapper_env)%g" | \
-	    ( cd $$($(_pvarname)_tmp_out).new && $(_cpio) --extract --make-directories --preserve-modification-time \
-	      --unconditional --no-absolute-filenames --quiet && $(_chmod) -R u+w . ) && \
+	  $(_copy_rewriting_path_env) $(_bash) "$(_libexec_dir)/copy-rewriting-path.bash" \
+	    "$$($(_pvarname)_tmp_out)" "$$($(_pvarname)_tmp_out).new" \
+	    "$$($(_pvarname)_develop_copy_env)" "$$($(_pvarname)_build_wrapper_env)" && \
 	  $(_find) $$($(_pvarname)_tmp_out) -type d -exec $(_chmod) +w {} \; && \
 	  $(_rm) -rf $$($(_pvarname)_tmp_out) && \
 	  $(_mv) $$($(_pvarname)_tmp_out).new $$($(_pvarname)_tmp_out); \
