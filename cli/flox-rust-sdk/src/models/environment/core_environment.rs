@@ -16,6 +16,7 @@ use flox_manifest::interfaces::{
 };
 use flox_manifest::lockfile::{LOCKFILE_FILENAME, LockedPackage, Lockfile, LockfileError};
 use flox_manifest::parsed::common::KnownSchemaVersion;
+use flox_manifest::parsed::latest::ManifestLatest;
 use flox_manifest::raw::{
     ModifyPackages,
     PackageToInstall,
@@ -650,10 +651,23 @@ impl CoreEnvironment<ReadOnly> {
         let (manifest, former_default_systems_removed) =
             without_former_default_systems(self.manifest(flox)?)?;
 
-        Self::ensure_valid_upgrade(groups_or_iids, &manifest)?;
+        // With includes, packages and groups can come from the composed
+        // manifest, which is only known once the environment has been locked.
+        let has_includes = !manifest.as_latest_schema().include.environments.is_empty();
+        if !has_includes {
+            Self::ensure_valid_upgrade(groups_or_iids, manifest.as_latest_schema())?;
+        }
         tracing::debug!("using catalog client to upgrade");
 
         let mut result = self.upgrade_with_catalog_client(flox, groups_or_iids, &manifest)?;
+
+        if has_includes {
+            let composed = result
+                .new_lockfile
+                .migrated_manifest()
+                .map_err(EnvironmentError::ManifestError)?;
+            Self::ensure_valid_upgrade(groups_or_iids, composed.as_latest_schema())?;
+        }
 
         if write_lockfile {
             if result.diff().is_empty() {
@@ -696,7 +710,7 @@ impl CoreEnvironment<ReadOnly> {
 
     fn ensure_valid_upgrade(
         groups_or_iids: &[&str],
-        manifest: &Manifest<Migrated>,
+        manifest: &ManifestLatest,
     ) -> Result<(), CoreEnvironmentError> {
         for id in groups_or_iids {
             tracing::debug!(id, "checking that id is a package or group");
@@ -1784,6 +1798,45 @@ mod tests {
         let result = env_view.edit(&flox, new_env_str.to_string(), None).unwrap();
 
         assert!(result.reactivate_required().unwrap());
+    }
+
+    /// Packages that only an included environment declares can be named in an
+    /// upgrade, names that the composed manifest doesn't have are still
+    /// rejected.
+    #[cfg_attr(
+        all(target_os = "macos", target_arch = "x86_64"),
+        ignore = "catalog recordings don't cover x86_64-darwin"
+    )]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn upgrade_accepts_package_of_included_environment() {
+        let (mut flox, _tempdir) = flox_instance();
+        let workdir = tempdir_in(&flox.temp_dir).unwrap();
+        flox.floxhub_client =
+            catalog_replay_client(GENERATED_DATA.join("resolve/old_hello.yaml")).await;
+        let mut included = new_path_environment_in(
+            &flox,
+            &with_latest_schema(indoc! {r#"
+                [install]
+                hello.pkg-path = "hello"
+            "#}),
+            workdir.path().join("included"),
+        );
+        included.lockfile(&flox).unwrap();
+        let mut composer = composer_of_included(&flox, workdir.path());
+        composer.lockfile(&flox).unwrap();
+        let mut env_view = composer.into_core_environment().unwrap();
+
+        flox.floxhub_client =
+            catalog_replay_client(GENERATED_DATA.join("resolve/hello.yaml")).await;
+        let result = env_view.upgrade(&flox, &["hello"], false, None).unwrap();
+
+        assert_eq!(result.diff().len(), 1);
+        assert!(matches!(
+            env_view.upgrade(&flox, &["not-there"], false, None),
+            Err(EnvironmentError::Core(
+                CoreEnvironmentError::UpgradeFailedCatalog(UpgradeError::PkgNotFound(_))
+            ))
+        ));
     }
 
     /// Check that with an empty list of packages to upgrade, all packages are upgraded
