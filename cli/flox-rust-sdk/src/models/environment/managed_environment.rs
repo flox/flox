@@ -1226,7 +1226,7 @@ pub enum PullResult {
     /// The environment was already up to date
     UpToDate,
     /// The environment was reset to the latest upstream version
-    Updated,
+    Updated { discarded: Vec<GenerationId> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1552,13 +1552,14 @@ impl ManagedEnvironment {
             .compare_remote()
             .map_err(ManagedEnvironmentError::FloxmetaBranch)?;
 
-        let is_uptodate = matches!(branch_ord, BranchOrd::Equal | BranchOrd::Ahead);
+        let is_uptodate =
+            branch_ord == BranchOrd::Equal || (!force && branch_ord == BranchOrd::Ahead);
 
         if is_uptodate && !checkout_valid && force {
             self.reset_local_env_to_current_generation(flox)?;
             self.build(flox)?;
 
-            return Ok(PullResult::Updated);
+            return Ok(PullResult::Updated { discarded: vec![] });
         } else if is_uptodate {
             return Ok(PullResult::UpToDate);
         }
@@ -1584,6 +1585,30 @@ impl ManagedEnvironment {
             }))?;
         }
 
+        // Diverging writers can both create generation N. Compare against
+        // their common commit to identify local generations on either path.
+        let discarded = if force && matches!(branch_ord, BranchOrd::Diverged | BranchOrd::Ahead) {
+            let git = self.floxmeta_branch.git();
+            let shared = git
+                .merge_base(project_branch, sync_branch)
+                .map_err(ManagedEnvironmentError::Git)?
+                .map(|rev| Generations::new(git.clone(), rev).metadata())
+                .transpose()
+                .map_err(ManagedEnvironmentError::Generations)?
+                .map(|metadata| metadata.into_inner().generations())
+                .unwrap_or_default();
+            generations
+                .metadata()
+                .map_err(ManagedEnvironmentError::Generations)?
+                .into_inner()
+                .generations()
+                .into_keys()
+                .filter(|id| !shared.contains_key(id))
+                .collect()
+        } else {
+            vec![]
+        };
+
         // update the project branch to the remote branch, using `force` if specified
         self.floxmeta_branch
             .git()
@@ -1599,7 +1624,7 @@ impl ManagedEnvironment {
         self.reset_local_env_to_current_generation(flox)?;
         self.build(flox)?;
 
-        Ok(PullResult::Updated)
+        Ok(PullResult::Updated { discarded })
     }
 
     /// Detach the environment from the remote repository.
@@ -3160,8 +3185,29 @@ mod compare_remote_tests {
         assert_eq!(env_b.push(&flox, false).unwrap(), PushResult::UpToDate);
 
         // B pulls and syncs
-        assert_eq!(env_b.pull(&flox, false).unwrap(), PullResult::Updated);
+        assert_eq!(env_b.pull(&flox, false).unwrap(), PullResult::Updated {
+            discarded: vec![]
+        });
         assert_eq!(env_b.compare_remote().unwrap(), BranchOrd::Equal);
+    }
+
+    #[test]
+    fn force_pull_discards_only_unpublished_generations() {
+        let (flox, _temp, mut env, _) = setup_env_pair("ahead");
+        let before = env.generations().manifest_contents(1).unwrap();
+        for edit in ["first", "second"] {
+            env.edit(&flox, format!("version = 1\n# {edit}")).unwrap();
+        }
+        assert_eq!(env.pull(&flox, false).unwrap(), PullResult::UpToDate);
+        assert_eq!(env.compare_remote().unwrap(), BranchOrd::Ahead);
+        assert_eq!(env.pull(&flox, true).unwrap(), PullResult::Updated {
+            discarded: vec![GenerationId::from(2), GenerationId::from(3)],
+        });
+        assert_eq!(env.compare_remote().unwrap(), BranchOrd::Equal);
+        assert_eq!(
+            std::fs::read_to_string(env.manifest_path(&flox).unwrap()).unwrap(),
+            before
+        );
     }
 
     /// Test that compare_remote shows Diverged and operations require force
@@ -3187,7 +3233,9 @@ mod compare_remote_tests {
         assert!(env_b.push(&flox, false).is_err());
 
         // Force pull succeeds
-        assert_eq!(env_b.pull(&flox, true).unwrap(), PullResult::Updated);
+        assert_eq!(env_b.pull(&flox, true).unwrap(), PullResult::Updated {
+            discarded: vec![GenerationId::from(2)]
+        });
         assert_eq!(env_b.compare_remote().unwrap(), BranchOrd::Equal);
     }
 }

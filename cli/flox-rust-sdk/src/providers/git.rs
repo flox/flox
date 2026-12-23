@@ -611,6 +611,19 @@ impl GitCommandProvider {
         }
     }
 
+    /// Return None for unrelated histories.
+    pub(crate) fn merge_base(
+        &self,
+        left: &str,
+        right: &str,
+    ) -> Result<Option<String>, GitCommandError> {
+        match Self::run_command(self.new_command().args(["merge-base", left, right])) {
+            Ok(hash) => Ok(Some(hash.to_string_lossy().trim().to_owned())),
+            Err(GitCommandError::BadExit(1, _, _)) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
     /// Create branch at a specified revision
     pub fn create_branch(&self, name: &str, rev: &str) -> Result<(), GitCommandError> {
         GitCommandProvider::run_command(self.new_command().arg("branch").arg(name).arg(rev))?;
