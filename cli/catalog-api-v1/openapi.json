@@ -3162,6 +3162,25 @@
             "type": "string",
             "format": "date-time"
           },
+          "build_coordinate": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BuildCoordinate"
+              }
+            ]
+          },
+          "source_is_base_catalog": {
+            "title": "Source Is Base Catalog",
+            "description": "Whether the build's source revision is its base catalog revision, as for nixpkgs builds and variants such as `flox-cuda`. Set on a hit.",
+            "nullable": true,
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "nullable": true,
+            "type": "string"
+          },
           "registered_source": {
             "description": "The package's current source registration, if any.",
             "nullable": true,
@@ -3809,9 +3828,21 @@
             },
             "type": "array",
             "title": "Warnings"
+          },
+          "build_coordinate": {
+            "$ref": "#/components/schemas/BuildCoordinate"
+          },
+          "source_is_base_catalog": {
+            "type": "boolean",
+            "title": "Source Is Base Catalog",
+            "description": "Whether the build's source revision is its base catalog revision, as for nixpkgs builds and variants such as `flox-cuda`. Clients that show a coordinate to people show only its base part for such a build."
           }
         },
         "type": "object",
+        "required": [
+          "build_coordinate",
+          "source_is_base_catalog"
+        ],
         "title": "PackageBuildResponse"
       },
       "PackageBuildWithNarInfo": {
