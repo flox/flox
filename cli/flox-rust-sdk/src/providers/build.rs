@@ -2300,6 +2300,48 @@ mod tests {
         assert!(!dir.exists());
     }
 
+    /// A pure build gets only the compilers that the manifest installs.
+    /// A compiler from the stdenv of flox's bundled nixpkgs adds its libc++
+    /// to the link flags of the manifest's compiler. When the two toolchains
+    /// differ, the manifest's linker can fail to read that libc++.
+    /// A manifest that compiles C without installing a compiler fails.
+    #[test]
+    fn build_sandbox_pure_requires_installed_cc() {
+        let package_name = String::from("foo");
+        let source_name = String::from("hello.c");
+
+        let manifest = formatdoc! {r#"
+            version = 1
+
+            [build.{package_name}]
+            sandbox = "pure"
+            command = """
+                cc -o hello {source_name}
+                mkdir -p $out/bin
+                cp hello $out/bin/hello
+            """
+        "#};
+
+        let (flox, _temp_dir_handle) = flox_instance();
+        let mut env = new_path_environment(&flox, &manifest);
+        let env_path = env.parent_path().unwrap();
+
+        let source_code = indoc! {r#"
+            int main(void) { return 0; }
+        "#};
+        fs::write(env_path.join(&source_name), source_code).unwrap();
+
+        let git = GitCommandProvider::init(&env_path, false).unwrap();
+        git.add(&[&PathBuf::from(&source_name)]).unwrap();
+
+        let output = assert_build_status(&flox, &mut env, &package_name, None, false);
+        assert!(
+            output.stderr.contains("cc: command not found"),
+            "expected cc to be missing, stderr: {}",
+            output.stderr
+        );
+    }
+
     /// A pure build reads its source only through the tarball's contents, so
     /// the path of the tarball under `$TMPDIR` must stay out of the
     /// derivation. The build cache is off because a new cache is stamped
