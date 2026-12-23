@@ -13,7 +13,7 @@ flox-install - install packages to an environment
 # SYNOPSIS
 
 ```text
-flox [<general options>] install
+flox [<general options>] install [--local]
      [-i <id>] <package>[@<version>]
      [-i <id>] <package>[^<outputs>]
      [[-i <id>] <package>] ...
@@ -73,6 +73,10 @@ reference.
 ```
 
 # OPTIONS
+
+`--local`
+:   With `-r`, skip automatic pull and push for this command.
+    To publish local changes later, run `flox push -r <owner>/<name>`.
 
 ## Install Options
 

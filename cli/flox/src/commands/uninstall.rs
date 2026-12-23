@@ -10,7 +10,7 @@ use itertools::Itertools;
 use tracing::{debug, info_span, instrument};
 
 use super::services::warn_manifest_changes_for_services;
-use super::{EnvironmentSelect, environment_select};
+use super::{EnvironmentSelect, environment_select, remote_sync};
 use crate::commands::{
     EnvironmentSelectError,
     NoEnvironmentError,
@@ -28,6 +28,10 @@ pub struct Uninstall {
     #[bpaf(external(environment_select), fallback(Default::default()))]
     environment: EnvironmentSelect,
 
+    /// Keep this remote change local until 'flox push'.
+    #[bpaf(long)]
+    local: bool,
+
     /// The install IDs or package paths of the packages to remove.
     /// Supports output specification: "pkg^out,man" to uninstall specific outputs.
     #[bpaf(positional("packages"), some("Must specify at least one package"))]
@@ -37,6 +41,7 @@ pub struct Uninstall {
 impl Uninstall {
     #[instrument(name = "uninstall", skip_all)]
     pub async fn handle(self, mut flox: Flox) -> Result<()> {
+        flox.remote_sync &= !self.local;
         // Record subcommand metric prior to environment_subcommand_metric below in case we error
         subcommand_metric!("uninstall");
 
@@ -70,6 +75,7 @@ impl Uninstall {
             )?,
             Err(e) => Err(e)?,
         };
+        let change = remote_sync::prepare(&flox, &mut concrete_environment)?;
         environment_subcommand_metric!("uninstall", concrete_environment);
         if let Err(err) = EventsHub::global().record_event(EventKind::CliEnvironmentUninstall(
             CliEnvironmentPayload::new(env_detail_from_concrete(&flox, &concrete_environment)),
@@ -97,6 +103,7 @@ impl Uninstall {
             message::FormerDefaultSystemsNotice::new(&concrete_environment, &flox);
         let attempt = span.in_scope(|| concrete_environment.uninstall(uninstall_specs, &flox))?;
 
+        remote_sync::publish(&flox, &mut concrete_environment, change, None)?;
         // Note, you need two spaces between this emoji and the package name
         // otherwise they appear right next to each other.
         for modification in attempt.modifications.iter() {

@@ -62,6 +62,9 @@ pub struct Flox {
 
     pub installable_locker: flake_installable_locker::InstallableLockerImpl,
 
+    /// Automatically pull and push remote modifications.
+    pub remote_sync: bool,
+
     /// Feature flags
     pub features: Features,
 
@@ -254,6 +257,7 @@ pub mod test_helpers {
             auth_context,
             floxhub_client: floxhub_client::client::test_helpers::new_noop(),
             installable_locker: InstallableLockerImpl::Mock(InstallableLockerMock::new()),
+            remote_sync: false,
             features: Default::default(),
             verbosity: 0,
             retain_diagnostic_tempfiles: false,

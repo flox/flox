@@ -13,7 +13,7 @@ flox-uninstall - remove packages from an environment
 # SYNOPSIS
 
 ```text
-flox [<general options>] (uninstall|rm)
+flox [<general options>] (uninstall|rm) [--local]
      [-d=<path> | -r=<owner/name>]
      <packages>
 ```
@@ -33,6 +33,10 @@ Uninstalling the last package of a pkg-group also removes its
 or still has packages from an included environment.
 
 # OPTIONS
+
+`--local`
+:   With `-r`, skip automatic pull and push for this command.
+    To publish local changes later, run `flox push -r <owner>/<name>`.
 
 ## Remove Options
 
