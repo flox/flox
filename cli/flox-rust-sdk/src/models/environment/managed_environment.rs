@@ -1235,6 +1235,11 @@ pub enum PushResult {
     UpToDate,
     /// The environment was reset to the latest upstream version
     Updated,
+    /// The server recorded the push and selected a different generation.
+    Reselected {
+        pushed: GenerationId,
+        selected: GenerationId,
+    },
 }
 
 /// Ensure that the environment does not include local includes before pushing it to FloxHub
@@ -1515,8 +1520,14 @@ impl ManagedEnvironment {
                 _ => ManagedEnvironmentError::Push(err),
             })?;
 
-        // update local environment branch, should be fast-forward and a noop if the branches didn't diverge
+        // A receive hook can publish a child of the submitted commit.
+        let pushed = self.generation()?;
         self.pull(flox, force)?;
+        if let (Some(pushed), Some(selected)) = (pushed, self.generation()?)
+            && pushed != selected
+        {
+            return Ok(PushResult::Reselected { pushed, selected });
+        }
 
         Ok(PushResult::Updated)
     }
