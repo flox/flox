@@ -1239,7 +1239,7 @@ mod tests {
             ! packages have been removed from lockfile for 'x86_64-darwin'
             Flox no longer supports 'x86_64-darwin'
             ℹ Other packages in environment 'name' changed:
-            - hello: 2.12.3 -> 2.10 (older rev, 2026-07-05 -> 2022-01-25)
+            - hello: 2.12.3 -> 2.10 (build 348581) (older rev, 2026-07-05 -> 2022-01-25)
         "});
     }
 

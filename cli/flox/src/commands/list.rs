@@ -29,7 +29,12 @@ use crate::environment_subcommand_metric;
 use crate::utils::events::env_detail_from_concrete;
 use crate::utils::message;
 use crate::utils::tracing::sentry_set_tag;
-use crate::utils::upgrade_output::{rebuild_detail, render_diff};
+use crate::utils::upgrade_output::{
+    build_change,
+    render_diff,
+    source_revision_change,
+    version_and_build,
+};
 
 // List packages installed in an environment
 #[derive(Bpaf, Clone)]
@@ -425,16 +430,22 @@ impl List {
 
             let upgrade_line = maybe_diff.and_then(|diff| {
                 diff.get(install_id).map(|(before, after)| {
-                    let old_v = before.version().unwrap_or("unknown");
-                    let new_v = after.version().unwrap_or("unknown");
-                    if new_v != old_v {
-                        format!("  Upgrade available:    {old_v} -> {new_v}")
+                    let old_version = before.version().unwrap_or("unknown");
+                    let new_version = after.version().unwrap_or("unknown");
+                    let change = if new_version != old_version {
+                        format!(
+                            "{} -> {}",
+                            version_and_build(before),
+                            version_and_build(after)
+                        )
+                    } else if let Some((old, new)) = build_change(before, after) {
+                        format!("build {old} -> {new}")
+                    } else if let Some((old, new)) = source_revision_change(before, after) {
+                        format!("rebuild (rev {old} -> {new})")
                     } else {
-                        match rebuild_detail(before, after) {
-                            Some(d) => format!("  Upgrade available:    rebuild ({d})"),
-                            None => "  Upgrade available:    rebuild".to_string(),
-                        }
-                    }
+                        "rebuild".to_string()
+                    };
+                    format!("  Upgrade available:    {change}")
                 })
             });
 
@@ -1777,8 +1788,8 @@ mod tests {
         );
     }
 
-    /// A catalog package locked with its build shows the build after its
-    /// version.
+    /// A catalog package locked with its build shows the build, and a rebuild
+    /// of the same version shows the build change.
     #[test]
     fn print_all_catalog_package_block_with_build() {
         let (_iid, descriptor, mut lock) = fake_catalog_package_lock("libfoo", None);
@@ -1789,6 +1800,18 @@ mod tests {
         lock.build_coordinate = Some(BuildCoordinate::new(42, 2, 1078696));
         lock.source_is_base_catalog = Some(false);
 
+        let mut rebuilt = lock.clone();
+        rebuilt.derivation = "rebuilt".to_string();
+        rebuilt.build_coordinate = Some(BuildCoordinate::new(42, 3, 1078696));
+
+        let upgrades = UpgradesStatus::Available(SingleSystemUpgradeDiff::from_iter(vec![(
+            "libfoo_install_id".to_string(),
+            (
+                LockedPackage::Catalog(lock.clone()),
+                LockedPackage::Catalog(rebuilt),
+            ),
+        )]));
+
         let packages = [PackageToList::Catalog(descriptor, lock)];
         let mut out = Vec::new();
         let mut err = Vec::new();
@@ -1798,7 +1821,7 @@ mod tests {
             &packages,
             &Lockfile::default(),
             EnvDetail::default(),
-            None,
+            Some(upgrades),
             "aarch64-darwin",
         )
         .unwrap();
@@ -1814,6 +1837,9 @@ mod tests {
                   Version:              2.4.0
                   Build:                42.2.1078696
                   License:              N/A
+                  Unfree:               N/A
+                  Broken:               N/A
+                  Upgrade available:    build 42.2.1078696 -> 42.3.1078696
             "}),
             "catalog package block does not show the build:\n{out}"
         );
