@@ -275,7 +275,8 @@ pub(super) struct PoetryPyProject {
     /// Provided python version
     ///
     /// [ProvidedVersion::Compatible] if a version compatible with the requirement
-    /// `tools.poetry.dependencies.python` in the pyproject.toml was found in the catalogs.
+    /// `tool.poetry.dependencies.python` or `project.requires-python` in the
+    /// pyproject.toml was found in the catalogs.
     ///
     ///  <https://python-poetry.org/docs/pyproject/#dependencies-and-dependency-groups>
     ///
@@ -305,20 +306,36 @@ impl PoetryPyProject {
     async fn from_pyproject_content(flox: &Flox, content: &str) -> Result<Option<PoetryPyProject>> {
         let toml = toml_edit::DocumentMut::from_str(content)?;
 
-        // poetry _requires_ `tool.poetry.dependencies.python` to be set [1],
-        // so we do not resolve a default version here if the key is missing.
-        // [1]: <https://python-poetry.org/docs/pyproject/#dependencies-and-dependency-groups>
-        let Some(poetry) = toml.get("tool").and_then(|tool| tool.get("poetry")) else {
+        // `poetry init` 2.x doesn't write a `tool.poetry` table, so also look for
+        // poetry's build backend.
+        let poetry = toml.get("tool").and_then(|tool| tool.get("poetry"));
+        let has_poetry_backend = toml
+            .get("build-system")
+            .and_then(|build_system| build_system.get("build-backend"))
+            .and_then(|build_backend| build_backend.as_str())
+            == Some("poetry.core.masonry.api");
+        if poetry.is_none() && !has_poetry_backend {
             return Ok(None);
-        };
+        }
 
+        // The python version is set in `tool.poetry.dependencies.python`,
+        // `project.requires-python` (2.x), or both, in which case poetry uses
+        // the former for locking [1].
+        // We do not resolve a default version here if both keys are missing.
+        // [1]: <https://python-poetry.org/docs/pyproject/#dependencies-and-dependency-groups>
         let required_python_version = poetry
-            .get("dependencies")
+            .and_then(|poetry| poetry.get("dependencies"))
             .and_then(|dependencies| dependencies.get("python"))
+            .or_else(|| {
+                toml.get("project")
+                    .and_then(|project| project.get("requires-python"))
+            })
             .map(|python| python.as_str().context("expected a string"))
             .transpose()?
             .ok_or_else(|| {
-                anyhow!("No python version specified at 'tool.poetry.dependencies.python'")
+                anyhow!(
+                    "No python version specified at 'tool.poetry.dependencies.python' or 'project.requires-python'"
+                )
             })?
             .to_string()
             // Python supports spaces between tokens but the catalog doesn't.
@@ -1106,8 +1123,8 @@ mod tests {
         assert_eq!(pyproject, None);
     }
 
-    /// Err should be returned for a pyproject.toml with `tool.poetry` but not
-    /// `tool.poetry.dependencies.python`
+    /// Err should be returned for a pyproject.toml with `tool.poetry` but neither
+    /// `tool.poetry.dependencies.python` nor `project.requires-python`
     #[tokio::test]
     async fn poetry_pyproject_no_python_with_catalog() {
         let (flox, _temp_dir_handle) = flox_instance();
@@ -1152,6 +1169,77 @@ mod tests {
             },
             poetry_version: poetry_latest_version(),
         });
+    }
+
+    /// Assert that a Poetry 2.x pyproject.toml with
+    /// `project.requires-python = ">=3.10,<3.11"` is detected
+    async fn assert_poetry_2_detected(content: &str) {
+        let (mut flox, _temp_dir_handle) = flox_instance();
+
+        flox.floxhub_client = auto_recording_catalog_client("python_poetry_gte310_lt311");
+
+        let pyproject = PoetryPyProject::from_pyproject_content(&flox, content)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            pyproject,
+            Some(PoetryPyProject {
+                provided_python_version: ProvidedVersion::Compatible {
+                    requested: Some(">=3.10,<3.11".to_string()),
+                    compatible: ProvidedPackage::new(
+                        "python3",
+                        vec!["python3"],
+                        PYTHON_310_VERSION
+                    ),
+                },
+                poetry_version: poetry_latest_version(),
+            })
+        );
+    }
+
+    /// `project.requires-python` should be used when there's a `tool.poetry`
+    /// without `dependencies.python`
+    #[cfg_attr(
+        all(target_os = "macos", target_arch = "x86_64"),
+        ignore = "catalog recordings don't cover x86_64-darwin"
+    )]
+    #[tokio::test]
+    async fn poetry_2_pyproject_with_tool_poetry() {
+        assert_poetry_2_detected(indoc! {r#"
+            [project]
+            name = "quotes_app_python"
+            version = "0.1.0"
+            requires-python = ">=3.10,<3.11"
+
+            [tool.poetry.scripts]
+            quotes-app-python = "quotes_app_python.main:main"
+
+            [build-system]
+            requires = ["poetry-core>=2.0.0,<3.0.0"]
+            build-backend = "poetry.core.masonry.api"
+            "#})
+        .await;
+    }
+
+    /// `poetry init` 2.x doesn't write a `tool.poetry` table
+    #[cfg_attr(
+        all(target_os = "macos", target_arch = "x86_64"),
+        ignore = "catalog recordings don't cover x86_64-darwin"
+    )]
+    #[tokio::test]
+    async fn poetry_2_pyproject_without_tool_poetry() {
+        assert_poetry_2_detected(indoc! {r#"
+            [project]
+            name = "quotes_app_python"
+            version = "0.1.0"
+            requires-python = ">=3.10,<3.11"
+
+            [build-system]
+            requires = ["poetry-core>=2.0.0,<3.0.0"]
+            build-backend = "poetry.core.masonry.api"
+            "#})
+        .await;
     }
 
     /// ProvidedVersion::Incompatible should be returned for python = "1"
