@@ -1325,19 +1325,21 @@ fn nix_path_info_null_paths(paths: &[String]) -> Result<Vec<String>, std::io::Er
         .collect())
 }
 
-/// Returns true if `err` reports a buildenv file collision from
-/// `buildenv/builder.pl`. These errors are deterministic — the same lockfile
-/// will always produce the same conflict — and must not be retried.
+/// Returns true if `err` reports a deterministic buildenv failure from
+/// `buildenv/builder.pl` — either a package/output file collision or a
+/// non-directory entry at a dev search path (`$out/lib`, `$out/include`).
+/// These errors are deterministic — the same lockfile will always produce the
+/// same failure — and must not be retried.
 ///
 /// Matches on the conflict-specific resolution hints emitted by
 /// `buildenv/builder.pl` (`Resolve by uninstalling one of the conflicting
-/// packages`/`outputs`) rather than the broader `❌ ERROR:` sentinel installed
-/// by the `$SIG{__DIE__}` handler at `buildenv/builder.pl:13`. The broader
-/// sentinel covers builder.pl's filesystem `die` paths (EMFILE, ENOSPC, etc.
-/// during mkpath/symlink), which are genuinely transient and must remain
-/// retryable.
+/// packages`/`outputs`) and the dev search-path non-directory diagnostic rather
+/// than the broader `❌ ERROR:` sentinel installed by the `$SIG{__DIE__}`
+/// handler at `buildenv/builder.pl:13`. The broader sentinel covers
+/// builder.pl's filesystem `die` paths (EMFILE, ENOSPC, etc. during
+/// mkpath/symlink), which are genuinely transient and must remain retryable.
 ///
-/// The matched text is `$FLOX_CONFLICT_HINT_PREFIX` in
+/// The matched conflict text is `$FLOX_CONFLICT_HINT_PREFIX` in
 /// `buildenv/builder.pl`, which both hints are built from. Two tests run
 /// builder.pl for real and fail if it stops emitting that prefix:
 /// `buildenv_tests::detects_conflicting_packages` covers a conflict between
@@ -1350,6 +1352,10 @@ fn is_deterministic_buildenv_conflict(err: &BuildEnvError) -> bool {
     match err {
         BuildEnvError::Build(stderr) => {
             stderr.contains("Resolve by uninstalling one of the conflicting")
+                || stderr.lines().any(|line| {
+                    line.contains("cannot create compiler/linker search path directory ")
+                        && line.contains(": path already exists but is not a directory")
+                })
         },
         _ => false,
     }
@@ -4028,6 +4034,11 @@ mod materialise_retry_tests {
                  \nenvironment> Resolve by uninstalling one of the \
                  conflicting outputs from 'nodejs'",
             ),
+            (
+                "non-directory dev search path",
+                "environment> ❌ ERROR: cannot create compiler/linker search path directory \
+                 `/nix/store/aaaa-env-dev/lib': path already exists but is not a directory",
+            ),
         ];
         for (case, conflict_stderr) in cases {
             let realise_calls = Cell::new(0usize);
@@ -4060,6 +4071,39 @@ mod materialise_retry_tests {
                 "{case}: realise called once before short-circuit"
             );
         }
+    }
+
+    #[test]
+    fn is_deterministic_buildenv_conflict_detects_non_dir_search_paths() {
+        let regular_file = BuildEnvError::Build(
+            "environment> ❌ ERROR: cannot create compiler/linker search path directory \
+             `/nix/store/aaaa-env-dev/lib': path already exists but is not a directory\n"
+                .to_string(),
+        );
+        assert!(is_deterministic_buildenv_conflict(&regular_file));
+
+        let dangling_symlink = BuildEnvError::Build(
+            "environment> ❌ ERROR: cannot create compiler/linker search path directory \
+             dangling symlink `/nix/store/aaaa-env-dev/include': path already exists but is not a directory\n"
+                .to_string(),
+        );
+        assert!(is_deterministic_buildenv_conflict(&dangling_symlink));
+
+        let transient_mkpath = BuildEnvError::Build(
+            "environment> ❌ ERROR: cannot create directory `/nix/store/aaaa-env-dev/lib': No space left on device\n"
+                .to_string(),
+        );
+        assert!(!is_deterministic_buildenv_conflict(&transient_mkpath));
+
+        let cross_line_split = BuildEnvError::Build(
+            "cannot create compiler/linker search path directory `/nix/store/aaaa-env-dev/lib'\n\
+             : path already exists but is not a directory"
+                .to_string(),
+        );
+        assert!(!is_deterministic_buildenv_conflict(&cross_line_split));
+
+        let non_build_error = BuildEnvError::Link("failed".to_string());
+        assert!(!is_deterministic_buildenv_conflict(&non_build_error));
     }
 
     // --- realise errors ---
