@@ -507,6 +507,81 @@ fn empty_store_locations_error(auth_state: DownloadAuthState, install_id: &str) 
     }
 }
 
+/// Schemes permitted for a catalog-supplied store-location URL before it is
+/// handed to `nix copy --from`. The catalog server chooses this URL, so it is
+/// outside the user's control; restrict it to the remote binary-cache
+/// transports flox actually serves and reject local/exotic transports (`file`,
+/// `ssh`, `ssh-ng`, …) that have no legitimate role in a download location but
+/// can be abused to read local files or open outbound connections to
+/// attacker-named hosts.
+///
+/// This restricts the *scheme* only, not the host, so an `http`/`https` URL
+/// aimed at an internal address is still reachable. Host-level pinning is a
+/// deliberate follow-up: it needs the realm's configured catalog host and must
+/// not break on-prem private-range caches. Scheme restriction is the
+/// non-breaking first line of defence.
+const ALLOWED_STORE_LOCATION_SCHEMES: &[&str] = &["https", "http", "s3"];
+
+/// The non-URL sentinel meaning "the local nix daemon store"; it is not a
+/// parseable URL and is passed through to `nix copy --from` as-is.
+const DAEMON_STORE_SENTINEL: &str = "daemon";
+
+/// Nix store query parameters that override transport endpoints, local TLS/NAR
+/// paths, AWS credential profiles, or signature trust when supplied by a
+/// server-controlled store URL.
+const DISALLOWED_STORE_QUERY_PARAMS: &[&str] = &[
+    "endpoint",
+    "scheme",
+    "local-nar-cache",
+    "tls-certificate",
+    "tls-private-key",
+    "trusted",
+    "profile",
+    "secret-key",
+];
+
+/// Validate and normalize a catalog-supplied store-location URL before it
+/// reaches `store_needs_auth` or `nix copy --from`.
+///
+/// Rejects raw control characters and whitespace (so `Url::parse` cannot
+/// silently strip leading/trailing C0 controls or interior tabs/newlines),
+/// enforces [`ALLOWED_STORE_LOCATION_SCHEMES`] (or the exact `daemon`
+/// sentinel), requires a host, rejects userinfo and `#fragment`, and blocks
+/// dangerous Nix store query parameters. Returns the canonical normalized URL
+/// string (`Url::as_str()`).
+fn validate_store_location_url(url: &str) -> Result<String, String> {
+    if url.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return Err("contains whitespace or control characters".to_string());
+    }
+    if url == DAEMON_STORE_SENTINEL {
+        return Ok(DAEMON_STORE_SENTINEL.to_string());
+    }
+    let parsed = Url::parse(url).map_err(|e| format!("not a valid URL ({e})"))?;
+    let scheme = parsed.scheme();
+    if !ALLOWED_STORE_LOCATION_SCHEMES.contains(&scheme) {
+        return Err(format!(
+            "scheme '{scheme}' is not allowed (allowed: {}, or '{DAEMON_STORE_SENTINEL}')",
+            ALLOWED_STORE_LOCATION_SCHEMES.join(", ")
+        ));
+    }
+    if !parsed.has_host() {
+        return Err("must include a host".to_string());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("must not contain userinfo".to_string());
+    }
+    if parsed.fragment().is_some() {
+        return Err("must not contain a fragment".to_string());
+    }
+    for (param, _) in parsed.query_pairs() {
+        let normalized_param = param.to_ascii_lowercase();
+        if DISALLOWED_STORE_QUERY_PARAMS.contains(&normalized_param.as_str()) {
+            return Err(format!("query parameter '{param}' is not allowed"));
+        }
+    }
+    Ok(parsed.as_str().to_string())
+}
+
 /// Download store paths from custom catalog store locations.
 ///
 /// Tries each `StoreInfo` location for the given store paths in order.
@@ -538,6 +613,32 @@ pub fn copy_from_custom_catalog_locations(
     auth_state: DownloadAuthState,
     maybe_netrc_path: Option<&Path>,
 ) -> Result<(), BuildEnvError> {
+    copy_from_custom_catalog_locations_with(
+        store_paths,
+        install_id,
+        attr_path,
+        store_locations,
+        auth_state,
+        maybe_netrc_path,
+        |cmd| cmd.output(),
+        |paths| {
+            substitute_store_paths(paths, None)
+                .map_err(|e| BuildEnvError::NixCopyError(e.to_string()))
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn copy_from_custom_catalog_locations_with(
+    store_paths: &[String],
+    install_id: &str,
+    attr_path: &str,
+    store_locations: &HashMap<String, Vec<StoreInfo>>,
+    auth_state: DownloadAuthState,
+    maybe_netrc_path: Option<&Path>,
+    mut run_command: impl FnMut(&mut Command) -> Result<std::process::Output, std::io::Error>,
+    mut substitute: impl FnMut(&[String]) -> Result<bool, BuildEnvError>,
+) -> Result<(), BuildEnvError> {
     // The way the data structures are written it's possible to have
     // different package outputs come from different store locations. That's
     // not *really* possible though, so we're going to grab the store
@@ -565,7 +666,6 @@ pub fn copy_from_custom_catalog_locations(
     // before starting the copy loop, to avoid nix copy subprocess overhead on
     // repeated activations where packages are already downloaded.
     for location in locations {
-        let mut copy_command = nix_base_command();
         let location_url = match &location.url {
             Some(url) => url,
             None => {
@@ -574,6 +674,24 @@ pub fn copy_from_custom_catalog_locations(
                 )));
             },
         };
+        // The store-location URL is chosen by the catalog server, not the user,
+        // and is handed straight to `nix copy --from`. Reject transports that
+        // have no legitimate role in a remote download location (e.g. `file`,
+        // `ssh`) before they reach the subprocess. A rejected location is
+        // skipped rather than fatal, so a legitimate later location (or the
+        // public-cache fallback) can still satisfy the download.
+        let normalized_url = match validate_store_location_url(location_url) {
+            Ok(url) => url,
+            Err(reason) => {
+                download_attempts.0.push(DownloadAttempt {
+                    location: location_url.clone(),
+                    error: format!("rejected store location URL: {reason}"),
+                });
+                debug!(%attr_path, %location_url, %reason, "skipping disallowed store location URL");
+                continue;
+            },
+        };
+        let mut copy_command = nix_base_command();
         copy_command.arg("copy");
         // auth.is_some() corresponds to Publisher store type
         // auth.is_none() corresponds to NixCopy
@@ -583,7 +701,7 @@ pub fn copy_from_custom_catalog_locations(
             copy_command.envs(catalog_auth_to_envs(auth).map_err(BuildEnvError::Auth)?);
         } else {
             // We don't need a floxhub token for the NixOS public cache
-            if store_needs_auth(location_url) {
+            if store_needs_auth(&normalized_url) {
                 if let Some(ref netrc_path) = maybe_netrc_path {
                     copy_command.arg("--netrc-file").arg(netrc_path);
                 } else if auth_state == DownloadAuthState::NoToken {
@@ -597,7 +715,7 @@ pub fn copy_from_custom_catalog_locations(
                 }
             }
         }
-        copy_command.arg("--from").arg(location_url);
+        copy_command.arg("--from").arg(&normalized_url);
         copy_command.arg("--");
         for sp in store_paths {
             copy_command.arg(sp);
@@ -605,9 +723,8 @@ pub fn copy_from_custom_catalog_locations(
         // Log at trace: the command includes --netrc-file <path> when netrc
         // auth is used; the path points to a temp file containing the token.
         trace!(cmd=%copy_command.display(), "trying to copy published package");
-        let output = copy_command
-            .output()
-            .map_err(|e| BuildEnvError::CacheError(e.to_string()))?;
+        let output =
+            run_command(&mut copy_command).map_err(|e| BuildEnvError::CacheError(e.to_string()))?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -623,12 +740,12 @@ pub fn copy_from_custom_catalog_locations(
                 auth_error = Some(BuildEnvError::NixCopyError(stderr.to_string()));
             }
             download_attempts.0.push(DownloadAttempt {
-                location: location_url.clone(),
+                location: normalized_url.clone(),
                 error: stderr.to_string(),
             });
-            debug!(%attr_path, %location_url, %stderr, "failed to copy custom package from store");
+            debug!(%attr_path, location_url = %normalized_url, %stderr, "failed to copy custom package from store");
         } else {
-            debug!(%attr_path, %location_url, "successfully copied custom package from store");
+            debug!(%attr_path, location_url = %normalized_url, "successfully copied custom package from store");
             any_location_succeeded = true;
             break;
         }
@@ -643,8 +760,7 @@ pub fn copy_from_custom_catalog_locations(
     // no modifications, so the package may be found in `cache.nixos.org`.
     // Fall back to attempting to download from the NixOS cache.
     if not_found_in_custom_catalogs {
-        let ok = substitute_store_paths(store_paths, None)
-            .map_err(|e| BuildEnvError::NixCopyError(e.to_string()))?;
+        let ok = substitute(store_paths)?;
         if !ok {
             if locations.is_empty() {
                 // No download locations were returned and the public cache also
@@ -4081,6 +4197,163 @@ mod materialise_retry_tests {
         assert!(
             !build_called.get(),
             "build_env must not be called if realise fails"
+        );
+    }
+}
+
+#[cfg(test)]
+mod store_location_url_validation {
+    use flox_manifest::lockfile::test_helpers::locked_published_package;
+
+    use super::*;
+
+    #[test]
+    fn allows_and_normalizes_remote_cache_schemes_and_daemon_sentinel() {
+        for (raw, expected) in [
+            ("https://cache.example.org", "https://cache.example.org/"),
+            ("HTTPS://cache.nixos.org", "https://cache.nixos.org/"),
+            ("http://cache.internal.example", "http://cache.internal.example/"),
+            ("s3://my-bucket?region=us-east-1", "s3://my-bucket?region=us-east-1"),
+            ("daemon", "daemon"),
+        ] {
+            assert_eq!(
+                validate_store_location_url(raw),
+                Ok(expected.to_string()),
+                "expected store location URL {raw:?} to normalize to {expected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_local_exotic_missing_host_userinfo_fragment_controls_and_dangerous_params() {
+        for url in [
+            "file:///etc/passwd",
+            "ssh://attacker.example/evil",
+            "ssh-ng://attacker.example",
+            "ftp://attacker.example",
+            "blasphemy*",
+            "",
+            " daemon",
+            "\x00https://cache.example.org",
+            "https://cache.example.org\n",
+            "https://cache\t.example.org",
+            "s3:foo",
+            "s3://",
+            "s3:///foo",
+            "https://user:pass@cache.example.org",
+            "https://user@cache.example.org",
+            "https://:pass@cache.example.org",
+            "https://cache.example.org/#frag",
+            "https://cache.example.org/#",
+            "s3://bucket?endpoint=attacker.example:80&scheme=http&profile=default",
+            "s3://bucket?endpoint=attacker.example",
+            "s3://bucket?scheme=http",
+            "s3://bucket?profile=default",
+            "https://cache.example.org?local-nar-cache=/tmp/cache",
+            "https://cache.example.org?tls-certificate=/etc/ssl/cert.pem",
+            "https://cache.example.org?tls-private-key=/etc/ssl/key.pem",
+            "https://cache.example.org?trusted=true",
+            "https://cache.example.org?secret-key=/tmp/key",
+            "s3://bucket?end%70oint=attacker.example",
+            "https://cache.example.org?TRUSTED=1",
+        ] {
+            assert!(
+                validate_store_location_url(url).is_err(),
+                "expected store location URL {url:?} to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn copy_uses_normalized_url_for_auth_check_and_skips_control_and_param_bypasses() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::{ExitStatus, Output};
+
+        let (locked_package, _) = locked_published_package(None);
+        let fake_store_path = locked_package.outputs["out"].clone();
+        let store_locations = HashMap::from([(
+            fake_store_path.clone(),
+            vec![
+                StoreInfo {
+                    url: Some("\x00https://cache.example.org".to_string()),
+                    auth: None,
+                    catalog: None,
+                    package: None,
+                    public_keys: None,
+                },
+                StoreInfo {
+                    url: Some("s3://bucket?endpoint=attacker.example:80".to_string()),
+                    auth: None,
+                    catalog: None,
+                    package: None,
+                    public_keys: None,
+                },
+                StoreInfo {
+                    url: Some("HTTPS://cache.nixos.org".to_string()),
+                    auth: None,
+                    catalog: None,
+                    package: None,
+                    public_keys: None,
+                },
+            ],
+        )]);
+
+        let mut invoked_from_urls = Vec::new();
+        let err = copy_from_custom_catalog_locations_with(
+            &[fake_store_path],
+            "mycatalog/hello",
+            "hello",
+            &store_locations,
+            DownloadAuthState::NoToken,
+            None,
+            |cmd| {
+                let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+                let from_pos = args.iter().position(|a| a == "--from").unwrap();
+                invoked_from_urls.push(args[from_pos + 1].clone());
+                Ok(Output {
+                    status: ExitStatus::from_raw(1 << 8),
+                    stdout: Vec::new(),
+                    stderr: b"mock copy error".to_vec(),
+                })
+            },
+            |_| Ok(false),
+        )
+        .unwrap_err();
+
+        // Only the valid normalized URL reaches `nix copy`, and `HTTPS://cache.nixos.org`
+        // normalized to `https://cache.nixos.org/` before `store_needs_auth`, so NoToken
+        // does not fail with DownloadAuth.
+        assert_eq!(invoked_from_urls, vec!["https://cache.nixos.org/"]);
+        let BuildEnvError::BuildPublishedPackage {
+            install_id,
+            attempts,
+        } = err
+        else {
+            panic!("expected BuildPublishedPackage, got {err:?}");
+        };
+        assert_eq!(install_id, "mycatalog/hello");
+        assert_eq!(
+            attempts,
+            DownloadAttempts(vec![
+                DownloadAttempt {
+                    location: "\x00https://cache.example.org".to_string(),
+                    error: "rejected store location URL: contains whitespace or control characters"
+                        .to_string(),
+                },
+                DownloadAttempt {
+                    location: "s3://bucket?endpoint=attacker.example:80".to_string(),
+                    error: "rejected store location URL: query parameter 'endpoint' is not allowed"
+                        .to_string(),
+                },
+                DownloadAttempt {
+                    location: "https://cache.nixos.org/".to_string(),
+                    error: "mock copy error".to_string(),
+                },
+                DownloadAttempt {
+                    location: LOCATION_FALLBACK_NAME.to_string(),
+                    error: "substitution from base catalog failed".to_string(),
+                },
+            ])
         );
     }
 }
