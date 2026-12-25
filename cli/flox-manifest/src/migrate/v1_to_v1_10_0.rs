@@ -102,35 +102,21 @@ struct LockedDescriptor<D, L> {
 /// Describes the operations necessary to determine whether a locked package
 /// descriptor needs to be migrated to list all of its outputs explicitly.
 ///
-/// We determine whether the migration needs to happen by comparing the list
-/// of outputs that are available on all systems (e.g. "all" outputs) to the
-/// list of outputs that would be installed by default (`outputs_to_install`).
-/// If these are the same, then we can save some verbosity in the manifest by
-/// not listing outputs for this package.
+/// We compare each locked system's outputs against its `outputs_to_install`
+/// individually rather than intersecting across systems: an output present on
+/// only some systems (for example `debug` on Linux) would drop out of the
+/// intersection and silently stop being installed on those systems. If every
+/// system matches, we save verbosity by leaving `outputs` unset.
 trait MigratePackage {
     /// Returns true if this locked package descriptor needs to be migrated
     /// to explicitly list out its outputs.
-    fn needs_migration(&self) -> bool {
-        let all_outputs = self.output_intersection();
-        let outputs_to_install = self.outputs_to_install_intersection();
-        all_outputs != outputs_to_install
-    }
-
-    /// Returns the set of outputs that are available on all systems.
-    fn output_intersection(&self) -> HashSet<OutputName>;
-
-    /// Returns a deduplicated set of outputs to install.
-    ///
-    /// There's currently a bug in catalog-server that lists certain output
-    /// names more than once. While this doesn't have any functional effects,
-    /// when we go to compare the full list of outputs to the list of outputs
-    /// to install, it will cause issues.
-    fn outputs_to_install_intersection(&self) -> HashSet<OutputName>;
+    fn needs_migration(&self) -> bool;
 
     /// Returns the migrated package descriptor.
     ///
     /// This may be a no-op for certain packages (store path packages and
-    /// packages where `outputs_to_install` matches the list of all outputs).
+    /// packages where `outputs_to_install` matches the list of all outputs
+    /// on every locked system).
     fn migrated(&self) -> latest::ManifestPackageDescriptor;
 }
 
@@ -147,37 +133,18 @@ where
     // The locked package type
     L: PackageOutputs,
 {
-    fn output_intersection(&self) -> HashSet<OutputName> {
-        let initial_outputs = self
-            .locked
-            .values()
-            .next()
-            .map(|locked_pkg| locked_pkg.outputs().keys().cloned().collect::<HashSet<_>>())
-            .unwrap_or_default();
-        self.locked
-            .values()
-            .fold(initial_outputs, |acc, locked_pkg| {
-                let set = locked_pkg.outputs().keys().cloned().collect::<HashSet<_>>();
-                acc.intersection(&set).cloned().collect::<HashSet<_>>()
-            })
-    }
-
-    fn outputs_to_install_intersection(&self) -> HashSet<OutputName> {
-        let initial_outputs = self
-            .locked
-            .values()
-            .next()
-            .map(|locked_pkg| {
-                HashSet::from_iter(locked_pkg.outputs_to_install().clone().unwrap_or(vec![]))
-            })
-            .unwrap_or_default();
-        self.locked
-            .values()
-            .fold(initial_outputs, |acc, locked_pkg| {
-                let set =
-                    HashSet::from_iter(locked_pkg.outputs_to_install().clone().unwrap_or(vec![]));
-                acc.intersection(&set).cloned().collect::<HashSet<_>>()
-            })
+    fn needs_migration(&self) -> bool {
+        self.locked.values().any(|locked_pkg| {
+            let all_outputs: HashSet<OutputName> = locked_pkg.outputs().keys().cloned().collect();
+            // Collect into a set to deduplicate repeated output names from
+            // catalog-server before comparing against the distinct output keys.
+            let outputs_to_install: HashSet<OutputName> = locked_pkg
+                .outputs_to_install()
+                .unwrap_or_default()
+                .into_iter()
+                .collect();
+            all_outputs != outputs_to_install
+        })
     }
 
     fn migrated(&self) -> latest::ManifestPackageDescriptor {
@@ -318,6 +285,8 @@ fn collect_locked_packages_by_kind(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use flox_core::canonical_path::CanonicalPath;
     use flox_test_utils::{GENERATED_DATA, MANUALLY_GENERATED};
 
@@ -325,6 +294,7 @@ mod tests {
     use crate::Manifest;
     use crate::interfaces::{InnerManifest, SchemaVersion};
     use crate::lockfile::test_helpers::{
+        fake_catalog_package_lock,
         locked_package_catalog_from_mock_all_systems,
         locked_package_flake_from_mock_all_systems,
     };
@@ -564,5 +534,89 @@ mod tests {
 
         let migrated = migrate_manifest_v1_to_v1_10_0(manifest, Some(&lockfile)).unwrap();
         assert_eq!(migrated.get_schema_version(), KnownSchemaVersion::V1_10_0);
+    }
+
+    /// `python3` in `krb5_prereqs` has only `out` on `aarch64-darwin` but
+    /// `[debug, out]` with `outputs_to_install = ["out"]` on Linux. Comparing
+    /// per system must preserve `debug` on Linux by setting `outputs = "all"`.
+    #[test]
+    fn migration_sets_outputs_to_all_when_single_system_differs() {
+        let manifest_path = GENERATED_DATA.join("envs/krb5_prereqs/manifest.toml");
+        let contents = std::fs::read_to_string(manifest_path).unwrap();
+        let manifest = Manifest::parse_toml_typed(contents)
+            .unwrap()
+            .inner_manifest::<ManifestV1>()
+            .unwrap()
+            .clone();
+        let lockfile_path =
+            CanonicalPath::new_unchecked(GENERATED_DATA.join("envs/krb5_prereqs/manifest.lock"));
+        let lockfile = Lockfile::read_from_file(&lockfile_path).unwrap();
+
+        let migrated = migrate_manifest_v1_to_v1_10_0(manifest, Some(&lockfile)).unwrap();
+        assert_eq!(
+            migrated.install.inner().get("python3"),
+            Some(&v1_10_0::ManifestPackageDescriptor::Catalog(
+                v1_10_0::PackageDescriptorCatalog {
+                    pkg_path: "python3".to_string(),
+                    pkg_group: None,
+                    priority: None,
+                    version: None,
+                    systems: None,
+                    outputs: Some(SelectedOutputs::all()),
+                }
+            ))
+        );
+    }
+
+    /// Different systems may expose different output sets, yet still match
+    /// their own `outputs_to_install` (ignoring duplicate entries from the
+    /// catalog server), so `outputs` stays unset.
+    #[test]
+    fn package_matching_different_outputs_per_system_is_untouched() {
+        let (_, _, mut darwin_pkg) = fake_catalog_package_lock("pkg", None);
+        darwin_pkg.system = "aarch64-darwin".to_string();
+        darwin_pkg.outputs =
+            BTreeMap::from([("out".to_string(), "/nix/store/darwin-out".to_string())]);
+        darwin_pkg.outputs_to_install = Some(vec!["out".to_string()]);
+
+        let (_, _, mut linux_pkg) = fake_catalog_package_lock("pkg", None);
+        linux_pkg.system = "x86_64-linux".to_string();
+        linux_pkg.outputs = BTreeMap::from([
+            ("out".to_string(), "/nix/store/linux-out".to_string()),
+            ("lib".to_string(), "/nix/store/linux-lib".to_string()),
+        ]);
+        linux_pkg.outputs_to_install = Some(vec![
+            "out".to_string(),
+            "out".to_string(),
+            "lib".to_string(),
+        ]);
+
+        let locked_descriptor = LockedDescriptor {
+            install_id: "pkg".to_string(),
+            pd: v1::PackageDescriptorCatalog {
+                pkg_path: "pkg".to_string(),
+                pkg_group: None,
+                priority: None,
+                version: None,
+                systems: None,
+            },
+            locked: HashMap::from([
+                ("aarch64-darwin".to_string(), darwin_pkg),
+                ("x86_64-linux".to_string(), linux_pkg),
+            ]),
+        };
+
+        assert!(!locked_descriptor.needs_migration());
+        assert_eq!(
+            locked_descriptor.migrated(),
+            v1_10_0::ManifestPackageDescriptor::Catalog(v1_10_0::PackageDescriptorCatalog {
+                pkg_path: "pkg".to_string(),
+                pkg_group: None,
+                priority: None,
+                version: None,
+                systems: None,
+                outputs: None,
+            })
+        );
     }
 }
