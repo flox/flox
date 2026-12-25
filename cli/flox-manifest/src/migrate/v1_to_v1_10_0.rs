@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use flox_core::data::System;
 
@@ -134,17 +134,9 @@ where
     L: PackageOutputs,
 {
     fn needs_migration(&self) -> bool {
-        self.locked.values().any(|locked_pkg| {
-            let all_outputs: HashSet<OutputName> = locked_pkg.outputs().keys().cloned().collect();
-            // Collect into a set to deduplicate repeated output names from
-            // catalog-server before comparing against the distinct output keys.
-            let outputs_to_install: HashSet<OutputName> = locked_pkg
-                .outputs_to_install()
-                .unwrap_or_default()
-                .into_iter()
-                .collect();
-            all_outputs != outputs_to_install
-        })
+        self.locked
+            .values()
+            .any(|locked_pkg| locked_pkg.outputs_match_outputs_to_install() != Some(true))
     }
 
     fn migrated(&self) -> latest::ManifestPackageDescriptor {
@@ -162,11 +154,6 @@ struct CollectedPackages {
     catalog: Vec<LockedDescriptor<v1::PackageDescriptorCatalog, LockedPackageCatalog>>,
     flake: Vec<LockedDescriptor<v1::PackageDescriptorFlake, LockedPackageFlake>>,
 }
-
-// Between output names, install IDs, systems, etc, which are all strings
-// under the hood, having different types to keep them straight makes the
-// interfaces a little bit easier to read.
-type OutputName = String;
 
 // This function is generic because I want to reuse it for different concrete
 // locked package types
