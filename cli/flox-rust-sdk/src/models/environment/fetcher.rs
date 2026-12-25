@@ -123,9 +123,12 @@ impl IncludeFetcher {
                     .map_err(ManagedEnvironmentError::Generations)?;
                 Lockfile::from_str(&lockfile_content)?
             },
-            None => environment
-                .existing_lockfile(flox)?
-                .expect("remote environments should always be locked"),
+            None => environment.existing_lockfile(flox)?.ok_or_else(|| {
+                EnvironmentError::IncludedRemoteNotLocked {
+                    owner: remote.owner().to_string(),
+                    name: remote.name().to_string(),
+                }
+            })?,
         };
         let manifest = lockfile.manifest;
         let name = name
@@ -177,7 +180,10 @@ mod test {
 
     use super::*;
     use crate::flox::test_helpers::{flox_instance, flox_instance_with_optional_floxhub};
-    use crate::models::environment::managed_environment::test_helpers::mock_managed_environment_in;
+    use crate::models::environment::managed_environment::test_helpers::{
+        mock_managed_environment_in,
+        mock_managed_environment_unlocked,
+    };
     use crate::models::environment::path_environment::test_helpers::new_path_environment_in;
     use crate::models::environment::remote_environment::test_helpers::mock_remote_environment;
     use crate::providers::lock_manifest::LockResult;
@@ -468,6 +474,35 @@ mod test {
         assert_eq!(
             fetched_after_upstream_changes, fetched,
             "fetch should get the locked generation"
+        );
+    }
+
+    #[test]
+    fn fetch_remote_errors_when_lockfile_missing() {
+        let env_ref = RemoteEnvironmentRef::new("owner", "name").unwrap();
+        let (flox, tempdir) = flox_instance_with_optional_floxhub(Some(env_ref.owner()));
+        let _unlocked_remote =
+            mock_managed_environment_unlocked(&flox, &with_latest_schema(""), env_ref.owner().clone());
+
+        let include_fetcher = IncludeFetcher {
+            base_directory: Some(tempdir.path().to_path_buf()),
+        };
+        let include_descriptor = IncludeDescriptor::Remote {
+            remote: env_ref,
+            name: None,
+            generation: None,
+        };
+
+        let err = include_fetcher
+            .fetch(&flox, &include_descriptor)
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                EnvironmentError::IncludedRemoteNotLocked { ref owner, ref name }
+                    if owner == "owner" && name == "name"
+            ),
+            "expected IncludedRemoteNotLocked, got {err:?}"
         );
     }
 }
