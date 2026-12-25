@@ -813,10 +813,10 @@ impl ManagedEnvironment {
     }
 
     /// If there's an out of sync local checkout, ensure it's locked.
-    /// If the checkout is in sync, return it's lock contents.
+    /// If the checkout is in sync, return its lock contents.
     ///
-    /// This errors if an in-sync checkout doesn't have a lockfile, since that's
-    /// a bad state.
+    /// This errors if an in-sync checkout doesn't have a lockfile or has a corrupt one,
+    /// since that's a bad state.
     fn ensure_locked(
         &mut self,
         flox: &Flox,
@@ -827,9 +827,12 @@ impl ManagedEnvironment {
         if !Self::validate_checkout(local_checkout, &self.generations())? {
             Ok(local_checkout.ensure_locked(flox)?)
         } else {
-            match local_checkout.existing_lockfile()? {
-                Some(lockfile) => Ok(LockResult::Unchanged(lockfile)),
-                None => Err(EnvironmentError::MissingLockfile),
+            match CanonicalPath::new(local_checkout.lockfile_path()) {
+                Ok(lockfile_path) => Ok(LockResult::Unchanged(
+                    Lockfile::read_from_file(&lockfile_path)
+                        .map_err(CoreEnvironmentError::Lockfile)?,
+                )),
+                Err(_) => Err(EnvironmentError::MissingLockfile),
             }
         }
     }
@@ -1085,22 +1088,23 @@ impl ManagedEnvironment {
         &self,
         flox: &Flox,
     ) -> Result<CoreEnvironment, ManagedEnvironmentError> {
-        let current_generation = self.get_current_generation(flox)?;
         let env_dir = self.path.join(ENV_DIR_NAME);
+        self.with_current_generation(flox, |current_generation| {
+            if let Err(e) = fs::remove_dir_all(&env_dir) {
+                return Err(ManagedEnvironmentError::DeleteEnvironment(
+                    env_dir.clone(),
+                    e,
+                ));
+            }
 
-        if let Err(e) = fs::remove_dir_all(&env_dir) {
-            return Err(ManagedEnvironmentError::DeleteEnvironment(env_dir, e));
-        }
+            fs::create_dir_all(&env_dir)
+                .map_err(ManagedEnvironmentError::CreateLocalEnvironmentView)?;
 
-        fs::create_dir_all(&env_dir)
-            .map_err(ManagedEnvironmentError::CreateLocalEnvironmentView)?;
+            copy_dir_recursive(current_generation.path(), &env_dir, true)
+                .map_err(ManagedEnvironmentError::CreateLocalEnvironmentView)?;
 
-        copy_dir_recursive(
-            current_generation.path(),
-            self.path.join(ENV_DIR_NAME),
-            true,
-        )
-        .map_err(ManagedEnvironmentError::CreateLocalEnvironmentView)?;
+            Ok(())
+        })?;
 
         let local_checkout = CoreEnvironment::new(env_dir, self.include_fetcher.clone());
 
@@ -1118,15 +1122,17 @@ impl ManagedEnvironment {
     ) -> Result<CoreEnvironment, ManagedEnvironmentError> {
         if !self.path.join(ENV_DIR_NAME).exists() {
             debug!("creating environment directory");
-            let current_generation = self.get_current_generation(flox)?;
-            fs::create_dir_all(self.path.join(ENV_DIR_NAME))
+            self.with_current_generation(flox, |current_generation| {
+                fs::create_dir_all(self.path.join(ENV_DIR_NAME))
+                    .map_err(ManagedEnvironmentError::CreateLocalEnvironmentView)?;
+                copy_dir_recursive(
+                    current_generation.path(),
+                    self.path.join(ENV_DIR_NAME),
+                    true,
+                )
                 .map_err(ManagedEnvironmentError::CreateLocalEnvironmentView)?;
-            copy_dir_recursive(
-                current_generation.path(),
-                self.path.join(ENV_DIR_NAME),
-                true,
-            )
-            .map_err(ManagedEnvironmentError::CreateLocalEnvironmentView)?;
+                Ok(())
+            })?;
         }
 
         let local =
@@ -1204,20 +1210,26 @@ impl ManagedEnvironment {
         self.floxmeta_branch.generations()
     }
 
-    fn get_current_generation(
+    /// Run `f` against a checked-out view of the current generation while
+    /// keeping its temporary checkout directory alive.
+    fn with_current_generation<T>(
         &self,
         flox: &Flox,
-    ) -> Result<CoreEnvironment, ManagedEnvironmentError> {
-        self.generations()
+        f: impl FnOnce(&mut CoreEnvironment) -> Result<T, ManagedEnvironmentError>,
+    ) -> Result<T, ManagedEnvironmentError> {
+        let mut generations = self.generations();
+        let writable = generations
             .writable(
                 &flox.temp_dir,
                 &flox.system_user_name,
                 &flox.system_hostname,
                 &flox.argv,
             )
-            .map_err(ManagedEnvironmentError::CreateFloxmetaDir)?
+            .map_err(ManagedEnvironmentError::CreateFloxmetaDir)?;
+        let mut core_env = writable
             .get_current_generation(self.include_fetcher.clone())
-            .map_err(ManagedEnvironmentError::CreateGenerationFiles)
+            .map_err(ManagedEnvironmentError::CreateGenerationFiles)?;
+        f(&mut core_env)
     }
 }
 
@@ -1691,6 +1703,30 @@ pub mod test_helpers {
         }
     }
 
+    /// Get a locked [ManagedEnvironment] pushed to (a mock) FloxHub without
+    /// running Nix build.
+    ///
+    /// Useful when tests need a valid lockfile (e.g. for incompatible-system
+    /// checks) without invoking Nix.
+    pub fn mock_managed_environment_locked(
+        flox: &Flox,
+        contents: &str,
+        owner: EnvironmentOwner,
+    ) -> ManagedEnvironment {
+        let mut core_env = new_core_environment(flox, contents);
+        core_env.lock(flox).unwrap();
+        ManagedEnvironment::push_new_without_building(
+            flox,
+            owner,
+            "name".parse().unwrap(),
+            false,
+            false,
+            CanonicalPath::new(tempdir_in(&flox.temp_dir).unwrap().keep()).unwrap(),
+            core_env,
+        )
+        .unwrap()
+    }
+
     /// Get a [ManagedEnvironment] that has been pushed to (a mock) FloxHub and
     /// can be built.
     ///
@@ -2113,9 +2149,9 @@ mod test {
             .local_env_or_copy_current_generation(&flox)
             .unwrap();
         let generation_manifest = managed_env
-            .get_current_generation(&flox)
-            .unwrap()
-            .manifest(&flox)
+            .with_current_generation(&flox, |generation_env| {
+                Ok(generation_env.manifest(&flox).unwrap())
+            })
             .unwrap();
 
         let local_checkout_manifest = local_checkout.manifest(&flox).unwrap();
@@ -2142,9 +2178,9 @@ mod test {
         managed_env.create_generation_from_local_env(&flox).unwrap();
 
         let generation_manifest = managed_env
-            .get_current_generation(&flox)
-            .unwrap()
-            .manifest(&flox)
+            .with_current_generation(&flox, |generation_env| {
+                Ok(generation_env.manifest(&flox).unwrap())
+            })
             .unwrap();
 
         assert_eq!(local_checkout.manifest(&flox).unwrap(), generation_manifest);
@@ -3055,6 +3091,55 @@ mod test {
 
                 [options]
             "#}
+        );
+    }
+
+    #[test]
+    fn ensure_locked_distinguishes_missing_and_corrupt_in_sync_lockfile() {
+        let owner = EnvironmentOwner::from_str("owner").unwrap();
+        let (flox, _temp_dir_handle) = flox_instance_with_optional_floxhub(Some(&owner));
+
+        // Unlocked generation: in-sync checkout with no lockfile reports MissingLockfile.
+        let mut unlocked_env =
+            test_helpers::mock_managed_environment_unlocked(&flox, "version = 1", owner.clone());
+        let mut local_checkout = unlocked_env
+            .local_env_or_copy_current_generation(&flox)
+            .unwrap();
+        let err = unlocked_env
+            .ensure_locked(&flox, &mut local_checkout)
+            .unwrap_err();
+        assert!(
+            matches!(err, EnvironmentError::MissingLockfile),
+            "expected MissingLockfile, got: {err:?}"
+        );
+
+        // Corrupt JSON generation: in-sync checkout reports ParseJson rather than MissingLockfile.
+        let core_with_corrupt_lock =
+            new_core_environment_with_lockfile(&flox, "version = 1", "{not valid json");
+        let mut corrupt_env = ManagedEnvironment::push_new_without_building(
+            &flox,
+            owner,
+            "corrupt-lock".parse().unwrap(),
+            false,
+            false,
+            CanonicalPath::new(tempfile::tempdir_in(&flox.temp_dir).unwrap().keep()).unwrap(),
+            core_with_corrupt_lock,
+        )
+        .unwrap();
+        let mut corrupt_checkout = corrupt_env
+            .local_env_or_copy_current_generation(&flox)
+            .unwrap();
+        let err = corrupt_env
+            .ensure_locked(&flox, &mut corrupt_checkout)
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                EnvironmentError::Core(CoreEnvironmentError::Lockfile(
+                    flox_manifest::lockfile::LockfileError::ParseJson(_)
+                ))
+            ),
+            "expected ParseJson error, got: {err:?}"
         );
     }
 }

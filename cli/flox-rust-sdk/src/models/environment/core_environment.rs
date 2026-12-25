@@ -137,12 +137,41 @@ impl<State> CoreEnvironment<State> {
         }
     }
 
+    fn parse_optional_lockfile(
+        result: Result<Lockfile, LockfileError>,
+        corrupt_msg: &str,
+    ) -> Result<Option<Lockfile>, CoreEnvironmentError> {
+        match result {
+            Ok(lockfile) => Ok(Some(lockfile)),
+            Err(LockfileError::ParseJson(err)) => {
+                tracing::warn!(?err, "{corrupt_msg}");
+                Ok(None)
+            },
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    fn parse_existing_lockfile_contents(
+        contents: Option<&str>,
+    ) -> Result<Option<Lockfile>, CoreEnvironmentError> {
+        let Some(contents) = contents else {
+            return Ok(None);
+        };
+        Self::parse_optional_lockfile(
+            Lockfile::from_str(contents),
+            "Existing lockfile is corrupt, treating as absent",
+        )
+    }
+
     /// Return a [LockedManifest] if the lockfile exists,
     /// otherwise return None
     pub fn existing_lockfile(&self) -> Result<Option<Lockfile>, CoreEnvironmentError> {
         let lockfile_path = self.lockfile_path();
         if let Ok(lockfile_path) = CanonicalPath::new(lockfile_path) {
-            Ok(Some(Lockfile::read_from_file(&lockfile_path)?))
+            Self::parse_optional_lockfile(
+                Lockfile::read_from_file(&lockfile_path),
+                "Existing lockfile is corrupt, treating as absent",
+            )
         } else {
             Ok(None)
         }
@@ -159,7 +188,13 @@ impl<State> CoreEnvironment<State> {
             return Ok(None);
         };
 
-        let lockfile = Lockfile::read_from_file(&lockfile_path)?;
+        let Some(lockfile) = Self::parse_optional_lockfile(
+            Lockfile::read_from_file(&lockfile_path),
+            "Existing lockfile is corrupt, treating as out of date",
+        )?
+        else {
+            return Ok(None);
+        };
 
         // Check if the manifest embedded in the lockfile and the manifest
         // itself have the same contents
@@ -586,13 +621,12 @@ impl CoreEnvironment<ReadOnly> {
         }
         let migrated_manifest = new_manifest.migrate(old_lockfile.as_ref())?;
 
-        let tempdir = tempfile::tempdir_in(&flox.temp_dir)
-            .map_err(CoreEnvironmentError::MakeSandbox)?
-            .keep();
+        let tempdir =
+            tempfile::tempdir_in(&flox.temp_dir).map_err(CoreEnvironmentError::MakeSandbox)?;
 
         debug!(
             "transaction: making temporary environment in {}",
-            tempdir.display()
+            tempdir.path().display()
         );
         let mut temp_env = self.writable(&tempdir)?;
 
@@ -755,12 +789,7 @@ impl CoreEnvironment<ReadOnly> {
         manifest: &Manifest<Migrated>,
     ) -> Result<UpgradeResult, EnvironmentError> {
         tracing::debug!(to_upgrade = groups_or_iids.join(","), "upgrading");
-        let existing_lockfile = 'lockfile: {
-            let Ok(lockfile_path) = CanonicalPath::new(self.lockfile_path()) else {
-                break 'lockfile None;
-            };
-            Some(Lockfile::read_from_file(&lockfile_path)?)
-        };
+        let existing_lockfile = self.existing_lockfile()?;
 
         // Create a seed lockfile by "unlocking" (i.e. removing the locked entries of)
         // all packages matching the given groups or iids.
@@ -814,10 +843,8 @@ impl CoreEnvironment<ReadOnly> {
             without_former_default_systems(self.manifest(flox)?)?;
 
         let existing_lockfile_contents = self.existing_lockfile_contents()?;
-        let existing_lockfile = existing_lockfile_contents
-            .as_deref()
-            .map(Lockfile::from_str)
-            .transpose()?;
+        let existing_lockfile =
+            Self::parse_existing_lockfile_contents(existing_lockfile_contents.as_deref())?;
 
         let manifest_without_migrating = self.manifest_without_migrating()?;
         let original_schema = manifest_without_migrating.get_schema_version();
@@ -984,13 +1011,12 @@ impl CoreEnvironment<ReadOnly> {
         // checked when the service config is generated.
         manifest.as_latest_schema().services.validate()?;
 
-        let tempdir = tempfile::tempdir_in(&flox.temp_dir)
-            .map_err(CoreEnvironmentError::MakeSandbox)?
-            .keep();
+        let tempdir =
+            tempfile::tempdir_in(&flox.temp_dir).map_err(CoreEnvironmentError::MakeSandbox)?;
 
         debug!(
             "transaction: making temporary environment in {}",
-            tempdir.display()
+            tempdir.path().display()
         );
         let mut temp_env = self.writable(&tempdir)?;
 
@@ -1040,13 +1066,12 @@ impl CoreEnvironment<ReadOnly> {
         flox: &Flox,
         out_link_prefix: Option<&Path>,
     ) -> Result<BuildEnvOutputs, CoreEnvironmentError> {
-        let tempdir = tempfile::tempdir_in(&flox.temp_dir)
-            .map_err(CoreEnvironmentError::MakeSandbox)?
-            .keep();
+        let tempdir =
+            tempfile::tempdir_in(&flox.temp_dir).map_err(CoreEnvironmentError::MakeSandbox)?;
 
         debug!(
             "transaction: making temporary environment in {}",
-            tempdir.display()
+            tempdir.path().display()
         );
         let mut temp_env = self.writable(&tempdir)?;
 
@@ -2799,5 +2824,94 @@ mod tests {
 
             assert_eq!(resolve_error_message(err), expected_message);
         }
+    }
+
+    #[test]
+    fn corrupt_lockfile_heals_on_read_and_relock() {
+        let (flox, _temp_dir_handle) = flox_instance();
+        let manifest_contents = with_latest_schema("");
+        let mut env =
+            new_core_environment_with_lockfile(&flox, &manifest_contents, "{not valid json");
+
+        assert_eq!(env.existing_lockfile().unwrap(), None);
+        assert_eq!(env.lockfile_if_up_to_date().unwrap(), None);
+
+        env.lock(&flox).unwrap();
+        let healed = env
+            .existing_lockfile()
+            .unwrap()
+            .expect("lock should replace corrupt manifest.lock");
+        assert_eq!(env.lockfile_if_up_to_date().unwrap(), Some(healed));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn corrupt_lockfile_heals_on_upgrade() {
+        let (flox, _temp_dir_handle) = flox_instance();
+        let manifest_contents = with_latest_schema("");
+        let mut env = new_core_environment(&flox, &manifest_contents);
+        let manifest = env.manifest(&flox).unwrap();
+        fs::write(env.lockfile_path(), "{not valid json").unwrap();
+
+        let result = env
+            .upgrade_with_catalog_client(&flox, &[], &manifest)
+            .unwrap();
+        assert_eq!(result.old_lockfile, None);
+    }
+
+    #[test]
+    fn parse_existing_lockfile_contents_heals_corrupt_json() {
+        let (flox, _temp_dir_handle) = flox_instance();
+        let mut env = new_core_environment(&flox, &with_latest_schema(""));
+        env.lock(&flox).unwrap();
+        let valid_contents = env.existing_lockfile_contents().unwrap().unwrap();
+        let expected_lockfile = env.existing_lockfile().unwrap();
+
+        assert_eq!(
+            CoreEnvironment::<ReadOnly>::parse_existing_lockfile_contents(None).unwrap(),
+            None
+        );
+        assert_eq!(
+            CoreEnvironment::<ReadOnly>::parse_existing_lockfile_contents(Some("{corrupt"))
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            CoreEnvironment::<ReadOnly>::parse_existing_lockfile_contents(Some(&valid_contents))
+                .unwrap(),
+            expected_lockfile
+        );
+    }
+
+    #[test]
+    fn transact_with_manifest_does_not_leak_sandbox_tempdir_on_failure() {
+        let (flox, _dir) = flox_instance();
+        let initial_manifest = with_latest_schema("");
+        let mut env = new_core_environment(&flox, &initial_manifest);
+
+        let before_entries: BTreeSet<_> = fs::read_dir(&flox.temp_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+
+        // Trigger a failure inside `transact_with_manifest` after the sandbox
+        // TempDir is created (via `BuildEnv` stub failure / lock failure).
+        let failing_manifest = with_latest_schema(indoc! {r#"
+            [include]
+            environments = [{ dir = "missing-include" }]
+        "#});
+        let migrated = Manifest::parse_and_migrate(failing_manifest, None).unwrap();
+        let err = env
+            .transact_with_manifest(&migrated, &flox, None, None)
+            .unwrap_err();
+        assert!(
+            matches!(err, EnvironmentError::Recoverable(_)),
+            "unexpected error: {err:?}"
+        );
+
+        let after_entries: BTreeSet<_> = fs::read_dir(&flox.temp_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(after_entries, before_entries);
     }
 }
