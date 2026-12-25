@@ -708,7 +708,7 @@ fn cleanup_on_no_state(
 ///
 /// Used when state.json is gone and the starts on disk can't be trusted;
 /// no `hook.on-deactivate` runs on this path.
-fn shut_down_and_remove_state(
+pub(crate) fn shut_down_and_remove_state(
     process_compose_bin: &Path,
     socket_path: impl AsRef<Path>,
     activation_state_dir_path: impl AsRef<Path>,
