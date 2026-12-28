@@ -330,6 +330,38 @@ impl Edit {
 
         let (editor, args) = Self::determine_editor()?;
 
+        Self::interactive_edit_with(
+            flox,
+            environment,
+            |path| Self::edited_manifest_contents(path, &editor, &args),
+            || async {
+                if !Dialog::can_prompt() {
+                    bail!("Can't prompt to continue editing in non-interactive context");
+                }
+                let dialog = Dialog {
+                    message: "Continue editing?",
+                    help_message: Default::default(),
+                    typed: Confirm {
+                        default: Some(true),
+                    },
+                };
+                Ok(dialog.prompt().await?)
+            },
+        )
+        .await
+    }
+
+    /// Run the interactive edit loop with injected editor and prompt hooks so
+    /// temporary-file preservation and recovery paths can be tested without a TTY.
+    async fn interactive_edit_with<PromptFut>(
+        flox: &Flox,
+        environment: &mut dyn Environment,
+        mut edit_manifest_file: impl FnMut(&Path) -> Result<String>,
+        mut should_continue: impl FnMut() -> PromptFut,
+    ) -> Result<EditResult>
+    where
+        PromptFut: Future<Output = Result<bool>>,
+    {
         // Make a copy of the manifest for the user to edit so failed edits aren't left in
         // the original manifest. You can't put creation/cleanup inside the `edited_manifest_contents`
         // method because the temporary manifest needs to stick around in case the user wants
@@ -346,35 +378,22 @@ impl Edit {
                 .to_string(),
         )?;
 
-        let should_continue_dialog = Dialog {
-            message: "Continue editing?",
-            help_message: Default::default(),
-            typed: Confirm {
-                default: Some(true),
-            },
-        };
-
         // Let the user keep editing the file until the build succeeds or the user
         // decides to stop.
         loop {
-            let new_manifest = Edit::edited_manifest_contents(&tmp_manifest, &editor, &args)?;
+            let new_manifest = edit_manifest_file(tmp_manifest.path())?;
             let result = environment
-                .edit(flox, new_manifest.clone())
+                .edit(flox, new_manifest)
                 .map_err(|err| add_package_suggestions(flox, err));
-            match Self::make_interactively_recoverable(result)? {
+            let err = match Self::make_interactively_recoverable(result)? {
                 Ok(result) => return Ok(result),
+                Err(err) => err,
+            };
 
-                // for recoverable errors, prompt the user to continue editing
-                Err(e) => {
-                    message::error(format_error(&e));
+            message::error(format_error(&err));
 
-                    if !Dialog::can_prompt() {
-                        bail!("Can't prompt to continue editing in non-interactive context");
-                    }
-                    if !should_continue_dialog.clone().prompt().await? {
-                        bail!("Environment editing canceled");
-                    }
-                },
+            if !should_continue().await? {
+                bail!("Environment editing canceled");
             }
         }
     }
@@ -390,7 +409,9 @@ impl Edit {
                 e @ EnvironmentError::Core(CoreEnvironmentError::BuildEnv(
                     BuildEnvError::Realise2 { .. }
                     | BuildEnvError::Build(_)
-                    | BuildEnvError::VarsCycle { .. },
+                    | BuildEnvError::VarsCycle { .. }
+                    | BuildEnvError::LockfileIncompatible { .. }
+                    | BuildEnvError::LockfileMissingCurrentSystem { .. },
                 )),
             )
             | Err(
@@ -502,6 +523,7 @@ impl Edit {
 mod tests {
     use std::fs;
 
+    use flox_manifest::lockfile::LockfileError;
     use flox_rust_sdk::flox::test_helpers::{flox_instance, flox_instance_with_optional_floxhub};
     use flox_rust_sdk::models::environment::managed_environment::ManagedEnvironmentError;
     use flox_rust_sdk::models::environment::managed_environment::test_helpers::mock_managed_environment_unlocked;
@@ -509,8 +531,14 @@ mod tests {
         new_path_environment,
         new_path_environment_in,
     };
-    use flox_rust_sdk::providers::lock_manifest::{ResolutionFailures, ResolveError};
+    use flox_rust_sdk::models::environment::test_helpers::manifest_contents_with_latest_schema_and_incompatible_system;
+    use flox_rust_sdk::providers::lock_manifest::{
+        ResolutionFailure,
+        ResolutionFailures,
+        ResolveError,
+    };
     use flox_rust_sdk::utils::logging::test_helpers::test_subscriber_message_only;
+    use floxhub_client::{MessageLevel, MsgAttrPathNotFoundNotFoundForAllSystems};
     use indoc::{formatdoc, indoc};
     use pretty_assertions::assert_eq;
     use serde::de::Error;
@@ -1060,5 +1088,360 @@ mod tests {
               - vars.foo
             ℹ Run 'flox list -c' to see merged manifest.
             "});
+    }
+
+    #[test]
+    fn recover_edit_loop_result_lockfile_incompatible() {
+        let expected_systems = vec!["aarch64-linux".to_string(), "x86_64-linux".to_string()];
+        let result = Err(EnvironmentError::Core(CoreEnvironmentError::BuildEnv(
+            BuildEnvError::LockfileIncompatible {
+                systems: expected_systems.clone(),
+            },
+        )));
+
+        let Ok(Err(EnvironmentError::Core(CoreEnvironmentError::BuildEnv(
+            BuildEnvError::LockfileIncompatible { systems },
+        )))) = Edit::make_interactively_recoverable(result)
+        else {
+            panic!("expected recoverable LockfileIncompatible error");
+        };
+
+        assert_eq!(systems, expected_systems);
+    }
+
+    #[test]
+    fn recover_edit_loop_result_lockfile_missing_current_system() {
+        let current_system = env!("NIX_TARGET_SYSTEM").to_string();
+        let expected_locked = vec!["x86_64-linux".to_string()];
+        let result = Err(EnvironmentError::Core(CoreEnvironmentError::BuildEnv(
+            BuildEnvError::LockfileMissingCurrentSystem {
+                system: current_system.clone(),
+                locked_systems: expected_locked.clone(),
+            },
+        )));
+
+        let Ok(Err(EnvironmentError::Core(CoreEnvironmentError::BuildEnv(
+            BuildEnvError::LockfileMissingCurrentSystem {
+                system,
+                locked_systems,
+            },
+        )))) = Edit::make_interactively_recoverable(result)
+        else {
+            panic!("expected recoverable LockfileMissingCurrentSystem error");
+        };
+
+        assert_eq!((system, locked_systems), (current_system, expected_locked));
+    }
+
+    #[test]
+    fn recover_edit_loop_result_incompatible_system_resolution_variants() {
+        let current_system = env!("NIX_TARGET_SYSTEM").to_string();
+        let cases = vec![
+            EnvironmentError::Core(CoreEnvironmentError::Resolve(
+                ResolveError::UnrecognizedSystem("bogus-system".to_string()),
+            )),
+            EnvironmentError::Core(CoreEnvironmentError::Resolve(
+                ResolveError::SystemUnavailableInManifest {
+                    install_id: "hello".to_string(),
+                    system: "x86_64-linux".to_string(),
+                    enabled_systems: vec![current_system.clone()],
+                },
+            )),
+            EnvironmentError::Core(CoreEnvironmentError::Resolve(
+                ResolveError::ResolutionFailed(ResolutionFailures(vec![
+                    ResolutionFailure::PackageUnavailableOnSomeSystems {
+                        catalog_message: MsgAttrPathNotFoundNotFoundForAllSystems {
+                            level: MessageLevel::Error,
+                            msg: "unavailable".to_string(),
+                            attr_path: "hello".to_string(),
+                            install_id: "hello".to_string(),
+                            valid_systems: vec!["x86_64-linux".to_string()],
+                        },
+                        invalid_systems: vec![current_system],
+                    },
+                ])),
+            )),
+        ];
+
+        for err in cases {
+            let expected_msg = err.to_string();
+            let recovered = Edit::make_interactively_recoverable(Err(err))
+                .expect("incompatible-system resolution error should be recoverable")
+                .expect_err("should preserve inner error");
+            assert_eq!(recovered.to_string(), expected_msg);
+        }
+    }
+
+    #[test]
+    fn recover_edit_loop_result_rejects_unrecoverable_errors() {
+        let corrupt_json_err = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
+        let cases: Vec<(&str, EnvironmentError)> = vec![
+            (
+                "corrupt lockfile",
+                EnvironmentError::Core(CoreEnvironmentError::Lockfile(LockfileError::ParseJson(
+                    corrupt_json_err,
+                ))),
+            ),
+            (
+                "prior transaction",
+                EnvironmentError::Core(CoreEnvironmentError::PriorTransaction(PathBuf::from(
+                    ".flox/env.tmp",
+                ))),
+            ),
+            (
+                "call nix build",
+                EnvironmentError::Core(CoreEnvironmentError::BuildEnv(
+                    BuildEnvError::CallNixBuild(std::io::Error::other("missing nix")),
+                )),
+            ),
+            (
+                "link error",
+                EnvironmentError::Core(CoreEnvironmentError::BuildEnv(BuildEnvError::Link(
+                    "link failed".to_string(),
+                ))),
+            ),
+            (
+                "service write config",
+                EnvironmentError::Core(CoreEnvironmentError::Services(ServiceError::WriteConfig(
+                    std::io::Error::other("disk full"),
+                ))),
+            ),
+            (
+                "managed checkout out of sync",
+                EnvironmentError::ManagedEnvironment(ManagedEnvironmentError::CheckoutOutOfSync),
+            ),
+        ];
+
+        for (label, err) in cases {
+            let expected_msg = err.to_string();
+            let Err(actual) = Edit::make_interactively_recoverable(Err(err)) else {
+                panic!("{label}: expected unrecoverable error");
+            };
+            assert_eq!(actual.to_string(), expected_msg, "{label}");
+        }
+    }
+
+    #[tokio::test]
+    async fn interactive_edit_preserves_edits_across_incompatible_system_retries() {
+        let (flox, _temp_dir_handle) = flox_instance();
+        let initial_manifest = "version = 1\n";
+        let mut env = new_path_environment(&flox, initial_manifest);
+        env.lockfile(&flox).unwrap();
+
+        let incompatible_base = manifest_contents_with_latest_schema_and_incompatible_system();
+        let first_edit = formatdoc! {"
+            {incompatible_base}
+            [vars]
+            kept = \"first\"
+        "};
+        let second_addition = "extra = \"second\"\n";
+
+        let mut edit_attempt = 0usize;
+        let mut prompt_count = 0usize;
+        let result = Edit::interactive_edit_with(
+            &flox,
+            &mut env,
+            |tmp_path| {
+                edit_attempt += 1;
+                match edit_attempt {
+                    1 => {
+                        assert_eq!(fs::read_to_string(tmp_path).unwrap(), initial_manifest);
+                        fs::write(tmp_path, &first_edit).unwrap();
+                        Ok(first_edit.clone())
+                    },
+                    2 => {
+                        let preserved = fs::read_to_string(tmp_path).unwrap();
+                        assert_eq!(preserved, first_edit);
+                        let second_edit = format!("{preserved}{second_addition}");
+                        fs::write(tmp_path, &second_edit).unwrap();
+                        Ok(second_edit)
+                    },
+                    3 => {
+                        let preserved = fs::read_to_string(tmp_path).unwrap();
+                        assert_eq!(preserved, format!("{first_edit}{second_addition}"));
+                        fs::write(tmp_path, initial_manifest).unwrap();
+                        Ok(initial_manifest.to_string())
+                    },
+                    other => panic!("unexpected edit attempt {other}"),
+                }
+            },
+            || {
+                prompt_count += 1;
+                async { Ok(true) }
+            },
+        )
+        .await
+        .expect("edit should succeed once manifest is restored");
+
+        assert_eq!(result, EditResult::Unchanged);
+        assert_eq!((edit_attempt, prompt_count), (3, 2));
+        assert_eq!(
+            fs::read_to_string(env.manifest_path(&flox).unwrap()).unwrap(),
+            initial_manifest
+        );
+    }
+
+    #[tokio::test]
+    async fn interactive_edit_cancel_after_incompatible_system_keeps_original_manifest() {
+        let (flox, _temp_dir_handle) = flox_instance();
+        let initial_manifest = "version = 1\n";
+        let mut env = new_path_environment(&flox, initial_manifest);
+        let incompatible_edit = formatdoc! {"
+            {}
+            [vars]
+            kept = \"unsaved\"
+        ", manifest_contents_with_latest_schema_and_incompatible_system()};
+
+        let mut prompt_count = 0usize;
+        let err = Edit::interactive_edit_with(
+            &flox,
+            &mut env,
+            |tmp_path| {
+                fs::write(tmp_path, &incompatible_edit).unwrap();
+                Ok(incompatible_edit.clone())
+            },
+            || {
+                prompt_count += 1;
+                async { Ok(false) }
+            },
+        )
+        .await
+        .expect_err("declining to continue should cancel the edit");
+
+        assert_eq!(prompt_count, 1);
+        assert_eq!(err.to_string(), "Environment editing canceled");
+        assert_eq!(
+            fs::read_to_string(env.manifest_path(&flox).unwrap()).unwrap(),
+            initial_manifest
+        );
+    }
+
+    #[tokio::test]
+    async fn interactive_edit_preserves_edits_for_incompatible_managed_environment() {
+        let owner = "owner".parse().unwrap();
+        let (flox, _temp_dir_handle) = flox_instance_with_optional_floxhub(Some(&owner));
+        let incompatible_manifest = manifest_contents_with_latest_schema_and_incompatible_system();
+        let mut env = mock_managed_environment_unlocked(&flox, &incompatible_manifest, owner);
+        let edited_manifest = formatdoc! {"
+            {incompatible_manifest}
+            [vars]
+            foo = \"bar\"
+        "};
+
+        let mut edit_attempt = 0usize;
+        let mut prompt_count = 0usize;
+        let err = Edit::interactive_edit_with(
+            &flox,
+            &mut env,
+            |tmp_path| {
+                edit_attempt += 1;
+                match edit_attempt {
+                    1 => {
+                        fs::write(tmp_path, &edited_manifest).unwrap();
+                        Ok(edited_manifest.clone())
+                    },
+                    2 => {
+                        let preserved = fs::read_to_string(tmp_path).unwrap();
+                        assert_eq!(preserved, edited_manifest);
+                        Ok(preserved)
+                    },
+                    other => panic!("unexpected edit attempt {other}"),
+                }
+            },
+            || {
+                prompt_count += 1;
+                let keep_editing = prompt_count == 1;
+                async move { Ok(keep_editing) }
+            },
+        )
+        .await
+        .expect_err("declining on second prompt should cancel the edit");
+
+        assert_eq!((edit_attempt, prompt_count), (2, 2));
+        assert_eq!(err.to_string(), "Environment editing canceled");
+        assert_eq!(
+            fs::read_to_string(env.manifest_path(&flox).unwrap()).unwrap(),
+            incompatible_manifest
+        );
+    }
+
+    #[tokio::test]
+    async fn interactive_edit_aborts_without_prompt_on_corrupt_lockfile() {
+        let (flox, _temp_dir_handle) = flox_instance();
+        let initial_manifest = "version = 1\n";
+        let mut env = new_path_environment(&flox, initial_manifest);
+        fs::write(env.lockfile_path(&flox).unwrap(), "{not valid json").unwrap();
+
+        let edited_manifest = formatdoc! {"
+            {initial_manifest}
+            [vars]
+            foo = \"bar\"
+        "};
+
+        let mut prompt_count = 0usize;
+        let err = Edit::interactive_edit_with(
+            &flox,
+            &mut env,
+            |tmp_path| {
+                fs::write(tmp_path, &edited_manifest).unwrap();
+                Ok(edited_manifest.clone())
+            },
+            || {
+                prompt_count += 1;
+                async { Ok(true) }
+            },
+        )
+        .await
+        .expect_err("corrupt lockfile should abort without entering recovery loop");
+
+        assert_eq!(prompt_count, 0);
+        let err = err
+            .downcast::<EnvironmentError>()
+            .expect("should be an EnvironmentError");
+        assert!(
+            matches!(
+                err,
+                EnvironmentError::Core(CoreEnvironmentError::Lockfile(LockfileError::ParseJson(_)))
+            ),
+            "unexpected error: {err:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(env.manifest_path(&flox).unwrap()).unwrap(),
+            initial_manifest
+        );
+    }
+
+    #[tokio::test]
+    async fn edit_with_incompatible_system_file_fails_without_modifying_manifest() {
+        let (flox, _temp_dir_handle) = flox_instance();
+        let initial_manifest = "version = 1\n";
+        let env = new_path_environment(&flox, initial_manifest);
+        let manifest_path = env.manifest_path(&flox).unwrap();
+        let incompatible_manifest = manifest_contents_with_latest_schema_and_incompatible_system();
+
+        let mut concrete = ConcreteEnvironment::Path(env);
+        let env_detail = env_detail_from_concrete(&flox, &concrete);
+        let err = Edit::edit_manifest(
+            &flox,
+            &mut concrete,
+            Some(incompatible_manifest),
+            env_detail,
+        )
+        .await
+        .expect_err("non-interactive edit -f should fail on incompatible system");
+
+        let err = err
+            .downcast::<EnvironmentError>()
+            .expect("should be an EnvironmentError");
+        assert!(
+            matches!(
+                err,
+                EnvironmentError::Core(CoreEnvironmentError::BuildEnv(
+                    BuildEnvError::LockfileIncompatible { .. }
+                ))
+            ),
+            "unexpected error: {err:?}"
+        );
+        assert_eq!(fs::read_to_string(manifest_path).unwrap(), initial_manifest);
     }
 }
