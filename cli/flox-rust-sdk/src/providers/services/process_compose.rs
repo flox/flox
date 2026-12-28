@@ -10,9 +10,9 @@ use std::env;
 use std::io::{BufRead, BufReader, Read};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::LazyLock;
-use std::sync::mpsc::{Receiver, Sender};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use flox_core::process_compose::{PROCESS_NEVER_EXIT_NAME, manager_responds};
 use flox_core::traceable_path;
@@ -28,6 +28,7 @@ use regex::Regex;
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use tempfile::NamedTempFile;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::debug;
 
 use crate::flox::Flox;
@@ -684,8 +685,8 @@ impl ProcessComposeLogLine {
 }
 
 pub struct ProcessComposeLogStream {
+    receiver: UnboundedReceiver<ProcessComposeLogLine>,
     readers: Vec<ProcessComposeLogReader>,
-    receiver: Receiver<ProcessComposeLogLine>,
 }
 
 impl ProcessComposeLogStream {
@@ -693,14 +694,15 @@ impl ProcessComposeLogStream {
     ///
     /// For each `process` in `processes`, a new [ProcessComposeLogReader] will be started,
     /// which will read log lines for the process and send them via MPSC to the receiver.
-    /// [ProcessComposeLogStream] implements [Iterator]
-    /// that will wait for log lines from any of the processes.
+    /// Call [Self::next_line] from async contexts so waiting yields to the runtime
+    /// (allowing signals like Ctrl-C to cancel immediately), or iterate synchronously
+    /// via [Iterator] outside an async runtime.
     pub fn new(
         socket: impl AsRef<Path>,
         processes: impl IntoIterator<Item = impl AsRef<str>>,
         tail: usize,
     ) -> Result<ProcessComposeLogStream, ServiceError> {
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = unbounded_channel();
 
         let readers = processes
             .into_iter()
@@ -709,7 +711,52 @@ impl ProcessComposeLogStream {
             })
             .collect::<Result<Vec<_>, _>>()?;
 
-        Ok(ProcessComposeLogStream { readers, receiver })
+        Ok(ProcessComposeLogStream { receiver, readers })
+    }
+
+    #[cfg(any(test, feature = "tests"))]
+    fn from_commands(
+        commands: impl IntoIterator<Item = (String, Command)>,
+    ) -> Result<(Self, Vec<u32>), ServiceError> {
+        let (sender, receiver) = unbounded_channel();
+        let readers = commands
+            .into_iter()
+            .map(|(process, cmd)| {
+                ProcessComposeLogReader::start_command(sender.clone(), cmd, process)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let pids = readers.iter().map(|reader| reader.pid).collect();
+        Ok((Self { receiver, readers }, pids))
+    }
+
+    /// Receive the next log line asynchronously, yielding to the runtime when no
+    /// line is immediately ready so signals and cancellation are not blocked.
+    pub async fn next_line(&mut self) -> Option<Result<ProcessComposeLogLine, ServiceError>> {
+        match self.receiver.recv().await {
+            Some(line) => Some(Ok(line)),
+            None => self.drain_reader_errors(),
+        }
+    }
+
+    /// Drain remaining readers after all senders close and surface the first error.
+    fn drain_reader_errors(&mut self) -> Option<Result<ProcessComposeLogLine, ServiceError>> {
+        while let Some(reader) = self.readers.pop() {
+            if let Err(e) = reader.finish() {
+                return Some(Err(e));
+            }
+        }
+        None
+    }
+}
+
+impl Drop for ProcessComposeLogStream {
+    fn drop(&mut self) {
+        // Close the receiver and kill all child processes first so every reader
+        // unblocks in parallel before each reader's Drop joins its thread.
+        self.receiver.close();
+        for reader in &self.readers {
+            reader.cancel_and_kill();
+        }
     }
 }
 
@@ -726,23 +773,11 @@ impl Iterator for ProcessComposeLogStream {
     type Item = Result<ProcessComposeLogLine, ServiceError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        match self.receiver.recv() {
-            Ok(line) => Some(Ok(line)),
+        match self.receiver.blocking_recv() {
+            Some(line) => Some(Ok(line)),
             // All senders have been dropped, so we won't receive any more messages.
             // Drain remaining reader return values.
-            Err(_) => {
-                loop {
-                    // Returns None if there are no readers left
-                    let reader: ProcessComposeLogReader = self.readers.pop()?;
-                    let joined = reader.handle.join().expect("reader thread panicked");
-                    match joined {
-                        // thread joined successfully
-                        // we can continue to the next reader
-                        Ok(()) => continue,
-                        Err(e) => return Some(Err(e)),
-                    }
-                }
-            },
+            None => self.drain_reader_errors(),
         }
     }
 }
@@ -858,7 +893,11 @@ impl IntoIterator for ProcessComposeLogTail {
 
 /// Representation of a thread reading logs from a `process-compose process logs` process.
 struct ProcessComposeLogReader {
-    handle: std::thread::JoinHandle<Result<(), ServiceError>>,
+    handle: Option<std::thread::JoinHandle<Result<(), ServiceError>>>,
+    child: Arc<Mutex<Option<Child>>>,
+    cancelled: Arc<AtomicBool>,
+    #[cfg(any(test, feature = "tests"))]
+    pid: u32,
 }
 
 impl ProcessComposeLogReader {
@@ -866,67 +905,105 @@ impl ProcessComposeLogReader {
     /// and listen to its output on a separate thread.
     ///
     /// For each logged line, a [ProcessComposeLogLine] is created
-    /// and sent via an [std::sync::mpsc::channel].
+    /// and sent via an MPSC channel.
     /// [ProcessComposeLogReader] is meant to be used in conjunction with [ProcessComposeLogStream],
     /// which holds the receiver end of the channel, receiving log lines from multiple readers.
     fn start(
-        sender: Sender<ProcessComposeLogLine>,
+        sender: UnboundedSender<ProcessComposeLogLine>,
         socket: impl AsRef<Path>,
         process: impl AsRef<str>,
         tail: usize,
     ) -> Result<ProcessComposeLogReader, ServiceError> {
-        let socket = socket.as_ref().to_path_buf();
-        let process = process.as_ref().to_string();
+        let mut cmd = base_process_compose_command(socket);
+        cmd.arg("logs").arg(process.as_ref()).arg("--follow");
+        cmd.arg("--tail").arg(tail.to_string());
+
+        Self::start_command(sender, cmd, process.as_ref().to_string())
+    }
+
+    /// Spawn `cmd` synchronously so the child is tracked for cancellation/Drop
+    /// before returning, then stream its stdout lines on a dedicated reader thread.
+    fn start_command(
+        sender: UnboundedSender<ProcessComposeLogLine>,
+        mut cmd: Command,
+        process: String,
+    ) -> Result<ProcessComposeLogReader, ServiceError> {
+        cmd.stderr(Stdio::piped()).stdout(Stdio::piped());
+
+        debug!(cmd = %cmd.display(), service = process, "attaching to logs");
+
+        let mut child = cmd.spawn().map_err(ServiceError::ProcessComposeCmd)?;
+        #[cfg(any(test, feature = "tests"))]
+        let pid = child.id();
+        let stdout = child.stdout.take().expect("failed to get stdout");
+        let mut stderr = child.stderr.take().expect("failed to get stderr");
+
+        let child_slot = Arc::new(Mutex::new(Some(child)));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let thread_child = Arc::clone(&child_slot);
+        let thread_cancelled = Arc::clone(&cancelled);
 
         let handle = std::thread::spawn(move || {
             let span = tracing::debug_span!("process-compose-log-reader", process = &process);
             let _guard = span.enter();
 
-            let mut cmd = base_process_compose_command(socket);
-            cmd.arg("logs").arg(&process).arg("--follow");
-            cmd.arg("--tail").arg(tail.to_string());
-
-            cmd.stderr(Stdio::piped()).stdout(Stdio::piped());
-
-            debug!(cmd = %cmd.display(), service = process, "attaching to logs");
-
-            let mut child = cmd.spawn().map_err(ServiceError::ProcessComposeCmd)?;
-
-            let stdout = child.stdout.take().expect("failed to get stdout");
-            let reader = std::io::BufReader::new(stdout);
+            let reader = BufReader::new(stdout);
+            let mut stopped_by_receiver = false;
+            let mut read_error = None;
 
             // `process-compose process logs` will keep blocking even
             // when the process **and socket** are gone.
-            // Thus reader.lines() will keep blocking indefinitely.
-            // Todo: add a heartbeat to stop receiving logs and kill log reader processes
+            // Thus reader.lines() will keep blocking indefinitely until
+            // `Drop` kills the child process.
             for line in reader.lines() {
-                let line = line.map_err(ServiceError::ReadLogLine)?;
-                // The receiver end was dropped, so we can't send any more messages.
-                // Might as well break out of the loop and kill the child process.
-                let Ok(_) = sender.send(ProcessComposeLogLine::new(&process, line)) else {
-                    debug!("receiver dropped, stopping log reader");
+                if thread_cancelled.load(Ordering::Acquire) {
                     break;
+                }
+                let line = match line {
+                    Ok(line) => line,
+                    Err(_) if thread_cancelled.load(Ordering::Acquire) => break,
+                    Err(err) => {
+                        read_error = Some(err);
+                        break;
+                    },
                 };
+                // The receiver end was dropped, so we can't send any more messages.
+                // Break out of the loop and terminate/reap the child process.
+                if sender
+                    .send(ProcessComposeLogLine::new(&process, line))
+                    .is_err()
+                {
+                    debug!("receiver dropped, stopping log reader");
+                    stopped_by_receiver = true;
+                    break;
+                }
             }
 
-            // Here, either the receiver end was dropped,
-            // or process-compose has closed stdout.
-            // kill the child because in both cases we want it to stop.
-            child.kill().map_err(ServiceError::ProcessComposeCmd)?;
+            let mut child = thread_child
+                .lock()
+                .expect("log reader child mutex poisoned")
+                .take()
+                .expect("child should only be taken once on thread exit");
 
-            // Return an error when the thread handle is joined.
-            // Note that if the receiver was dropped, this error won't ever be handled.
-            // But we still want to wait so we don't leave a zombie.
-            // The most likely error is that the socket doesn't exist,
-            // trying to read logs for a nonexistent process
-            // unfortunately just blocks indefinitely without any error message.
-            let exit_status = child.wait().map_err(ServiceError::ProcessComposeCmd)?;
+            let exit_status = match child.try_wait().map_err(ServiceError::ProcessComposeCmd)? {
+                Some(status) => status,
+                None => {
+                    let _ = child.kill();
+                    child.wait().map_err(ServiceError::ProcessComposeCmd)?
+                },
+            };
+
+            if stopped_by_receiver || thread_cancelled.load(Ordering::Acquire) {
+                return Ok(());
+            }
+
+            if let Some(err) = read_error {
+                return Err(ServiceError::ReadLogLine(err));
+            }
+
             if !exit_status.success() {
                 let mut output = String::new();
-                child
-                    .stderr
-                    .take()
-                    .unwrap()
+                stderr
                     .read_to_string(&mut output)
                     .map_err(ServiceError::ProcessComposeCmd)?;
 
@@ -938,7 +1015,44 @@ impl ProcessComposeLogReader {
             Ok(())
         });
 
-        Ok(ProcessComposeLogReader { handle })
+        Ok(ProcessComposeLogReader {
+            handle: Some(handle),
+            child: child_slot,
+            cancelled,
+            #[cfg(any(test, feature = "tests"))]
+            pid,
+        })
+    }
+
+    /// Signal shutdown and kill the child if it has not yet been taken for reaping.
+    fn cancel_and_kill(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        if let Some(child) = self
+            .child
+            .lock()
+            .expect("log reader child mutex poisoned")
+            .as_mut()
+        {
+            let _ = child.kill();
+        }
+    }
+
+    /// Join the reader thread without triggering cancellation, returning its outcome.
+    fn finish(mut self) -> Result<(), ServiceError> {
+        self.handle
+            .take()
+            .expect("reader handle missing")
+            .join()
+            .expect("reader thread panicked")
+    }
+}
+
+impl Drop for ProcessComposeLogReader {
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle.take() {
+            self.cancel_and_kill();
+            let _ = handle.join();
+        }
     }
 }
 
@@ -1092,6 +1206,30 @@ pub mod test_helpers {
         pub fn stop(self) {
             drop(self)
         }
+    }
+
+    /// Test helper to construct a [ProcessComposeLogStream] from dummy commands
+    /// without requiring a running `process-compose` binary.
+    #[cfg(any(test, feature = "tests"))]
+    pub fn log_stream_from_commands(
+        commands: impl IntoIterator<Item = (String, Command)>,
+    ) -> Result<(ProcessComposeLogStream, Vec<u32>), ServiceError> {
+        ProcessComposeLogStream::from_commands(commands)
+    }
+
+    /// Test helper returning a command that prints `ready_line` and then sleeps
+    /// via `exec` so killing the child immediately closes stdout.
+    #[cfg(any(test, feature = "tests"))]
+    pub fn silent_follow_command(ready_line: &str) -> Command {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args([
+            "-c",
+            "printf '%s\\n' \"$1\"; exec \"$2\" 60",
+            "sh",
+            ready_line,
+            &*SLEEP_BIN,
+        ]);
+        cmd
     }
 
     /// Try to stop the process-compose instance by sending a SIGTERM
@@ -1333,12 +1471,14 @@ mod tests {
             ..Default::default()
         });
 
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, mut receiver) = unbounded_channel();
         // Start a log reader for the process, set a tail of DEFAULT_TAIL lines, to ensure we get all logs.
-        let _ =
+        let _reader =
             ProcessComposeLogReader::start(sender, instance.socket(), "foo", DEFAULT_TAIL).unwrap();
 
-        let logs = receiver.iter().take(5).collect::<Vec<_>>();
+        let logs = std::iter::from_fn(|| receiver.blocking_recv())
+            .take(5)
+            .collect::<Vec<_>>();
 
         assert_eq!(logs, vec![
             ProcessComposeLogLine::new("foo", "foo 1"),
@@ -1703,5 +1843,146 @@ mod tests {
         assert_eq!(baz.status, "Completed");
         assert!(!baz.is_running);
         assert_eq!(baz.exit_code, 1);
+    }
+
+    fn process_exists(pid: u32) -> bool {
+        !matches!(
+            nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid as i32), None),
+            Err(nix::errno::Errno::ESRCH)
+        )
+    }
+
+    #[test]
+    fn log_reader_drop_kills_and_reaps_child_immediately() {
+        let (sender, mut receiver) = unbounded_channel();
+        let reader = ProcessComposeLogReader::start_command(
+            sender,
+            test_helpers::silent_follow_command("ready"),
+            "svc".to_string(),
+        )
+        .unwrap();
+        let pid = reader.pid;
+
+        let line = receiver.blocking_recv().unwrap();
+        assert_eq!(line, ProcessComposeLogLine::new("svc", "ready"));
+        assert!(process_exists(pid));
+
+        let started = std::time::Instant::now();
+        drop(reader);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "dropping ProcessComposeLogReader should not wait for sleep 60"
+        );
+        assert!(
+            !process_exists(pid),
+            "child PID {pid} should be killed and reaped on Drop"
+        );
+    }
+
+    #[test]
+    fn log_stream_drop_kills_multiple_children_and_reaps_them() {
+        let (mut stream, pids) = test_helpers::log_stream_from_commands([
+            ("one".to_string(), test_helpers::silent_follow_command("a")),
+            ("two".to_string(), test_helpers::silent_follow_command("b")),
+        ])
+        .unwrap();
+
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            seen.push(stream.next().unwrap().unwrap().process);
+        }
+        seen.sort();
+        assert_eq!(seen, vec!["one", "two"]);
+
+        let started = std::time::Instant::now();
+        drop(stream);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        for pid in pids {
+            assert!(
+                !process_exists(pid),
+                "child PID {pid} should be killed and reaped on stream drop"
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn log_stream_next_line_yields_to_local_set_until_cancelled() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mut stream, pids) = test_helpers::log_stream_from_commands([(
+                    "svc".to_string(),
+                    test_helpers::silent_follow_command("boot"),
+                )])
+                .unwrap();
+
+                let first = stream.next_line().await.unwrap().unwrap();
+                assert_eq!(first, ProcessComposeLogLine::new("svc", "boot"));
+
+                let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
+                let signal_task = tokio::task::spawn_local(async move {
+                    let _ = cancel_rx.await;
+                });
+
+                let started = std::time::Instant::now();
+                let _ = cancel_tx.send(());
+
+                let interrupted = tokio::select! {
+                    biased;
+                    _ = signal_task => true,
+                    _ = stream.next_line() => false,
+                };
+                assert!(
+                    interrupted,
+                    "LocalSet cancellation must not be blocked by stream.next_line()"
+                );
+                assert!(started.elapsed() < Duration::from_secs(2));
+
+                drop(stream);
+                for pid in pids {
+                    assert!(
+                        !process_exists(pid),
+                        "child PID {pid} should be killed and reaped after cancellation"
+                    );
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn log_stream_next_line_surfaces_child_error_on_nonzero_exit() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args([
+            "-c",
+            "printf '%s\\n' 'FTL fail error=\"connect: connection refused\"' >&2; exit 1",
+        ]);
+        let (mut stream, _pids) =
+            test_helpers::log_stream_from_commands([("svc".to_string(), cmd)]).unwrap();
+
+        let first = stream.next_line().await.unwrap();
+        assert!(matches!(
+            first,
+            Err(ServiceError::LoggedError(
+                LoggedError::ServiceManagerNotRunning
+            ))
+        ));
+        assert!(stream.next_line().await.is_none());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn log_stream_next_line_surfaces_read_error_and_reaps_child() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "printf '\\377\\n'; exec \"$1\" 60", "sh", &*SLEEP_BIN]);
+        let (mut stream, pids) =
+            test_helpers::log_stream_from_commands([("svc".to_string(), cmd)]).unwrap();
+
+        let first = stream.next_line().await.unwrap();
+        assert!(matches!(first, Err(ServiceError::ReadLogLine(_))));
+        assert!(stream.next_line().await.is_none());
+        for pid in pids {
+            assert!(
+                !process_exists(pid),
+                "child PID {pid} should be killed and reaped on read error"
+            );
+        }
     }
 }
