@@ -84,6 +84,29 @@ This is useful if you want to set a particular catalog server URL e.g. preview v
 ### `[resolve]`
 Intended to hold jobs that hit the `/resolve` endpoint, which is mostly installs.
 
+### `[run]`
+Intended to hold jobs that call `flox run`.
+A job's response lands in `run/<job_name>.yaml`, like the other categories.
+
+The mocks that `cli/tests/run.bats` replays from `resolve/run/` are `[run]` jobs
+with `skip_if_output_exists = "resolve/run/<job_name>.yaml"`.
+`flox run` resolves only for the system `flox` was built for, and a replayed
+mock matches on the request body, which carries the system.
+So each of these jobs records once per system and joins the recordings in
+`post_cmd`.
+To record for a system other than the host's, set `_FLOX_SYSTEM` to
+`aarch64-darwin`, `aarch64-linux`, `x86_64-darwin` or `x86_64-linux`.
+Any other value is an error.
+The variable is for recording only and is not documented in `flox --help`.
+Commands that need to fetch or build for that system fail after the resolve,
+which is why these jobs make `flox run` fail on purpose before it downloads
+anything; see the comment above `[run.hello]` in `config.toml`.
+
+`resolve/run/terraform.yaml` is the one mock that is not a plain recording.
+Its `post_cmd` swaps the recorded derivation and store path for placeholders
+that no binary cache has, so the `run:store` tests in `run.bats` reach the
+source-build path.
+
 ### `[search]` and `[show]`
 Intended to hold jobs using `flox search` and `flox show`.
 
