@@ -1,6 +1,9 @@
 use std::fmt::Display;
+mod build_coordinate;
 pub mod environment_ref;
 pub mod flox_version;
+
+pub use build_coordinate::{BuildCoordinate, BuildLabel};
 
 pub use crate::canonical_path::{CanonicalPath, CanonicalizeError};
 pub type System = String;

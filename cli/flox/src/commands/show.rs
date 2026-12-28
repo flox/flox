@@ -3,6 +3,7 @@ use std::io::Write;
 
 use anyhow::{Result, bail};
 use bpaf::Bpaf;
+use flox_core::data::BuildCoordinate;
 use flox_manifest::raw::DEFAULT_SYSTEMS_STR;
 use flox_rust_sdk::data::System;
 use flox_rust_sdk::flox::Flox;
@@ -240,18 +241,20 @@ fn render_show_catalog(
 /// Collect the builds' coordinates, each with the systems built at it, as
 /// [CoordinateLine]s, newest first.
 fn group_systems_by_coordinate(builds: &[&PackageBuild]) -> Vec<CoordinateLine> {
-    let mut lines: HashMap<(i64, i64, i64), CoordinateLine> = HashMap::new();
+    let mut lines: HashMap<BuildCoordinate, CoordinateLine> = HashMap::new();
     for pkg in builds {
-        let coordinate = &pkg.build_coordinate;
-        let key = (
-            coordinate.base_rev_count,
-            coordinate.src_rev_count,
-            coordinate.catalog_inputs_index,
-        );
+        let coordinate = {
+            let coordinate = &pkg.build_coordinate;
+            BuildCoordinate::new(
+                coordinate.src_rev_count,
+                coordinate.catalog_inputs_index,
+                coordinate.base_rev_count,
+            )
+        };
         lines
-            .entry(key)
+            .entry(coordinate)
             .or_insert_with(|| CoordinateLine {
-                coordinate: coordinate.clone(),
+                coordinate,
                 source_is_base_catalog: pkg.source_is_base_catalog,
                 systems: Vec::new(),
             })
@@ -339,7 +342,7 @@ mod test {
     use flox_rust_sdk::providers::catalog::test_helpers::auto_recording_catalog_client;
     use floxhub_client::client::test_helpers::client_config;
     use floxhub_client::{
-        BuildCoordinate,
+        BuildCoordinate as ApiBuildCoordinate,
         DeprecationKind,
         FloxhubClient,
         PackageOutput,
@@ -455,7 +458,7 @@ mod test {
             system: system.parse::<PackageSystem>().unwrap(),
             attr_path: "pkg".to_string(),
             broken: None,
-            build_coordinate: BuildCoordinate {
+            build_coordinate: ApiBuildCoordinate {
                 src_rev_count: 1078696,
                 catalog_inputs_index: 0,
                 base_rev_count: 1078696,
@@ -500,7 +503,7 @@ mod test {
             pkg_path: "myorg/libfoo".to_string(),
             attr_path: "libfoo".to_string(),
             catalog: Some("myorg".to_string()),
-            build_coordinate: BuildCoordinate {
+            build_coordinate: ApiBuildCoordinate {
                 src_rev_count: src,
                 catalog_inputs_index: index,
                 base_rev_count: base,

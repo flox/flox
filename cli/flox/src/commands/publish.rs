@@ -5,6 +5,7 @@ use std::str::FromStr;
 use anyhow::{Context, Result, anyhow, bail};
 use bpaf::Bpaf;
 use flox_config::Config;
+use flox_core::data::BuildCoordinate;
 use flox_events::{CliEnvironmentPublishPayload, EventKind, EventsHub};
 use flox_manifest::{Manifest, MigratedTypedOnly};
 use flox_rust_sdk::flox::Flox;
@@ -30,7 +31,6 @@ use flox_rust_sdk::providers::publish::{
 };
 use floxhub_client::{
     AlreadyPublishedBuild,
-    BuildCoordinate,
     CatalogClientTrait,
     CatalogFlakeFetcher,
     CheckBuildQuery,
@@ -72,7 +72,7 @@ use crate::utils::catalog_lock::BuildLockGuard;
 use crate::utils::dialog::{Confirm, Dialog};
 use crate::utils::errors::display_chain;
 use crate::utils::events::env_detail_from_concrete;
-use crate::utils::floxhub_build::{build_page_url, short_label};
+use crate::utils::floxhub_build::build_page_url;
 use crate::utils::message;
 use crate::{environment_subcommand_metric, subcommand_metric};
 
@@ -96,7 +96,7 @@ fn published_build_summary(
     source_is_base_catalog: bool,
 ) -> String {
     let version = version.map_or_else(String::new, |version| format!("@{version}"));
-    let label = short_label(coordinate, source_is_base_catalog);
+    let label = coordinate.label(Some(source_is_base_catalog));
     let line = format!("{catalog_name}/{package_name}{version} (build {label})");
     match build_page_url(
         floxhub_base_url,
@@ -252,7 +252,14 @@ fn already_published_message(
         catalog_name,
         package_name,
         build.version.as_deref(),
-        &build.build_coordinate,
+        &{
+            let coordinate = &build.build_coordinate;
+            BuildCoordinate::new(
+                coordinate.src_rev_count,
+                coordinate.catalog_inputs_index,
+                coordinate.base_rev_count,
+            )
+        },
         build.source_is_base_catalog,
     );
     formatdoc! {"
@@ -756,12 +763,20 @@ impl Publish {
             },
         )
         .await?;
+
+        let coordinate = &outcome.build_coordinate;
+        let coordinate = BuildCoordinate::new(
+            coordinate.src_rev_count,
+            coordinate.catalog_inputs_index,
+            coordinate.base_rev_count,
+        );
+
         let summary = published_build_summary(
             flox.floxhub.base_url(),
             &catalog_name,
             publish_provider.package_metadata.package.name().as_ref(),
             build_metadata.version.as_deref(),
-            &outcome.build_coordinate,
+            &coordinate,
             outcome.source_is_base_catalog,
         );
         // Re-publishes are checked during the preflight. Two identical
@@ -802,14 +817,14 @@ mod tests {
     use flox_manifest::test_helpers::with_latest_schema;
     use flox_rust_sdk::providers::build::PackageTarget;
     use flox_rust_sdk::providers::build::test_helpers::prepare_empty_expressions_ref;
-    use floxhub_client::PublishWarning;
+    use floxhub_client::{BuildCoordinate as ApiBuildCoordinate, PublishWarning};
     use indoc::indoc;
 
     use super::*;
     use crate::utils::catalog_lock::test_helpers::build_lock_guard_from_parts;
 
-    fn coordinate() -> BuildCoordinate {
-        BuildCoordinate {
+    fn coordinate() -> ApiBuildCoordinate {
+        ApiBuildCoordinate {
             src_rev_count: 42,
             catalog_inputs_index: 2,
             base_rev_count: 1078696,
@@ -848,7 +863,7 @@ mod tests {
                 "myorg",
                 "libfoo",
                 version,
-                &coordinate(),
+                &BuildCoordinate::new(42, 2, 1078696),
                 source_is_base_catalog,
             )
         });
