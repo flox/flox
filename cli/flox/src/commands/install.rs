@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 use bpaf::Bpaf;
+use chrono::{DateTime, TimeDelta, Utc};
 use flox_core::data::environment_ref::DEFAULT_NAME;
 use flox_events::{CliEnvironmentPayload, CliPackagePayload, EventKind, EventsHub, Outcome};
 use flox_manifest::compose::{
@@ -11,12 +12,13 @@ use flox_manifest::compose::{
     new_package_overrides,
     package_overrides_for_manifest_id,
 };
-use flox_manifest::lockfile::LockedPackage;
+use flox_manifest::lockfile::{LockedPackage, LockedPackageCatalog};
 use flox_manifest::parsed::latest::SelectedOutputs;
 use flox_manifest::raw::{
     CatalogPackage,
     PackageModification,
     PackageToInstall,
+    PackageToModify,
     catalog_packages_to_install,
 };
 use flox_rust_sdk::flox::Flox;
@@ -66,6 +68,9 @@ use crate::utils::events::env_detail_from_concrete;
 use crate::utils::message::{self};
 use crate::utils::tracing::sentry_set_tag;
 use crate::{Exit, environment_subcommand_metric, subcommand_metric};
+
+/// Snapshot age threshold beyond which installing an unpinned catalog package emits a warning.
+const OLD_SNAPSHOT_THRESHOLD: TimeDelta = TimeDelta::days(365);
 
 // Install a package into an environment
 #[derive(Bpaf, Clone)]
@@ -292,6 +297,14 @@ impl Install {
         );
 
         if !installation.modifications.is_empty() {
+            for warning in Self::check_old_rev_dates(
+                &lockfile.packages,
+                &installation.modifications,
+                &flox.system,
+                Utc::now(),
+            ) {
+                message::warning(warning);
+            }
             for warning in Self::generate_unfree_and_broken_warnings(
                 &lockfile.packages,
                 &catalog_packages_to_install(&packages_to_install),
@@ -550,6 +563,79 @@ impl Install {
         }
         warnings
     }
+
+    /// Generate warnings when a newly installed catalog package without a
+    /// version specifier resolved to a snapshot older than [OLD_SNAPSHOT_THRESHOLD].
+    ///
+    /// Inspects `modifications` rather than `packages_to_install` so already-installed
+    /// or output-updated packages are not warned about. For multi-system packages,
+    /// checks `current_system` first and falls back to the newest locked revision so
+    /// system-subset installs still surface old snapshots without duplicate warnings.
+    fn check_old_rev_dates(
+        locked_packages: &[LockedPackage],
+        modifications: &[PackageToModify],
+        current_system: &str,
+        now: DateTime<Utc>,
+    ) -> Vec<String> {
+        let mut warned = HashSet::new();
+        let mut warnings = Vec::new();
+
+        for modification in modifications {
+            let PackageModification::Add(PackageToInstall::Catalog(pkg)) =
+                &modification.modification
+            else {
+                continue;
+            };
+            // Pinned packages intentionally select a historical revision.
+            if pkg.version.is_some() {
+                continue;
+            }
+            if !warned.insert(pkg.id.as_str()) {
+                continue;
+            }
+
+            let Some(rev_date) =
+                Self::locked_catalog_rev_date(locked_packages, &pkg.id, current_system)
+            else {
+                continue;
+            };
+
+            if now.signed_duration_since(rev_date) > OLD_SNAPSHOT_THRESHOLD {
+                warnings.push(formatdoc! {"
+                    To meet requirements, '{install_id}' was installed from {rev_date}.
+                    Run 'flox show {pkg_path}' to see available versions.
+                    Set a separate 'pkg-group' with 'flox edit' if another package holds it back.",
+                    install_id = pkg.id,
+                    pkg_path = pkg.pkg_path,
+                    rev_date = rev_date.format("%Y-%m-%d"),
+                });
+            }
+        }
+
+        warnings
+    }
+
+    /// Return the locked catalog `rev_date` for `install_id`, preferring
+    /// `current_system` and falling back to the newest revision across other
+    /// locked systems (e.g. when a package is only available on a subset of systems).
+    fn locked_catalog_rev_date(
+        locked_packages: &[LockedPackage],
+        install_id: &str,
+        current_system: &str,
+    ) -> Option<DateTime<Utc>> {
+        let catalog_entries: Vec<&LockedPackageCatalog> = locked_packages
+            .iter()
+            .filter_map(LockedPackage::as_catalog_package_ref)
+            .filter(|locked| locked.install_id == install_id)
+            .collect();
+
+        catalog_entries
+            .iter()
+            .filter(|locked| locked.system == current_system)
+            .map(|locked| locked.rev_date)
+            .max()
+            .or_else(|| catalog_entries.iter().map(|locked| locked.rev_date).max())
+    }
 }
 
 /// Manifest description written into the `default` environment on first creation.
@@ -794,10 +880,17 @@ fn add_activation_to_rc_file(
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeZone as _, Utc};
+    use chrono::{TimeDelta, TimeZone as _, Utc};
     use flox_manifest::lockfile::test_helpers::fake_catalog_package_lock;
     use flox_manifest::lockfile::{LockedPackage, LockedPackageCatalog, Lockfile};
-    use flox_manifest::raw::{CatalogPackage, PackageToInstall, RawSelectedOutputs};
+    use flox_manifest::parsed::latest::SelectedOutputs;
+    use flox_manifest::raw::{
+        CatalogPackage,
+        PackageModification,
+        PackageToInstall,
+        PackageToModify,
+        RawSelectedOutputs,
+    };
     use flox_rust_sdk::flox::test_helpers::flox_instance;
     use flox_rust_sdk::models::environment::path_environment::test_helpers::{
         new_named_path_environment_from_env_files,
@@ -1407,5 +1500,192 @@ mod tests {
             output.is_empty(),
             "expected no additional-outputs message when user selected outputs explicitly, got: {output:?}"
         );
+    }
+
+    fn add_catalog_modification(
+        install_id: &str,
+        pkg_path: &str,
+        version: Option<&str>,
+    ) -> PackageToModify {
+        PackageToModify {
+            install_id: install_id.to_string(),
+            modification: PackageModification::Add(PackageToInstall::Catalog(CatalogPackage {
+                id: install_id.to_string(),
+                pkg_path: pkg_path.to_string(),
+                version: version.map(str::to_string),
+                systems: None,
+                outputs: None,
+            })),
+        }
+    }
+
+    #[test]
+    fn old_rev_date_warns_for_unpinned_newly_installed_package() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 28, 12, 0, 0).unwrap();
+        let locked_packages = vec![locked_at("pip", "24.0", "pip-a", (2025, 12, 27))];
+        let modifications = vec![add_catalog_modification(
+            "pip",
+            "python311Packages.pip",
+            None,
+        )];
+
+        assert_eq!(
+            Install::check_old_rev_dates(&locked_packages, &modifications, SYSTEM, now),
+            vec![formatdoc! {"
+                To meet requirements, 'pip' was installed from 2025-12-27.
+                Run 'flox show python311Packages.pip' to see available versions.
+                Set a separate 'pkg-group' with 'flox edit' if another package holds it back."
+            }]
+        );
+    }
+
+    #[test]
+    fn old_rev_date_does_not_warn_when_within_one_year() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 28, 12, 0, 0).unwrap();
+        // Exactly 365 days old is not over a year old, and 180 days old is recent.
+        let locked_packages = vec![
+            locked_at("exact", "1.0", "exact-a", (2025, 12, 28)),
+            locked_at("recent", "2.0", "recent-a", (2026, 7, 1)),
+        ];
+        let modifications = vec![
+            add_catalog_modification("exact", "exact", None),
+            add_catalog_modification("recent", "recent", None),
+        ];
+
+        assert_eq!(
+            Install::check_old_rev_dates(&locked_packages, &modifications, SYSTEM, now),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn old_rev_date_skips_pinned_version_package() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 28, 12, 0, 0).unwrap();
+        let locked_packages = vec![
+            locked_at("fd", "8.3.1", "fd-a", (2022, 1, 25)),
+            locked_at("ruby", "2.7.5", "ruby-a", (2022, 1, 25)),
+        ];
+        let modifications = vec![
+            add_catalog_modification("fd", "fd", Some("8.3.1")),
+            add_catalog_modification("ruby", "ruby", None),
+        ];
+
+        assert_eq!(
+            Install::check_old_rev_dates(&locked_packages, &modifications, SYSTEM, now),
+            vec![formatdoc! {"
+                To meet requirements, 'ruby' was installed from 2022-01-25.
+                Run 'flox show ruby' to see available versions.
+                Set a separate 'pkg-group' with 'flox edit' if another package holds it back."
+            }]
+        );
+    }
+
+    #[test]
+    fn old_rev_date_skips_untouched_output_updated_and_non_catalog_packages() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 28, 12, 0, 0).unwrap();
+        let locked_packages = vec![
+            locked_at("untouched", "1.0", "untouched-a", (2022, 1, 25)),
+            locked_at("bash", "5.2", "bash-a", (2022, 1, 25)),
+        ];
+        let modifications = vec![
+            PackageToModify {
+                install_id: "bash".to_string(),
+                modification: PackageModification::UpdateOutputs(SelectedOutputs::Specific(vec![
+                    "out".to_string(),
+                    "man".to_string(),
+                ])),
+            },
+            PackageToModify {
+                install_id: "hello".to_string(),
+                modification: PackageModification::Add(
+                    PackageToInstall::parse(&SYSTEM.to_string(), "github:nixos/nixpkgs#hello")
+                        .unwrap(),
+                ),
+            },
+            PackageToModify {
+                install_id: "local".to_string(),
+                modification: PackageModification::Add(
+                    PackageToInstall::parse(
+                        &SYSTEM.to_string(),
+                        "/nix/store/00000000000000000000000000000000-local",
+                    )
+                    .unwrap(),
+                ),
+            },
+        ];
+
+        assert_eq!(
+            Install::check_old_rev_dates(&locked_packages, &modifications, SYSTEM, now),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn old_rev_date_multi_system_warns_once_and_handles_system_subsets() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 28, 12, 0, 0).unwrap();
+        let on_system = |install_id: &str, system: &str, date: (i32, u32, u32)| {
+            let mut pkg = locked_at(install_id, "1.0", "drv", date);
+            if let LockedPackage::Catalog(catalog) = &mut pkg {
+                catalog.system = system.to_string();
+            }
+            pkg
+        };
+        let locked_packages = vec![
+            // Same old rev_date on multiple systems -> warn once.
+            on_system("ruby", "aarch64-darwin", (2024, 1, 15)),
+            on_system("ruby", "x86_64-linux", (2024, 1, 15)),
+            // Only locked on Linux systems -> still warns when running on macOS.
+            on_system("bpftrace", "aarch64-linux", (2024, 1, 15)),
+            on_system("bpftrace", "x86_64-linux", (2024, 1, 15)),
+            // Current system is recent even though another system has an older date -> no warning.
+            on_system("mixed", "aarch64-darwin", (2026, 12, 1)),
+            on_system("mixed", "x86_64-linux", (2024, 1, 15)),
+        ];
+        let modifications = vec![
+            add_catalog_modification("ruby", "ruby", None),
+            add_catalog_modification("bpftrace", "bpftrace", None),
+            add_catalog_modification("mixed", "mixed", None),
+        ];
+
+        assert_eq!(
+            Install::check_old_rev_dates(&locked_packages, &modifications, SYSTEM, now),
+            vec![
+                formatdoc! {"
+                    To meet requirements, 'ruby' was installed from 2024-01-15.
+                    Run 'flox show ruby' to see available versions.
+                    Set a separate 'pkg-group' with 'flox edit' if another package holds it back."
+                },
+                formatdoc! {"
+                    To meet requirements, 'bpftrace' was installed from 2024-01-15.
+                    Run 'flox show bpftrace' to see available versions.
+                    Set a separate 'pkg-group' with 'flox edit' if another package holds it back."
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn old_rev_date_warns_through_message_subscriber() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 28, 12, 0, 0).unwrap();
+        let rev_date = now - TimeDelta::days(366);
+        let mut pkg = locked("ruby", "2.7.5", "ruby-a");
+        if let LockedPackage::Catalog(catalog) = &mut pkg {
+            catalog.rev_date = rev_date;
+        }
+        let modifications = vec![add_catalog_modification("ruby", "ruby", None)];
+
+        let (subscriber, writer) = test_subscriber_message_only();
+        tracing::subscriber::with_default(subscriber, || {
+            for warning in Install::check_old_rev_dates(&[pkg], &modifications, SYSTEM, now) {
+                message::warning(warning);
+            }
+        });
+
+        let expected_date = rev_date.format("%Y-%m-%d");
+        assert_eq!(writer.to_string(), formatdoc! {"
+            ! To meet requirements, 'ruby' was installed from {expected_date}.
+            Run 'flox show ruby' to see available versions.
+            Set a separate 'pkg-group' with 'flox edit' if another package holds it back.
+        "});
     }
 }
