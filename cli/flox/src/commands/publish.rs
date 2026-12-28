@@ -656,10 +656,12 @@ impl Publish {
                     "'{value}' is not a system Flox can build for; expected 'aarch64-darwin', 'aarch64-linux', 'x86_64-darwin' or 'x86_64-linux'."
                 )
             })?,
-            // SAFETY: `flox.system` is the compile-time `NIX_TARGET_SYSTEM`,
-            // and Flox is only built for the systems the catalog supports.
+            // SAFETY: `flox.system` is either the compile-time
+            // `NIX_TARGET_SYSTEM`, and Flox is only built for the systems the
+            // catalog supports, or a `_FLOX_SYSTEM` value that `flox_system`
+            // in commands/mod.rs validated as one of them.
             None => PackageSystem::from_str(&flox.system)
-                .expect("the native system is not a system the catalog supports"),
+                .expect("flox.system is not a system the catalog supports"),
         };
         // Read once and forwarded, unread, on every catalog-server call this
         // publish makes.
