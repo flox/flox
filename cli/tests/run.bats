@@ -35,6 +35,7 @@ teardown() {
   assert_success
   assert_output --partial "flox run"
   assert_output --partial "-p"
+  assert_output --partial "flox run -p curl@8.4.0 -- curl --version"
 }
 
 @test "'flox help run' shows synopsis without panic" {
@@ -147,14 +148,31 @@ EOF
 # Package spec syntax — validation and routing (no network required)
 # ---------------------------------------------------------------------------- #
 
-@test "'flox run' rejects version constraint (@) in package spec" {
-  run "$FLOX_BIN" run -p "hello@2.12" hello
+@test "'flox run' accepts version constraint (@) in package spec" {
+  export _FLOX_USE_CATALOG_MOCK="$GENERATED_DATA/resolve/run/failed_resolution.yaml"
+  run "$FLOX_BIN" run -p "hello@2.12.3" hello
+  # Passes validation; failure here is from the unmatched mock, not
+  # UnsupportedPackageSpec.
   assert_failure
-  assert_output --partial "Unsupported package"
+  refute_output --partial "Unsupported package"
+}
+
+@test "'flox run' reports an unsatisfiable version constraint" {
+  export _FLOX_USE_CATALOG_MOCK="$GENERATED_DATA/resolve/run/hello_unsatisfiable_version.yaml"
+  run "$FLOX_BIN" run -p "hello@99" hello
+  assert_failure
+  assert_output --partial "hello@99"
+  assert_output --partial "No version compatible with '99'"
 }
 
 @test "'flox run' rejects output selector (^) in package spec" {
   run "$FLOX_BIN" run -p "foo^bin" foo
+  assert_failure
+  assert_output --partial "Unsupported package"
+}
+
+@test "'flox run' rejects version combined with output selector in package spec" {
+  run "$FLOX_BIN" run -p 'curl@8.4.0^bin' curl
   assert_failure
   assert_output --partial "Unsupported package"
 }
@@ -217,6 +235,14 @@ EOF
   run "$FLOX_BIN" run -p hello hello
   assert_success
   assert_output --partial "Hello"
+}
+
+# bats test_tags=run:store
+@test "flox run -p hello@2.12.3 -- hello --version runs the requested version [run:store]" {
+  export _FLOX_USE_CATALOG_MOCK="$GENERATED_DATA/resolve/run/hello_2_12_3.yaml"
+  run "$FLOX_BIN" run -p hello@2.12.3 -- hello --version
+  assert_success
+  assert_output --partial "2.12.3"
 }
 
 # bats test_tags=run:store
