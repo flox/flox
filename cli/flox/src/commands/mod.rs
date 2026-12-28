@@ -42,6 +42,7 @@ mod upgrade;
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::path::PathBuf;
+use std::str::FromStr;
 use std::{env, fmt, mem};
 
 use anyhow::{Context, Result, bail};
@@ -71,7 +72,7 @@ use flox_rust_sdk::models::environment::{
     find_dot_flox,
     open_path,
 };
-use floxhub_client::CredentialKind;
+use floxhub_client::{CredentialKind, PackageSystem};
 use indoc::{formatdoc, indoc};
 use tempfile::TempDir;
 use thiserror::Error;
@@ -481,6 +482,8 @@ impl FloxArgs {
             self.verbosity,
         );
 
+        let system = flox_system(env::var(FLOX_SYSTEM_OVERRIDE_VAR).ok().as_deref())?;
+
         let flox = Flox {
             cache_dir: config.flox.cache_dir.clone(),
             data_dir: config.flox.data_dir.clone(),
@@ -488,7 +491,7 @@ impl FloxArgs {
             config_dir: config.flox.config_dir.clone(),
             runtime_dir,
             temp_dir: temp_dir.path().to_path_buf(),
-            system: env!("NIX_TARGET_SYSTEM").to_string(),
+            system,
             system_user_name,
             system_hostname,
             argv,
@@ -678,6 +681,36 @@ impl FloxArgs {
                 );
             }
         }
+    }
+}
+
+/// Hidden override for [Flox::system], for recording catalog mocks.
+/// Every command reads it, so it is not scoped to mock recording.
+///
+/// `flox.system` is otherwise the compile-time `NIX_TARGET_SYSTEM`, so one host
+/// cannot record the per-system resolve responses a mock replays. Setting this
+/// to another catalog system makes `flox` request that system instead; commands
+/// that then need to build or fetch for it fail, after the resolve is recorded.
+const FLOX_SYSTEM_OVERRIDE_VAR: &str = "_FLOX_SYSTEM";
+
+/// Returns the system `flox` resolves for: the validated `override_value`
+/// (the contents of [FLOX_SYSTEM_OVERRIDE_VAR]) if there is one, otherwise
+/// the compile-time native system.
+///
+/// A set but unsupported value is an error rather than a fallback, so a typo
+/// cannot record a mock for the wrong system.
+fn flox_system(override_value: Option<&str>) -> Result<String> {
+    let Some(value) = override_value else {
+        return Ok(env!("NIX_TARGET_SYSTEM").to_string());
+    };
+    match PackageSystem::from_str(value) {
+        Ok(PackageSystem::Invalid) | Err(_) => bail!(
+            "'{value}' is not a valid {FLOX_SYSTEM_OVERRIDE_VAR}; expected 'aarch64-darwin', 'aarch64-linux', 'x86_64-darwin' or 'x86_64-linux'."
+        ),
+        Ok(system) => {
+            debug!(%system, "using {FLOX_SYSTEM_OVERRIDE_VAR} as the system");
+            Ok(system.to_string())
+        },
     }
 }
 
@@ -2466,5 +2499,41 @@ mod auth_context_from_config_tests {
 
         assert!(!credential.cached_facts().logged_in);
         assert!(credential.is_unauthenticated());
+    }
+}
+
+#[cfg(test)]
+mod flox_system_tests {
+    use super::*;
+
+    #[test]
+    fn unset_override_is_the_compile_time_system() {
+        assert_eq!(flox_system(None).unwrap(), env!("NIX_TARGET_SYSTEM"));
+    }
+
+    #[test]
+    fn valid_override_replaces_the_compile_time_system() {
+        for system in [
+            "aarch64-darwin",
+            "aarch64-linux",
+            "x86_64-darwin",
+            "x86_64-linux",
+        ] {
+            assert_eq!(flox_system(Some(system)).unwrap(), system);
+        }
+    }
+
+    /// `PackageSystem` parses `invalid`, which the catalog cannot resolve for.
+    #[test]
+    fn invalid_override_is_an_error() {
+        for value in ["", "invalid", "x86_64-windows", "X86_64-LINUX"] {
+            let err = flox_system(Some(value)).unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                format!(
+                    "'{value}' is not a valid _FLOX_SYSTEM; expected 'aarch64-darwin', 'aarch64-linux', 'x86_64-darwin' or 'x86_64-linux'."
+                )
+            );
+        }
     }
 }

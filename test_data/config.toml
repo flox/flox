@@ -662,6 +662,159 @@ cmd = "flox search aria"
 cmd = "flox run vi"
 ignore_cmd_errors = true
 
+# The mocks `cli/tests/run.bats` replays from `resolve/run/`. Each is one
+# recorded resolve per system, because `flox run` resolves only for the host's
+# system and the replay matches on the request body, which carries it.
+# x86_64-darwin is not recorded (DEV-261).
+#
+# Every job:
+# - records each system with `_FLOX_SYSTEM`, a hidden override of the
+#   system `flox` resolves for;
+# - makes `flox run` fail right after the resolve, by putting a file where it
+#   creates its GC root directory (`run-gc-roots` under `FLOX_CACHE_DIR`).
+#   The recording is written when the catalog client is dropped
+#   (`MockRecorder` in cli/floxhub-client/src/mock.rs), which `flox run`'s
+#   exec into the command skips. Failing here also means nothing is
+#   downloaded or built, for the foreign systems and the native one alike;
+# - joins the per-system recordings into `resolve/run/<name>.yaml` in
+#   `post_cmd`, and fails if one is missing or empty.
+# The jobs are named `run.*` but write under `resolve/`, so each checks that
+# path with `skip_if_output_exists`.
+
+# `flox run -p hello`, which the store tests in run.bats replay.
+[run.hello]
+skip_if_output_exists = "resolve/run/hello.yaml"
+cmd = '''
+export FLOX_CACHE_DIR="$PWD/cache"
+mkdir -p "$FLOX_CACHE_DIR"
+touch "$FLOX_CACHE_DIR/run-gc-roots"
+for system in aarch64-darwin aarch64-linux x86_64-linux; do
+    _FLOX_SYSTEM="$system" _FLOX_CATALOG_DUMP_RESPONSE_FILE="$PWD/$system.yaml" \
+        flox run -p hello -- hello --version || true
+done
+'''
+post_cmd = '''
+    for system in aarch64-darwin aarch64-linux x86_64-linux; do
+        test -s "$system.yaml"
+        test ! -s joined.yaml || echo '---' >> joined.yaml
+        cat "$system.yaml" >> joined.yaml
+    done
+    dest="$(dirname "$(dirname "$RESPONSE_FILE")")/resolve/run"
+    mkdir -p "$dest"
+    mv joined.yaml "$dest/hello.yaml"
+'''
+
+# A version constraint.
+[run.hello_2_12_3]
+skip_if_output_exists = "resolve/run/hello_2_12_3.yaml"
+cmd = '''
+export FLOX_CACHE_DIR="$PWD/cache"
+mkdir -p "$FLOX_CACHE_DIR"
+touch "$FLOX_CACHE_DIR/run-gc-roots"
+for system in aarch64-darwin aarch64-linux x86_64-linux; do
+    _FLOX_SYSTEM="$system" _FLOX_CATALOG_DUMP_RESPONSE_FILE="$PWD/$system.yaml" \
+        flox run -p hello@2.12.3 -- hello --version || true
+done
+'''
+post_cmd = '''
+    for system in aarch64-darwin aarch64-linux x86_64-linux; do
+        test -s "$system.yaml"
+        test ! -s joined.yaml || echo '---' >> joined.yaml
+        cat "$system.yaml" >> joined.yaml
+    done
+    dest="$(dirname "$(dirname "$RESPONSE_FILE")")/resolve/run"
+    mkdir -p "$dest"
+    mv joined.yaml "$dest/hello_2_12_3.yaml"
+'''
+
+# A constraint no version satisfies: the catalog answers with an error message.
+[run.hello_unsatisfiable_version]
+skip_if_output_exists = "resolve/run/hello_unsatisfiable_version.yaml"
+cmd = '''
+export FLOX_CACHE_DIR="$PWD/cache"
+mkdir -p "$FLOX_CACHE_DIR"
+touch "$FLOX_CACHE_DIR/run-gc-roots"
+for system in aarch64-darwin aarch64-linux x86_64-linux; do
+    _FLOX_SYSTEM="$system" _FLOX_CATALOG_DUMP_RESPONSE_FILE="$PWD/$system.yaml" \
+        flox run -p hello@99 -- hello || true
+done
+'''
+post_cmd = '''
+    for system in aarch64-darwin aarch64-linux x86_64-linux; do
+        test -s "$system.yaml"
+        test ! -s joined.yaml || echo '---' >> joined.yaml
+        cat "$system.yaml" >> joined.yaml
+    done
+    dest="$(dirname "$(dirname "$RESPONSE_FILE")")/resolve/run"
+    mkdir -p "$dest"
+    mv joined.yaml "$dest/hello_unsatisfiable_version.yaml"
+'''
+
+# A package the catalog does not have.
+[run.failed_resolution]
+skip_if_output_exists = "resolve/run/failed_resolution.yaml"
+cmd = '''
+export FLOX_CACHE_DIR="$PWD/cache"
+mkdir -p "$FLOX_CACHE_DIR"
+touch "$FLOX_CACHE_DIR/run-gc-roots"
+for system in aarch64-darwin aarch64-linux x86_64-linux; do
+    _FLOX_SYSTEM="$system" _FLOX_CATALOG_DUMP_RESPONSE_FILE="$PWD/$system.yaml" \
+        flox run -p nonexistent-xyz-package -- nonexistent-xyz-package || true
+done
+'''
+post_cmd = '''
+    for system in aarch64-darwin aarch64-linux x86_64-linux; do
+        test -s "$system.yaml"
+        test ! -s joined.yaml || echo '---' >> joined.yaml
+        cat "$system.yaml" >> joined.yaml
+    done
+    dest="$(dirname "$(dirname "$RESPONSE_FILE")")/resolve/run"
+    mkdir -p "$dest"
+    mv joined.yaml "$dest/failed_resolution.yaml"
+'''
+
+# `flox run -p terraform`, for the source-build tests in run.bats.
+[run.terraform]
+skip_if_output_exists = "resolve/run/terraform.yaml"
+cmd = '''
+export FLOX_CACHE_DIR="$PWD/cache"
+mkdir -p "$FLOX_CACHE_DIR"
+touch "$FLOX_CACHE_DIR/run-gc-roots"
+for system in aarch64-darwin aarch64-linux x86_64-linux; do
+    _FLOX_SYSTEM="$system" _FLOX_CATALOG_DUMP_RESPONSE_FILE="$PWD/$system.yaml" \
+        flox run -p terraform -- terraform --version || true
+done
+'''
+post_cmd = '''
+    # Replace the recorded derivation and store path with placeholders that no
+    # binary cache has. The run:store tests need `flox run -p terraform` to miss
+    # the cache and build from source, which a recorded store path might not
+    # guarantee. The content-length header is dropped because the body changes.
+    for system in aarch64-darwin aarch64-linux x86_64-linux; do
+        case "$system" in
+            aarch64-darwin) fill=a ;;
+            aarch64-linux) fill=b ;;
+            x86_64-linux) fill=d ;;
+        esac
+        hash="$(printf '%031d' 0 | tr 0 "$fill")0"
+        sed -E \
+            -e "s#\"derivation\":\"/nix/store/[a-z0-9]{32}-([^\"]*)\.drv\"#\"derivation\":\"/nix/store/placeholder-\\1-$system.drv\"#" \
+            -e "s#\"store_path\":\"/nix/store/[a-z0-9]{32}-([^\"]*)\"#\"store_path\":\"/nix/store/$hash-\\1\"#" \
+            -e '/^  - name: content-length$/{N;d;}' \
+            "$system.yaml" > "$system.placeholder.yaml"
+        grep -q '"derivation":"/nix/store/placeholder-' "$system.placeholder.yaml"
+        mv "$system.placeholder.yaml" "$system.yaml"
+    done
+    for system in aarch64-darwin aarch64-linux x86_64-linux; do
+        test -s "$system.yaml"
+        test ! -s joined.yaml || echo '---' >> joined.yaml
+        cat "$system.yaml" >> joined.yaml
+    done
+    dest="$(dirname "$(dirname "$RESPONSE_FILE")")/resolve/run"
+    mkdir -p "$dest"
+    mv joined.yaml "$dest/terraform.yaml"
+'''
+
 [show.hello]
 cmd = "flox show hello"
 
