@@ -54,16 +54,21 @@ impl Envs {
         subcommand_metric!("envs");
 
         let active = activated_environments();
+        self.handle_with_active(&flox, active)
+    }
 
+    /// Dispatch `envs` for the provided active environments so tests can inject
+    /// [`ActiveEnvironments`] without mutating process environment variables.
+    fn handle_with_active(&self, flox: &Flox, active: ActiveEnvironments) -> Result<()> {
         match self.mode {
             Mode::Active => {
-                tracing::info_span!("active").in_scope(|| self.handle_active(&flox, active))
+                tracing::info_span!("active").in_scope(|| self.handle_active(flox, active))
             },
             Mode::All => tracing::info_span!("all").in_scope(|| {
-                let env_registry = garbage_collect(&flox)?;
+                let env_registry = garbage_collect(flox)?;
                 let registered = get_registered_environments(&env_registry);
 
-                self.handle_all(&flox, active, registered)
+                self.handle_all(flox, active, registered)
             }),
         }
     }
@@ -386,7 +391,8 @@ mod tests {
 
     use flox_core::data::environment_ref::{EnvironmentName, EnvironmentOwner};
     use flox_core::floxhub::Floxhub;
-    use flox_rust_sdk::flox::test_helpers::flox_instance_with_optional_floxhub;
+    use flox_rust_sdk::flox::test_helpers::{flox_instance, flox_instance_with_optional_floxhub};
+    use flox_rust_sdk::models::env_registry::{EnvRegistryError, env_registry_path};
     use flox_rust_sdk::models::environment::{DOT_FLOX, PathPointer};
     use indoc::formatdoc;
     use pretty_assertions::assert_eq;
@@ -547,5 +553,50 @@ mod tests {
             pointer: EnvironmentPointer::Path(PathPointer::new(name)),
         });
         assert!(!is_cached_remote_backing(&flox, &env));
+    }
+
+    #[test]
+    fn envs_all_succeeds_without_existing_registry() {
+        let (flox, _tempdir) = flox_instance();
+        let reg_path = env_registry_path(&flox);
+        assert!(!reg_path.exists());
+
+        Envs {
+            mode: Mode::All,
+            json: false,
+        }
+        .handle_with_active(&flox, ActiveEnvironments::default())
+        .unwrap();
+        assert!(!reg_path.exists());
+
+        std::fs::remove_dir_all(&flox.data_dir).unwrap();
+        Envs {
+            mode: Mode::All,
+            json: true,
+        }
+        .handle_with_active(&flox, ActiveEnvironments::default())
+        .unwrap();
+        assert!(!flox.data_dir.exists());
+    }
+
+    #[test]
+    fn envs_all_errors_on_corrupt_registry() {
+        let (flox, _tempdir) = flox_instance();
+        let reg_path = env_registry_path(&flox);
+        std::fs::write(&reg_path, "{not valid json").unwrap();
+
+        let err = Envs {
+            mode: Mode::All,
+            json: false,
+        }
+        .handle_with_active(&flox, ActiveEnvironments::default())
+        .unwrap_err();
+        assert!(
+            matches!(
+                err.downcast_ref::<EnvRegistryError>(),
+                Some(EnvRegistryError::ParseRegistry(_))
+            ),
+            "{err:?}"
+        );
     }
 }

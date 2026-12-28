@@ -29,8 +29,6 @@ pub enum EnvRegistryError {
     EnvNotRegistered,
     #[error("failed to write environment registry file")]
     WriteEnvironmentRegistry(#[source] WriteError),
-    #[error("no registry found")]
-    NoEnvRegistry,
 }
 
 /// A local registry of environments on the system.
@@ -340,12 +338,24 @@ pub fn deregister(
 
 /// Garbage collect nonexistent environments from the registry. Writes to the
 /// registry file, in addition to returning the updated registry to avoid a
-/// second read by any consumers.
+/// second read by any consumers. Returns an empty registry without creating
+/// files on disk if no registry exists yet.
 #[instrument(skip_all, fields(progress = "Garbage collecting stale environments"))]
 pub fn garbage_collect(flox: &Flox) -> Result<EnvRegistry, EnvRegistryError> {
     let reg_path = env_registry_path(flox);
+    // Nothing to prune on a fresh install or when the registry directory has
+    // not been created yet; avoid creating empty registry/lock files.
+    if !reg_path.exists() {
+        debug!(
+            path = traceable_path(&reg_path),
+            "environment registry not found, skipping garbage collection"
+        );
+        return Ok(EnvRegistry::default());
+    }
     let lock = acquire_env_registry_lock(&reg_path)?;
-    let mut reg = read_environment_registry(&reg_path)?.ok_or(EnvRegistryError::NoEnvRegistry)?;
+    let Some(mut reg) = read_environment_registry(&reg_path)? else {
+        return Ok(EnvRegistry::default());
+    };
     reg.prune_nonexistent(flox);
     write_environment_registry(&reg, &reg_path, lock)?;
     Ok(reg)
@@ -585,5 +595,39 @@ mod test {
             "should not survive GC when deleted from disk, reg: {:#?}",
             reg_read
         );
+    }
+
+    #[test]
+    fn garbage_collect_succeeds_without_existing_registry() {
+        let (flox, _temp_dir) = flox_instance();
+        let reg_path = env_registry_path(&flox);
+        let lock_path = env_registry_lock_path(&reg_path);
+        assert!(!reg_path.exists());
+
+        let reg_gc = garbage_collect(&flox).unwrap();
+        assert_eq!(reg_gc, EnvRegistry::default());
+        assert!(!reg_path.exists());
+        assert!(!lock_path.exists());
+    }
+
+    #[test]
+    fn garbage_collect_succeeds_when_data_dir_missing() {
+        let (flox, _temp_dir) = flox_instance();
+        std::fs::remove_dir_all(&flox.data_dir).unwrap();
+        assert!(!flox.data_dir.exists());
+
+        let reg_gc = garbage_collect(&flox).unwrap();
+        assert_eq!(reg_gc, EnvRegistry::default());
+        assert!(!flox.data_dir.exists());
+    }
+
+    #[test]
+    fn garbage_collect_errors_on_corrupt_registry() {
+        let (flox, _temp_dir) = flox_instance();
+        let reg_path = env_registry_path(&flox);
+        std::fs::write(&reg_path, "{not valid json").unwrap();
+
+        let err = garbage_collect(&flox).unwrap_err();
+        assert!(matches!(err, EnvRegistryError::ParseRegistry(_)), "{err:?}");
     }
 }

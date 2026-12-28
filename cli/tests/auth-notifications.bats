@@ -61,7 +61,7 @@ teardown() {
 # bats test_tags=auth,auth:notifications
 @test "logged-out reminder prints by default" {
   # 'flox config' is a purely local command that succeeds in a fresh
-  # isolated setup ('flox envs' would fail with "no registry found").
+  # isolated setup.
   run "$FLOX_BIN" config
   assert_success
   assert_output --partial "not logged in to FloxHub"
