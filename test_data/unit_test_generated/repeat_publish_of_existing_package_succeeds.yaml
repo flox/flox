@@ -6,7 +6,7 @@ then:
   status: 201
   header:
   - name: date
-    value: Wed, 09 Dec 2026 13:40:38 GMT
+    value: Thu, 17 Dec 2026 21:58:33 GMT
   - name: server
     value: uvicorn
   - name: content-length
@@ -23,7 +23,7 @@ then:
   status: 200
   header:
   - name: date
-    value: Wed, 09 Dec 2026 13:40:38 GMT
+    value: Thu, 17 Dec 2026 21:58:33 GMT
   - name: server
     value: uvicorn
   - name: content-length
@@ -71,14 +71,14 @@ then:
   status: 201
   header:
   - name: date
-    value: Wed, 09 Dec 2026 13:40:38 GMT
+    value: Thu, 17 Dec 2026 21:58:33 GMT
   - name: server
     value: uvicorn
   - name: content-length
-    value: '15'
+    value: '134'
   - name: content-type
     value: application/json
-  body: '{"warnings":[]}'
+  body: '{"warnings":[],"build_coordinate":{"src_rev_count":0,"catalog_inputs_index":0,"base_rev_count":664135},"source_is_base_catalog":false}'
 ---
 when:
   path: /api/v1/catalog/catalogs/publish_tests_read_write/packages/repeat_publish_of_existing_package_succeeds/publish/info
@@ -88,7 +88,7 @@ then:
   status: 200
   header:
   - name: date
-    value: Wed, 09 Dec 2026 13:40:38 GMT
+    value: Thu, 17 Dec 2026 21:58:33 GMT
   - name: server
     value: uvicorn
   - name: content-length
@@ -136,11 +136,11 @@ then:
   status: 200
   header:
   - name: date
-    value: Wed, 09 Dec 2026 13:40:38 GMT
+    value: Thu, 17 Dec 2026 21:58:33 GMT
   - name: server
     value: uvicorn
   - name: content-length
-    value: '15'
+    value: '134'
   - name: content-type
     value: application/json
-  body: '{"warnings":[]}'
+  body: '{"warnings":[],"build_coordinate":{"src_rev_count":0,"catalog_inputs_index":0,"base_rev_count":664135},"source_is_base_catalog":false}'

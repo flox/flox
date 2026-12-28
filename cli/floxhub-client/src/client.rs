@@ -2193,6 +2193,9 @@ pub mod tests {
             registered_source: None,
             source_rev: None,
             source_rev_date: None,
+            build_coordinate: None,
+            source_is_base_catalog: None,
+            version: None,
         });
     }
 
@@ -2226,6 +2229,9 @@ pub mod tests {
             registered_source: None,
             source_rev: None,
             source_rev_date: None,
+            build_coordinate: None,
+            source_is_base_catalog: None,
+            version: None,
         });
     }
 
@@ -2330,6 +2336,40 @@ pub mod tests {
         }
     }
 
+    fn build_response_body() -> serde_json::Value {
+        json!({
+            "build_coordinate": {
+                "src_rev_count": 42,
+                "catalog_inputs_index": 2,
+                "base_rev_count": 1078696
+            },
+            "source_is_base_catalog": false
+        })
+    }
+
+    #[tokio::test]
+    async fn publish_build_receipt_carries_the_build_coordinate() {
+        let server = MockServer::start_async().await;
+        server.mock(|when, then| {
+            when.method("POST").path(PUBLISH_PATH);
+            then.status(201).json_body(build_response_body());
+        });
+        let client = FloxhubClient::new(client_config(server.base_url().as_str())).unwrap();
+        let receipt = client
+            .publish_build("myorg", "mypkg", &minimal_build_info(None))
+            .await
+            .expect("expected Ok");
+        assert_eq!(receipt, PublishReceipt {
+            warnings: Vec::new(),
+            build_coordinate: BuildCoordinate {
+                src_rev_count: 42,
+                catalog_inputs_index: 2,
+                base_rev_count: 1078696,
+            },
+            source_is_base_catalog: false,
+        });
+    }
+
     /// A token on the build info is forwarded, uninterpreted, on the
     /// publish request body. The check-build endpoint takes the same
     /// `Option<String>` field through the same generated
@@ -2343,7 +2383,7 @@ pub mod tests {
             when.method("POST")
                 .path(PUBLISH_PATH)
                 .json_body_includes(json!({ "factory_run_token": "factory:abc123" }).to_string());
-            then.status(200).json_body(json!({}));
+            then.status(200).json_body(build_response_body());
         });
 
         let client = FloxhubClient::new(client_config(server.base_url().as_str())).unwrap();
