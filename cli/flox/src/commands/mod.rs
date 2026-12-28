@@ -684,7 +684,8 @@ impl FloxArgs {
     }
 }
 
-/// Hidden override for [Flox::system], read only while recording catalog mocks.
+/// Hidden override for [Flox::system], for recording catalog mocks.
+/// Every command reads it, so it is not scoped to mock recording.
 ///
 /// `flox.system` is otherwise the compile-time `NIX_TARGET_SYSTEM`, so one host
 /// cannot record the per-system resolve responses a mock replays. Setting this
