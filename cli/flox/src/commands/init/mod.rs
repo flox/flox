@@ -30,10 +30,12 @@ use crate::utils::{local_environment_id, message};
 mod go;
 mod node;
 mod python;
+mod rust;
 
 use go::Go;
 use node::Node;
 use python::Python;
+use rust::Rust;
 
 const AUTO_SETUP_HINT: &str = "Use '--auto-setup' to apply Flox recommendations in the future.";
 
@@ -44,6 +46,7 @@ enum InitHookType {
     Go(Go),
     Node(Node),
     Python(Python),
+    Rust(Rust),
 }
 
 impl InitHook for InitHookType {
@@ -52,6 +55,7 @@ impl InitHook for InitHookType {
             InitHookType::Go(hook) => hook.prompt_user(flox, path).await,
             InitHookType::Node(hook) => hook.prompt_user(flox, path).await,
             InitHookType::Python(hook) => hook.prompt_user(flox, path).await,
+            InitHookType::Rust(hook) => hook.prompt_user(flox, path).await,
         }
     }
 
@@ -60,6 +64,7 @@ impl InitHook for InitHookType {
             InitHookType::Go(hook) => hook.get_init_customization(),
             InitHookType::Node(hook) => hook.get_init_customization(),
             InitHookType::Python(hook) => hook.get_init_customization(),
+            InitHookType::Rust(hook) => hook.get_init_customization(),
         }
     }
 }
@@ -350,6 +355,21 @@ fn init_floxhub_environment_decorated(
     Ok(())
 }
 
+/// Record a detected init hook, logging detection failures instead of aborting
+/// the remaining language detectors.
+fn push_detected_hook<T>(
+    hooks: &mut Vec<InitHookType>,
+    language: &str,
+    result: Result<Option<T>>,
+    wrap: impl FnOnce(T) -> InitHookType,
+) {
+    match result {
+        Ok(Some(hook)) => hooks.push(wrap(hook)),
+        Ok(None) => {},
+        Err(err) => tracing::warn!(language, %err, "Failed to detect language init hook"),
+    }
+}
+
 /// Run all language hooks and return a single combined customization
 async fn run_language_hooks(
     flox: &Flox,
@@ -358,17 +378,29 @@ async fn run_language_hooks(
 ) -> Result<InitCustomization> {
     let mut hooks: Vec<InitHookType> = vec![];
 
-    if let Some(node) = Node::new(flox, path).await? {
-        hooks.push(InitHookType::Node(node));
-    }
+    push_detected_hook(
+        &mut hooks,
+        "node",
+        Node::new(flox, path).await,
+        InitHookType::Node,
+    );
 
     if let Some(python) = Python::new(flox, path).await {
         hooks.push(InitHookType::Python(python));
     }
 
-    if let Some(go) = Go::new(flox, path).await? {
-        hooks.push(InitHookType::Go(go));
-    }
+    push_detected_hook(
+        &mut hooks,
+        "go",
+        Go::new(flox, path).await,
+        InitHookType::Go,
+    );
+    push_detected_hook(
+        &mut hooks,
+        "rust",
+        Rust::new(flox, path).await,
+        InitHookType::Rust,
+    );
 
     let mut customizations = vec![];
 
@@ -757,11 +789,19 @@ mod tests {
     use flox_events::{CredentialType, EnvDetail, Event, EventsClient, SharedMetadataTemplate};
     use flox_rust_sdk::flox::test_helpers::{flox_instance, flox_instance_with_optional_floxhub};
     use flox_rust_sdk::models::environment::{DOT_FLOX, EnvJson, ManagedPointer};
-    use flox_rust_sdk::utils::logging::test_helpers::test_subscriber_message_only;
+    use flox_rust_sdk::utils::logging::test_helpers::{
+        test_subscriber,
+        test_subscriber_message_only,
+    };
+    use floxhub_client::FloxhubClient;
+    use floxhub_client::client::test_helpers::client_config;
+    use httpmock::MockServer;
     use indoc::indoc;
     use pretty_assertions::assert_eq;
+    use serde_json::json;
     use serial_test::serial;
     use tempfile::TempDir;
+    use tracing::instrument::WithSubscriber;
     use uuid::Uuid;
 
     use super::*;
@@ -1150,5 +1190,283 @@ mod tests {
         assert_eq!(hub.create_payloads(), vec![CliEnvironmentPayload::new(
             EnvDetail::remote(env_ref.to_string(), Some(1)).with_package_count(0)
         )]);
+    }
+
+    fn mock_resolve_success(server: &MockServer, attr_path: &str, version: &str) {
+        let attr_path = attr_path.to_string();
+        let version = version.to_string();
+        server.mock(move |when, then| {
+            let expected_attr = attr_path.clone();
+            when.method("POST")
+                .path("/api/v1/catalog/resolve")
+                .is_true(move |req| {
+                    let Ok(json) = serde_json::from_slice::<serde_json::Value>(req.body_ref())
+                    else {
+                        return false;
+                    };
+                    json["items"][0]["descriptors"][0]["attr_path"] == expected_attr.as_str()
+                });
+            then.status(200).json_body(json!({
+                "items": [{
+                    "name": attr_path,
+                    "page": {
+                        "page": 1142255,
+                        "url": "",
+                        "packages": [{
+                            "catalog": "nixpkgs",
+                            "attr_path": attr_path,
+                            "pkg_path": attr_path,
+                            "derivation": format!("/nix/store/dummy-{attr_path}.drv"),
+                            "name": format!("{attr_path}-{version}"),
+                            "pname": attr_path,
+                            "version": version,
+                            "system": "aarch64-darwin",
+                            "outputs": [{"name": "out", "store_path": format!("/nix/store/dummy-{attr_path}")}],
+                            "outputs_to_install": ["out"],
+                            "description": null,
+                            "license": null,
+                            "broken": false,
+                            "insecure": false,
+                            "unfree": false,
+                            "missing_builds": false,
+                            "stabilities": ["unstable"],
+                            "scrape_date": "2026-12-16T05:53:39Z",
+                            "cache_uri": null,
+                            "build_coordinate": {
+                                "src_rev_count": 1142255,
+                                "catalog_inputs_index": 0,
+                                "base_rev_count": 1142255
+                            },
+                            "locked_url": "https://github.com/flox/nixpkgs?rev=39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
+                            "rev": "39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
+                            "rev_count": 1142255,
+                            "rev_date": "2026-12-13T19:11:57Z",
+                            "source_is_base_catalog": true,
+                            "install_id": attr_path
+                        }],
+                        "messages": [],
+                        "complete": true
+                    },
+                    "candidate_pages": null,
+                    "messages": []
+                }]
+            }));
+        });
+    }
+
+    fn mock_resolve_error(server: &MockServer, attr_path: &str) {
+        let attr_path = attr_path.to_string();
+        server.mock(move |when, then| {
+            let expected_attr = attr_path.clone();
+            when.method("POST")
+                .path("/api/v1/catalog/resolve")
+                .is_true(move |req| {
+                    let Ok(json) = serde_json::from_slice::<serde_json::Value>(req.body_ref())
+                    else {
+                        return false;
+                    };
+                    json["items"][0]["descriptors"][0]["attr_path"] == expected_attr.as_str()
+                });
+            then.status(500)
+                .json_body(json!({"detail": "catalog error"}));
+        });
+    }
+
+    #[tokio::test]
+    async fn run_language_hooks_isolates_failing_go_detector_and_detects_rust() {
+        let (mut flox, _tempdir_handle) = flox_instance();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let server = MockServer::start_async().await;
+        mock_resolve_success(&server, "rustc", "1.84.0");
+        flox.floxhub_client = FloxhubClient::new(client_config(&server.base_url())).unwrap();
+
+        std::fs::write(dir.path().join("go.mod"), "go invalid\n").unwrap();
+        std::fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"app\"\n").unwrap();
+
+        let (subscriber, writer) = test_subscriber();
+        let customization = run_language_hooks(&flox, dir.path(), true)
+            .with_subscriber(subscriber)
+            .await
+            .expect("broken go.mod must not abort Rust detection");
+
+        let mut package_ids: Vec<String> = customization
+            .packages
+            .expect("Rust packages should be suggested")
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        package_ids.sort();
+        assert_eq!(package_ids, vec![
+            "cargo",
+            "clang",
+            "clippy",
+            "gcc",
+            "libiconv",
+            "pkg-config",
+            "rust-analyzer",
+            "rust-lib-src",
+            "rustc",
+            "rustfmt",
+        ]);
+        assert!(
+            writer
+                .to_string()
+                .contains("Failed to detect language init hook"),
+            "expected warning log for failing Go detector, got: {}",
+            writer
+        );
+    }
+
+    #[tokio::test]
+    async fn run_language_hooks_isolates_failing_rust_detector_and_detects_go() {
+        let (mut flox, _tempdir_handle) = flox_instance();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let server = MockServer::start_async().await;
+        mock_resolve_success(&server, "go", "1.27.4");
+        mock_resolve_error(&server, "rustc");
+        flox.floxhub_client = FloxhubClient::new(client_config(&server.base_url())).unwrap();
+
+        std::fs::write(dir.path().join("go.mod"), "go 1.21.0\n").unwrap();
+        std::fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"app\"\n").unwrap();
+
+        let (subscriber, writer) = test_subscriber();
+        let customization = run_language_hooks(&flox, dir.path(), true)
+            .with_subscriber(subscriber)
+            .await
+            .expect("failing Rust detector must not abort Go detection");
+
+        assert_eq!(customization, InitCustomization {
+            hook_on_activate: Some(
+                indoc! {r#"
+                    # Autogenerated by Flox
+
+                    # Point GOENV to Flox environment cache
+                    export GOENV="$FLOX_ENV_CACHE/goenv"
+
+                    # Install Go dependencies
+                    go get .
+
+                    # End autogenerated by Flox
+                "#}
+                .to_string()
+            ),
+            packages: Some(vec![CatalogPackage {
+                id: "go".to_string(),
+                pkg_path: "go".to_string(),
+                version: Some("^1.21.0".to_string()),
+                systems: None,
+                outputs: None,
+            }]),
+            ..Default::default()
+        });
+        assert!(
+            writer
+                .to_string()
+                .contains("Failed to detect language init hook"),
+            "expected warning log for failing Rust detector, got: {}",
+            writer
+        );
+    }
+
+    #[tokio::test]
+    async fn run_language_hooks_combines_go_and_rust() {
+        let (mut flox, _tempdir_handle) = flox_instance();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let server = MockServer::start_async().await;
+        mock_resolve_success(&server, "go", "1.27.4");
+        mock_resolve_success(&server, "rustc", "1.80.0");
+        flox.floxhub_client = FloxhubClient::new(client_config(&server.base_url())).unwrap();
+
+        std::fs::write(dir.path().join("go.mod"), "go 1.21.0\n").unwrap();
+        std::fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"app\"\n").unwrap();
+        std::fs::write(
+            dir.path().join("rust-toolchain.toml"),
+            "[toolchain]\nchannel = \"1.80.0\"\ncomponents = [\"clippy\"]\n",
+        )
+        .unwrap();
+
+        let mut customization = run_language_hooks(&flox, dir.path(), true)
+            .await
+            .expect("combined Go + Rust detection succeeds");
+        customization.packages.as_mut().unwrap().sort();
+
+        assert_eq!(customization, InitCustomization {
+            hook_on_activate: Some(
+                indoc! {r#"
+                    # Autogenerated by Flox
+
+                    # Point GOENV to Flox environment cache
+                    export GOENV="$FLOX_ENV_CACHE/goenv"
+
+                    # Install Go dependencies
+                    go get .
+
+                    # End autogenerated by Flox
+                "#}
+                .to_string()
+            ),
+            packages: Some(vec![
+                CatalogPackage {
+                    id: "cargo".to_string(),
+                    pkg_path: "cargo".to_string(),
+                    version: Some("1.80.0".to_string()),
+                    systems: None,
+                    outputs: None,
+                },
+                CatalogPackage {
+                    id: "clang".to_string(),
+                    pkg_path: "clang".to_string(),
+                    version: None,
+                    systems: Some(vec!["aarch64-darwin".to_string()]),
+                    outputs: None,
+                },
+                CatalogPackage {
+                    id: "clippy".to_string(),
+                    pkg_path: "clippy".to_string(),
+                    version: None,
+                    systems: None,
+                    outputs: None,
+                },
+                CatalogPackage {
+                    id: "gcc".to_string(),
+                    pkg_path: "gcc".to_string(),
+                    version: None,
+                    systems: Some(vec![
+                        "aarch64-linux".to_string(),
+                        "x86_64-linux".to_string(),
+                    ]),
+                    outputs: None,
+                },
+                CatalogPackage {
+                    id: "go".to_string(),
+                    pkg_path: "go".to_string(),
+                    version: Some("^1.21.0".to_string()),
+                    systems: None,
+                    outputs: None,
+                },
+                CatalogPackage {
+                    id: "libiconv".to_string(),
+                    pkg_path: "libiconv".to_string(),
+                    version: None,
+                    systems: Some(vec!["aarch64-darwin".to_string()]),
+                    outputs: None,
+                },
+                CatalogPackage {
+                    id: "pkg-config".to_string(),
+                    pkg_path: "pkg-config".to_string(),
+                    version: None,
+                    systems: None,
+                    outputs: None,
+                },
+                CatalogPackage {
+                    id: "rustc".to_string(),
+                    pkg_path: "rustc".to_string(),
+                    version: Some("1.80.0".to_string()),
+                    systems: None,
+                    outputs: None,
+                },
+            ]),
+            ..Default::default()
+        });
     }
 }
