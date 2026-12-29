@@ -819,11 +819,9 @@ impl GitCommandProvider {
                     .filter(|line| !line.is_empty())
                     .collect::<Vec<_>>()
                     .join("\n");
-                return Err(GitRemoteCommandError::Rejected(if reason.is_empty() {
-                    "The server declined the update.".to_owned()
-                } else {
-                    reason
-                }));
+                return Err(GitRemoteCommandError::Rejected(
+                    (!reason.is_empty()).then_some(reason),
+                ));
             },
             Err(ref err @ GitCommandError::BadExit(_, _, ref stderr))
                 if stderr.contains("DENIED") || stderr.contains("Authentication failed") =>
@@ -959,8 +957,8 @@ pub enum GitRemoteCommandError {
     Command(GitCommandError),
     #[error("access denied")]
     AccessDenied,
-    #[error("the server refused the change: {0}")]
-    Rejected(String),
+    #[error("{}", .0.as_deref().unwrap_or("the server refused the change"))]
+    Rejected(Option<String>),
     #[error("branches diverged")]
     Diverged,
     #[error("ref not found")]

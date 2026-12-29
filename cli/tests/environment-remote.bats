@@ -649,8 +649,21 @@ EOF
   assert_equal "$(git -C "$FLOXHUB_FLOXMETA_DIR" rev-list --count "$original..test")" 3
 }
 
-# Drop the Git response before or after receipt. Count the actual submissions.
-lose_push_reply() {
+@test "a refused explicit push without a reason gives one actionable message" {
+  make_empty_remote_env
+  printf 'version = 1\n# draft\n' | "$FLOX_BIN" edit -r owner/test -f -
+  printf '#!/usr/bin/env bash\nexit 1\n' >"$FLOXHUB_FLOXMETA_DIR/hooks/pre-receive"
+  chmod +x "$FLOXHUB_FLOXMETA_DIR/hooks/pre-receive"
+  run "$FLOX_BIN" push -r owner/test
+  assert_failure
+  assert_output --partial "FloxHub rejected the push without giving a reason."
+  assert_output --partial "Ask your FloxHub administrator to check the server logs."
+  refute_output --partial "Correct the problem"
+}
+
+# Intercept only the upstream submission and its confirming fetch.
+intercept_push() {
+  export PUSH_SCENARIO="$1"
   export REAL_SYNC_GIT="$(command -v git)"
   export GIT_PKG="$BATS_TEST_TMPDIR/git-wrapper"
   export PUSH_LOG="$BATS_TEST_TMPDIR/push-log"
@@ -659,14 +672,60 @@ lose_push_reply() {
 #!/usr/bin/env bash
 if [[ " $* " == *" push --porcelain dynamicorigin "* ]]; then
   echo push >>"$PUSH_LOG"
-  if [[ "$DROP_BEFORE" != 1 ]]; then
-    "$REAL_SYNC_GIT" "$@" >/dev/null 2>&1
-  fi
+  case "$PUSH_SCENARIO" in
+    edit)
+      printf 'version = 1\n# newer draft\n' | "$FLOX_BIN" edit -d "$PROJECT_DIR" -f - >&2 || exit 1
+      ;;
+    lose-reply)
+      if [[ "$DROP_BEFORE" != 1 ]]; then
+        "$REAL_SYNC_GIT" "$@" >/dev/null 2>&1
+      fi
+      exit 128
+      ;;
+  esac
+fi
+if [[ "$PUSH_SCENARIO" == fail-fetch && -f "$PUSH_LOG" && " $* " == *" fetch dynamicorigin "* ]]; then
   exit 128
 fi
 exec "$REAL_SYNC_GIT" "$@"
 EOF
   chmod +x "$GIT_PKG/bin/git"
+}
+
+lose_push_reply() {
+  intercept_push lose-reply
+}
+
+@test "a concurrent edit stays local while the submitted revision is confirmed" {
+  make_empty_remote_env
+  "$FLOX_BIN" pull owner/test
+  printf 'version = 1\n# submitted\n' | "$FLOX_BIN" edit -f -
+  local submitted newer
+  submitted=$(jq -er .local_rev .flox/env.lock)
+  intercept_push edit
+  run "$FLOX_BIN" push
+  assert_success
+  assert_equal "$(cat "$PUSH_LOG")" push
+  assert_equal "$(git -C "$FLOXHUB_FLOXMETA_DIR" rev-parse test)" "$submitted"
+  assert_equal "$(jq -er .rev .flox/env.lock)" "$submitted"
+  newer=$(jq -er .local_rev .flox/env.lock)
+  grep '# newer draft' .flox/env/manifest.toml
+  unset GIT_PKG
+  "$FLOX_BIN" push
+  assert_equal "$(git -C "$FLOXHUB_FLOXMETA_DIR" rev-parse test)" "$newer"
+}
+
+@test "an accepted push reports a failed refresh without suggesting another push" {
+  make_empty_remote_env
+  printf 'version = 1\n# submitted\n' | "$FLOX_BIN" edit -r owner/test -f -
+  intercept_push fail-fetch
+  run "$FLOX_BIN" push -r owner/test
+  assert_failure
+  assert_output --partial "FloxHub accepted the push"
+  assert_output --partial "Pull the latest changes"
+  refute_output --partial "Could not confirm"
+  assert_equal "$(cat "$PUSH_LOG")" push
+  git -C "$FLOXHUB_FLOXMETA_DIR" show test:2/env/manifest.toml | grep '# submitted'
 }
 
 @test "a lost push response is confirmed without resubmitting" {
@@ -687,6 +746,7 @@ EOF
   run "$FLOX_BIN" push -r owner/test
   assert_failure
   assert_output --partial "Could not confirm"
+  assert_output --partial "Check the environment on FloxHub for your changes before retrying."
   assert_equal "$(cat "$PUSH_LOG")" push
   unset GIT_PKG
   "$FLOX_BIN" push -r owner/test

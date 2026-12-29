@@ -131,7 +131,11 @@ pub enum ManagedEnvironmentError {
     },
 
     #[error(
-        "Could not confirm whether FloxHub accepted the push. Check the remote history before retrying."
+        "FloxHub accepted the push, but the local environment could not be updated.\nPull the latest changes before making another edit."
+    )]
+    PushSyncFailed(#[source] Box<EnvironmentError>),
+    #[error(
+        "Could not confirm whether FloxHub accepted the push.\nCheck the environment on FloxHub for your changes before retrying."
     )]
     PushUnconfirmed,
     #[error(
@@ -1546,7 +1550,7 @@ impl ManagedEnvironment {
         if self.local_revision()? != submitted {
             return Err(ManagedEnvironmentError::ChangedDuringPush.into());
         }
-        match self.floxmeta_branch.git().push_ref(
+        let acknowledged = match self.floxmeta_branch.git().push_ref(
             "dynamicorigin",
             format!("{submitted}:refs/heads/{sync_branch}"),
             force,
@@ -1558,24 +1562,33 @@ impl ManagedEnvironment {
                 return Err(ManagedEnvironmentError::Push(err).into());
             },
             // A missing status can mean that only the reply was lost.
-            Err(err) => debug!(error = %err, "Checking upstream after an interrupted push"),
-            Ok(_) => {},
-        }
+            Err(err) => {
+                debug!(error = %err, "Checking upstream after an interrupted push");
+                false
+            },
+            Ok(_) => true,
+        };
 
         // FloxHub can append a commit before replying. Only fast-forward, even
         // for a forced push: another local draft must survive reconciliation.
-        self.pull(flox, false)
-            .map_err(|_| ManagedEnvironmentError::PushUnconfirmed)?;
+        if let Err(err) = self.pull(flox, false) {
+            debug!(error = ?err, acknowledged, "Failed to refresh after push");
+            if acknowledged {
+                return Err(ManagedEnvironmentError::PushSyncFailed(Box::new(err)).into());
+            }
+            return Err(ManagedEnvironmentError::PushUnconfirmed.into());
+        }
+
+        // A newer local generation can exist even if the submitted one landed.
         let lock = self
             .floxmeta_branch
             .generation_lock()
             .map_err(ManagedEnvironmentError::FloxmetaBranch)?;
-        if lock.local_rev.is_some()
-            || !self
-                .floxmeta_branch
-                .git()
-                .branch_contains_commit(&submitted, &lock.rev)
-                .map_err(ManagedEnvironmentError::Git)?
+        if !self
+            .floxmeta_branch
+            .git()
+            .branch_contains_commit(&submitted, &lock.rev)
+            .map_err(ManagedEnvironmentError::Git)?
         {
             return Err(ManagedEnvironmentError::PushUnconfirmed.into());
         }
