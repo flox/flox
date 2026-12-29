@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
-use std::fmt::Display;
+use std::fmt::{Display, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::LazyLock;
@@ -363,6 +363,16 @@ fn base_command() -> Command {
     nix_build_command
 }
 
+/// What [run_with_download_progress] keeps while it reads Nix's stderr.
+#[derive(Default)]
+struct ProgressTap {
+    progress: DownloadProgress,
+    /// The summary last shown on the spinner.
+    shown: Option<DownloadSummary>,
+    /// The human readable part of stderr.
+    stderr: String,
+}
+
 /// Run a `nix` command that substitutes `store_paths` and show how much has
 /// been downloaded as the message of `span`'s spinner.
 ///
@@ -397,26 +407,20 @@ where
     let span = span.clone();
     let tap = WireTap::tap_lines_with_context(
         stderr_pipe,
-        (DownloadProgress::default(), None, String::new()),
-        move |(progress, shown, stderr): &mut (
-            DownloadProgress,
-            Option<DownloadSummary>,
-            String,
-        ),
-              line| {
-            if let Some(text) = progress.ingest(line) {
-                stderr.push_str(&text);
-                stderr.push('\n');
+        ProgressTap::default(),
+        move |state: &mut ProgressTap, line| {
+            if let Some(text) = state.progress.ingest(line) {
+                writeln!(state.stderr, "{text}").expect("Error writing line");
             }
-            let summary = progress.summary();
-            if shown.as_ref() != Some(&summary) {
+            let summary = state.progress.summary();
+            if state.shown.as_ref() != Some(&summary) {
                 span.pb_set_message(&summary.to_string());
-                *shown = Some(summary);
+                state.shown = Some(summary);
             }
         },
     );
 
-    let (_, _, stderr) = tap.wait();
+    let ProgressTap { stderr, .. } = tap.wait();
     let status = child.wait().map_err(BuildEnvError::CallNixBuild)?;
     Ok((status, stderr))
 }
