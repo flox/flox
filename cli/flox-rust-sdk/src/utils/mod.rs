@@ -213,6 +213,11 @@ impl WireTap<()> {
                     // rather than blocking, and can still be waited on.
                     Err(err) => {
                         debug!("Error reading line, stopping: {err}");
+                        // The error can come mid-line. Pass on what was read.
+                        if !line_buf.is_empty() {
+                            let line = String::from_utf8_lossy(&line_buf).into_owned();
+                            tap_fn(&mut context, line.trim_end_matches("\n"));
+                        }
                         break;
                     },
                 }
@@ -344,17 +349,37 @@ mod tests {
         }
     }
 
+    /// Invalid UTF-8 is decoded lossily rather than ending the tap.
+    #[test]
+    fn tap_reader_decodes_lossily() {
+        let collected = WireTap::tap_lines(&b"first\nsecond \xff\n"[..], |_| {}).wait();
+        assert_eq!(collected, "first\nsecond \u{FFFD}\n");
+    }
+
     /// A read error ends the tap instead of retrying forever,
-    /// keeping what was read before, decoded lossily.
+    /// keeping the lines read before it.
     #[test]
     fn tap_reader_stops_on_read_error() {
         let collected = WireTap::tap_lines(
             FailingReader {
-                lines: b"first\nsecond \xff\n",
+                lines: b"first\nsecond\n",
             },
             |_| {},
         )
         .wait();
-        assert_eq!(collected, "first\nsecond \u{FFFD}\n");
+        assert_eq!(collected, "first\nsecond\n");
+    }
+
+    /// A read error in the middle of a line still passes on that line.
+    #[test]
+    fn tap_reader_keeps_partial_line_on_read_error() {
+        let collected = WireTap::tap_lines(
+            FailingReader {
+                lines: b"first\nsec",
+            },
+            |_| {},
+        )
+        .wait();
+        assert_eq!(collected, "first\nsec\n");
     }
 }
