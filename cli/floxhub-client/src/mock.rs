@@ -13,6 +13,10 @@ use tracing::debug;
 
 use crate::config::{FloxhubClientConfig, FloxhubMockMode};
 
+/// The default a replayed catalog reports when its recording has no
+/// `/info/systems` exchange.
+pub const REPLAY_DEFAULT_SYSTEMS: [&str; 3] = ["aarch64-darwin", "aarch64-linux", "x86_64-linux"];
+
 /// Guard to keep a `MockServer` running until the `FloxhubClient` is dropped.
 #[allow(dead_code)] // https://github.com/rust-lang/rust/issues/122833
 pub(crate) enum MockGuard {
@@ -51,6 +55,19 @@ impl MockGuard {
             FloxhubMockMode::Replay(path) => {
                 let server = MockServer::start();
                 server.playback(path);
+                // Registered after the recording: httpmock uses the first
+                // match, so a recorded exchange wins.
+                server.mock(|when, then| {
+                    when.method("GET").path("/api/v1/catalog/info/systems");
+                    then.status(200).json_body(serde_json::json!({
+                        "registered_systems": REPLAY_DEFAULT_SYSTEMS,
+                        "systems": REPLAY_DEFAULT_SYSTEMS.map(|name| serde_json::json!({
+                            "name": name,
+                            "default": true,
+                            "deprecated": false,
+                        })),
+                    }));
+                });
                 debug!(?path, server = server.base_url(), "mock server replaying");
 
                 Some(MockGuard::Replay(server))
@@ -312,6 +329,7 @@ fn remove_keys_recursive(value: &mut Value, keys: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::DefaultSystemsAnswer;
 
     /// A minimal two-document recording. The first document has a narinfo body
     /// containing volatile keys; the second has a plain JSON body with none.
@@ -479,5 +497,65 @@ then:
         // rewritten recording (which would commit a corrupt mock).
         let keys = vec!["registrationTime".to_string()];
         redact_body_keys("dup: 1\ndup: 2\n", &keys);
+    }
+
+    fn replay_client(recording: &str) -> (crate::FloxhubClient, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recording.yaml");
+        fs::write(&path, recording).unwrap();
+        let client = crate::FloxhubClient::new(crate::FloxhubClientConfig {
+            mock_mode: FloxhubMockMode::Replay(path),
+            ..crate::client::test_helpers::client_config("http://localhost:0")
+        })
+        .unwrap();
+        (client, dir)
+    }
+
+    #[tokio::test]
+    async fn replay_answers_info_systems_for_a_recording_without_the_route() {
+        let (client, _dir) = replay_client(
+            r#"when:
+  path: /api/v1/catalog/info/base-catalog
+  method: GET
+then:
+  status: 200
+  body: '{}'
+"#,
+        );
+
+        let default = client.get_default_systems().await.unwrap();
+        let reported = client
+            .api()
+            .get_systems_api_v1_catalog_info_systems_get()
+            .await
+            .unwrap()
+            .into_inner();
+
+        let expected = REPLAY_DEFAULT_SYSTEMS.map(|s| s.to_string()).to_vec();
+        assert_eq!(default, DefaultSystemsAnswer::Names(expected.clone()));
+        assert_eq!(reported.registered_systems, expected);
+    }
+
+    #[tokio::test]
+    async fn replay_prefers_a_recorded_info_systems_exchange() {
+        let (client, _dir) = replay_client(
+            r#"when:
+  path: /api/v1/catalog/info/systems
+  method: GET
+then:
+  status: 200
+  header:
+  - name: content-type
+    value: application/json
+  body: '{"registered_systems":["x86_64-linux"],"systems":[{"name":"x86_64-linux","default":true,"deprecated":false}]}'
+"#,
+        );
+
+        let systems = client.get_default_systems().await.unwrap();
+
+        assert_eq!(
+            systems,
+            DefaultSystemsAnswer::Names(vec!["x86_64-linux".to_string()])
+        );
     }
 }
