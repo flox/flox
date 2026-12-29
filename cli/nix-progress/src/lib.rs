@@ -337,12 +337,8 @@ mod tests {
         });
     }
 
-    /// A real substitution of `jq` and `hello` (5 paths, 1.6 MiB download)
-    /// by Nix 2.36.1 into an empty store, so the downloads ran in that Nix.
-    /// Since 2.36 Nix sends at most ten progress results per second for a
-    /// download, plus one with the final size when it completes.
-    /// Trimmed by dropping all but the last progress result of each
-    /// `actCopyPath`, which this crate ignores.
+    /// Nix 2.36.1 substituting `jq` and `hello` into an empty store,
+    /// untrimmed. Made by `testdata/regenerate.sh`.
     const NIX_2_36_LOG: &str = include_str!("../testdata/nix-2.36.1-substitute.txt");
 
     #[test]
