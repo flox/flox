@@ -20,11 +20,10 @@ use crate::utils::dialog::Dialog;
 use crate::utils::errors::display_chain;
 use crate::utils::{TRAILING_NETWORK_CALL_TIMEOUT, message};
 
-// Relative to flox executable
 const DEFAULT_UPDATE_INSTRUCTIONS: &str =
     "Get the latest at https://flox.dev/docs/install-flox/#upgrade-existing-flox-installation";
-const UPDATE_INSTRUCTIONS_RELATIVE_FILE_PATH: &str =
-    "../../share/flox/files/update-instructions.txt";
+// Relative to the flox executable's directory (`<prefix>/bin`)
+const UPDATE_INSTRUCTIONS_RELATIVE_FILE_PATH: &str = "../share/flox/files/update-instructions.txt";
 const UPDATE_NOTIFICATION_FILE_NAME: &str = "update-check-timestamp.json";
 const UPDATE_NOTIFICATION_EXPIRY: Duration = Duration::days(1);
 
@@ -200,18 +199,30 @@ impl UpdateNotification {
         }
     }
 
-    // Check for update instructions file which is located relative to the current executable
-    // and is created by an installer
+    // Check for update instructions file which is located relative to the current
+    // executable's directory and is created by an installer
     fn update_instructions(
         update_instructions_relative_file_path: &str,
         release_env: &Option<InstallerChannel>,
     ) -> String {
+        Self::update_instructions_inner(
+            env::current_exe().ok().as_deref(),
+            update_instructions_relative_file_path,
+            release_env,
+        )
+    }
+
+    fn update_instructions_inner(
+        exe: Option<&Path>,
+        update_instructions_relative_file_path: &str,
+        release_env: &Option<InstallerChannel>,
+    ) -> String {
         let instructions: Cow<str> = 'inst: {
-            let Ok(exe) = env::current_exe() else {
+            let Some(exe_dir) = exe.and_then(Path::parent) else {
                 break 'inst DEFAULT_UPDATE_INSTRUCTIONS.into();
             };
 
-            let Ok(update_instructions_file) = exe
+            let Ok(update_instructions_file) = exe_dir
                 .join(update_instructions_relative_file_path)
                 .canonicalize()
             else {
@@ -595,5 +606,27 @@ mod tests {
             &Some(InstallerChannel::Stable),
         );
         assert!(message.contains(custom_message));
+    }
+
+    #[test]
+    fn update_instructions_resolves_relative_to_exe_directory() {
+        let temp_dir = tempdir().unwrap();
+        let bin_dir = temp_dir.path().join("bin");
+        let exe_path = bin_dir.join("flox");
+        fs::create_dir_all(&bin_dir).unwrap();
+        fs::write(&exe_path, "").unwrap();
+
+        let instructions_dir = temp_dir.path().join("share/flox/files");
+        let instructions_file = instructions_dir.join("update-instructions.txt");
+        fs::create_dir_all(&instructions_dir).unwrap();
+        let custom_message = "Run 'brew upgrade flox'";
+        fs::write(&instructions_file, custom_message).unwrap();
+
+        let message = UpdateNotification::update_instructions_inner(
+            Some(&exe_path),
+            UPDATE_INSTRUCTIONS_RELATIVE_FILE_PATH,
+            &Some(InstallerChannel::Stable),
+        );
+        assert_eq!(message, format!("Get the latest with:\n  {custom_message}"));
     }
 }
