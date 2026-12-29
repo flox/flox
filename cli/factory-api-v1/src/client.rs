@@ -37,6 +37,134 @@ pub mod types {
             }
         }
     }
+    /**Build coordinate `<src_rev_count>.<catalog_inputs_index>.<base_rev_count>`.
+
+Compare coordinates part by part, as numbers. Compared as text,
+`10.0.1078696` sorts before `9.0.1078696`.*/
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "BuildCoordinate",
+    ///  "description": "Build coordinate `<src_rev_count>.<catalog_inputs_index>.<base_rev_count>`.\n\nCompare coordinates part by part, as numbers. Compared as text,\n`10.0.1078696` sorts before `9.0.1078696`.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "base_rev_count",
+    ///    "catalog_inputs_index",
+    ///    "src_rev_count"
+    ///  ],
+    ///  "properties": {
+    ///    "base_rev_count": {
+    ///      "title": "Base Rev Count",
+    ///      "description": "Revision count of the base catalog the package was built against.",
+    ///      "type": "integer"
+    ///    },
+    ///    "catalog_inputs_index": {
+    ///      "title": "Catalog Inputs Index",
+    ///      "description": "Index of the catalog-inputs closure the package was built against: 0 for none, then 1 and up for each distinct closure. Also 0 when no index was recorded for the closure, as for a legacy-mode publish.",
+    ///      "type": "integer"
+    ///    },
+    ///    "src_rev_count": {
+    ///      "title": "Src Rev Count",
+    ///      "description": "Revision count of the source the package was built from.",
+    ///      "type": "integer"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct BuildCoordinate {
+        ///Revision count of the base catalog the package was built against.
+        pub base_rev_count: i64,
+        ///Index of the catalog-inputs closure the package was built against: 0 for none, then 1 and up for each distinct closure. Also 0 when no index was recorded for the closure, as for a legacy-mode publish.
+        pub catalog_inputs_index: i64,
+        ///Revision count of the source the package was built from.
+        pub src_rev_count: i64,
+    }
+    impl ::std::convert::From<&BuildCoordinate> for BuildCoordinate {
+        fn from(value: &BuildCoordinate) -> Self {
+            value.clone()
+        }
+    }
+    ///`BuildCoordinateItem`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "string",
+    ///  "minLength": 1
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct BuildCoordinateItem(::std::string::String);
+    impl ::std::ops::Deref for BuildCoordinateItem {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<BuildCoordinateItem> for ::std::string::String {
+        fn from(value: BuildCoordinateItem) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&BuildCoordinateItem> for BuildCoordinateItem {
+        fn from(value: &BuildCoordinateItem) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::str::FromStr for BuildCoordinateItem {
+        type Err = self::error::ConversionError;
+        fn from_str(
+            value: &str,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() < 1usize {
+                return Err("shorter than 1 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for BuildCoordinateItem {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &str,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for BuildCoordinateItem {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for BuildCoordinateItem {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for BuildCoordinateItem {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
     ///A repository URL and the revision locked from it.
     ///
     /// <details><summary>JSON schema</summary>
@@ -153,15 +281,29 @@ pub mod types {
     ///  "description": "A catalog package locked as one of a run's inputs.",
     ///  "type": "object",
     ///  "required": [
+    ///    "build_coordinate",
     ///    "name",
+    ///    "package",
+    ///    "published_at_base",
     ///    "rev",
     ///    "url"
     ///  ],
     ///  "properties": {
+    ///    "build_coordinate": {
+    ///      "$ref": "#/components/schemas/BuildCoordinate"
+    ///    },
     ///    "name": {
     ///      "title": "Name",
     ///      "description": "The input's catalog and attribute path, as `<catalog>/<attr_path>`.",
     ///      "type": "string"
+    ///    },
+    ///    "package": {
+    ///      "$ref": "#/components/schemas/PackageRef"
+    ///    },
+    ///    "published_at_base": {
+    ///      "title": "Published At Base",
+    ///      "description": "Whether this exact locked input has an evaluation at the consuming build's base, on any system.",
+    ///      "type": "boolean"
     ///    },
     ///    "rev": {
     ///      "title": "Rev",
@@ -179,8 +321,12 @@ pub mod types {
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
     pub struct CatalogInput {
+        pub build_coordinate: BuildCoordinate,
         ///The input's catalog and attribute path, as `<catalog>/<attr_path>`.
         pub name: ::std::string::String,
+        pub package: PackageRef,
+        ///Whether this exact locked input has an evaluation at the consuming build's base, on any system.
+        pub published_at_base: bool,
         ///The revision locked from it.
         pub rev: ::std::string::String,
         ///The repository's URL.
@@ -262,6 +408,46 @@ stats endpoints.*/
     }
     impl ::std::convert::From<&ErrorResponse> for ErrorResponse {
         fn from(value: &ErrorResponse) -> Self {
+            value.clone()
+        }
+    }
+    ///A catalog package, by the names the catalog knows it by.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "PackageRef",
+    ///  "description": "A catalog package, by the names the catalog knows it by.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "attr_path",
+    ///    "catalog_name"
+    ///  ],
+    ///  "properties": {
+    ///    "attr_path": {
+    ///      "title": "Attr Path",
+    ///      "description": "The package's attribute path, such as `openssl`.",
+    ///      "type": "string"
+    ///    },
+    ///    "catalog_name": {
+    ///      "title": "Catalog Name",
+    ///      "description": "The catalog the package belongs to, such as `flox`.",
+    ///      "type": "string"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct PackageRef {
+        ///The package's attribute path, such as `openssl`.
+        pub attr_path: ::std::string::String,
+        ///The catalog the package belongs to, such as `flox`.
+        pub catalog_name: ::std::string::String,
+    }
+    impl ::std::convert::From<&PackageRef> for PackageRef {
+        fn from(value: &PackageRef) -> Self {
             value.clone()
         }
     }
@@ -352,6 +538,7 @@ stats endpoints.*/
     ///  "description": "The catalog package a run published.",
     ///  "type": "object",
     ///  "required": [
+    ///    "build_coordinate",
     ///    "derivation",
     ///    "description",
     ///    "license",
@@ -360,6 +547,9 @@ stats endpoints.*/
     ///    "version"
     ///  ],
     ///  "properties": {
+    ///    "build_coordinate": {
+    ///      "$ref": "#/components/schemas/BuildCoordinate"
+    ///    },
     ///    "derivation": {
     ///      "title": "Derivation",
     ///      "description": "The published derivation's path, as environment locks record it.",
@@ -405,6 +595,7 @@ stats endpoints.*/
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
     pub struct PublishedPackage {
+        pub build_coordinate: BuildCoordinate,
         ///The published derivation's path, as environment locks record it.
         pub derivation: ::std::string::String,
         ///The published derivation's description, null when it has none.
@@ -421,6 +612,85 @@ stats endpoints.*/
     impl ::std::convert::From<&PublishedPackage> for PublishedPackage {
         fn from(value: &PublishedPackage) -> Self {
             value.clone()
+        }
+    }
+    ///Exact version-grouping key of the linked catalog build: parsed from the derivation name, falling back to its stored version, then 'unknown'. The response's `published_package.version` is the stored version. Requires exactly one pkg_path and pkg_path_exact=true.
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "Published Version Key",
+    ///  "description": "Exact version-grouping key of the linked catalog build: parsed from the derivation name, falling back to its stored version, then 'unknown'. The response's `published_package.version` is the stored version. Requires exactly one pkg_path and pkg_path_exact=true.",
+    ///  "type": "string",
+    ///  "minLength": 1
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct PublishedVersionKey(::std::string::String);
+    impl ::std::ops::Deref for PublishedVersionKey {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<PublishedVersionKey> for ::std::string::String {
+        fn from(value: PublishedVersionKey) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&PublishedVersionKey> for PublishedVersionKey {
+        fn from(value: &PublishedVersionKey) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::str::FromStr for PublishedVersionKey {
+        type Err = self::error::ConversionError;
+        fn from_str(
+            value: &str,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() < 1usize {
+                return Err("shorter than 1 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for PublishedVersionKey {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &str,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for PublishedVersionKey {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for PublishedVersionKey {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for PublishedVersionKey {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
         }
     }
     ///A single run, with the outputs of the derivation it published.
@@ -1971,6 +2241,10 @@ Filters:
   exactly, including case. Each value must name a complete
   ``<catalog>/<attr_path>``. Defaults to false.
 - ``source_commit_sha``: match source commit SHA by prefix.
+- ``build_coordinate``: match full catalog build coordinates, with
+  exactly one ``pkg_path`` and ``pkg_path_exact=true``.
+- ``published_version_key``: match the linked build's version-grouping key,
+  with exactly one ``pkg_path`` and ``pkg_path_exact=true``.
 - ``since``: return runs created at or after this time. An ISO
   8601 timestamp carrying a UTC offset, e.g.
   ``2026-07-17T08:30:00Z``.
@@ -1986,11 +2260,13 @@ effect in v1; results are always ordered newest-first.
 Sends a `GET` request to `/api/v1/factory/runs`
 
 Arguments:
+- `build_coordinate`: Full catalog build coordinates, e.g. 42.2.1078696; repeatable, matched as OR. Requires exactly one pkg_path and pkg_path_exact=true.
 - `cursor`: Reserved for future use; not implemented in v1 (results are always ordered newest-first).
 - `page`
 - `page_size`
 - `pkg_path`: Filter by pkgPath, `<catalog>/<attr_path>`, containing the value, ignoring case; repeatable, matched as OR. Values must be non-empty. Set pkg_path_exact=true for exact matching.
 - `pkg_path_exact`: Match every pkg_path value as a complete, case-sensitive `<catalog>/<attr_path>` instead of a case-insensitive substring. Has no effect without pkg_path.
+- `published_version_key`: Exact version-grouping key of the linked catalog build: parsed from the derivation name, falling back to its stored version, then 'unknown'. The response's `published_package.version` is the stored version. Requires exactly one pkg_path and pkg_path_exact=true.
 - `since`: Return runs created at or after this time (inclusive). An ISO 8601 timestamp carrying a UTC offset, e.g. '2026-07-17T08:30:00Z'.
 - `sort`: Reserved for future use; not implemented in v1 (results are always ordered newest-first).
 - `source_commit_sha`: Filter by source commit SHA prefix; repeatable, matched as OR. Values must be non-empty.
@@ -1999,11 +2275,13 @@ Arguments:
 */
     pub async fn list_runs_api_v1_factory_runs_get<'a>(
         &'a self,
+        build_coordinate: Option<&'a ::std::vec::Vec<types::BuildCoordinateItem>>,
         cursor: Option<&'a str>,
         page: Option<i64>,
         page_size: Option<::std::num::NonZeroU64>,
         pkg_path: Option<&'a ::std::vec::Vec<types::PkgPathItem>>,
         pkg_path_exact: Option<bool>,
+        published_version_key: Option<&'a types::PublishedVersionKey>,
         since: Option<&'a ::chrono::DateTime<::chrono::offset::Utc>>,
         sort: Option<&'a str>,
         source_commit_sha: Option<&'a ::std::vec::Vec<types::SourceCommitShaItem>>,
@@ -2025,12 +2303,24 @@ Arguments:
                 ::reqwest::header::ACCEPT,
                 ::reqwest::header::HeaderValue::from_static("application/json"),
             )
+            .query(
+                &progenitor_client::QueryParam::new(
+                    "build_coordinate",
+                    &build_coordinate,
+                ),
+            )
             .query(&progenitor_client::QueryParam::new("cursor", &cursor))
             .query(&progenitor_client::QueryParam::new("page", &page))
             .query(&progenitor_client::QueryParam::new("page_size", &page_size))
             .query(&progenitor_client::QueryParam::new("pkg_path", &pkg_path))
             .query(
                 &progenitor_client::QueryParam::new("pkg_path_exact", &pkg_path_exact),
+            )
+            .query(
+                &progenitor_client::QueryParam::new(
+                    "published_version_key",
+                    &published_version_key,
+                ),
             )
             .query(&progenitor_client::QueryParam::new("since", &since))
             .query(&progenitor_client::QueryParam::new("sort", &sort))
