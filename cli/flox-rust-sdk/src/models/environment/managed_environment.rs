@@ -1204,6 +1204,29 @@ impl ManagedEnvironment {
         self.floxmeta_branch.generations()
     }
 
+    fn unpublished_generations(&self) -> Result<Vec<GenerationId>, ManagedEnvironmentError> {
+        // Diverging writers can both create generation N. Compare against their common commit.
+        let branch = &self.floxmeta_branch;
+        let git = branch.git();
+        let shared = git
+            .merge_base(branch.branch(), branch.remote_branch())
+            .map_err(ManagedEnvironmentError::Git)?
+            .map(|rev| Generations::new(git.clone(), rev).metadata())
+            .transpose()
+            .map_err(ManagedEnvironmentError::Generations)?
+            .map(|metadata| metadata.into_inner().generations())
+            .unwrap_or_default();
+        Ok(self
+            .generations()
+            .metadata()
+            .map_err(ManagedEnvironmentError::Generations)?
+            .into_inner()
+            .generations()
+            .into_keys()
+            .filter(|id| !shared.contains_key(id))
+            .collect())
+    }
+
     fn get_current_generation(
         &self,
         flox: &Flox,
@@ -1226,7 +1249,10 @@ pub enum PullResult {
     /// The environment was already up to date
     UpToDate,
     /// The environment was reset to the latest upstream version
-    Updated { discarded: Vec<GenerationId> },
+    Updated {
+        /// Present when the pull discarded local history, even if no generation IDs are available.
+        discarded: Option<Vec<GenerationId>>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1559,7 +1585,7 @@ impl ManagedEnvironment {
             self.reset_local_env_to_current_generation(flox)?;
             self.build(flox)?;
 
-            return Ok(PullResult::Updated { discarded: vec![] });
+            return Ok(PullResult::Updated { discarded: None });
         } else if is_uptodate {
             return Ok(PullResult::UpToDate);
         }
@@ -1585,28 +1611,14 @@ impl ManagedEnvironment {
             }))?;
         }
 
-        // Diverging writers can both create generation N. Compare against
-        // their common commit to identify local generations on either path.
+        // A warning about lost changes must not prevent a forced reset.
         let discarded = if force && matches!(branch_ord, BranchOrd::Diverged | BranchOrd::Ahead) {
-            let git = self.floxmeta_branch.git();
-            let shared = git
-                .merge_base(project_branch, sync_branch)
-                .map_err(ManagedEnvironmentError::Git)?
-                .map(|rev| Generations::new(git.clone(), rev).metadata())
-                .transpose()
-                .map_err(ManagedEnvironmentError::Generations)?
-                .map(|metadata| metadata.into_inner().generations())
-                .unwrap_or_default();
-            generations
-                .metadata()
-                .map_err(ManagedEnvironmentError::Generations)?
-                .into_inner()
-                .generations()
-                .into_keys()
-                .filter(|id| !shared.contains_key(id))
-                .collect()
+            Some(self.unpublished_generations().unwrap_or_else(|err| {
+                debug!(error = %err, "Could not list unpublished generations");
+                Vec::new()
+            }))
         } else {
-            vec![]
+            None
         };
 
         // update the project branch to the remote branch, using `force` if specified
@@ -3186,7 +3198,7 @@ mod compare_remote_tests {
 
         // B pulls and syncs
         assert_eq!(env_b.pull(&flox, false).unwrap(), PullResult::Updated {
-            discarded: vec![]
+            discarded: None
         });
         assert_eq!(env_b.compare_remote().unwrap(), BranchOrd::Equal);
     }
@@ -3201,7 +3213,7 @@ mod compare_remote_tests {
         assert_eq!(env.pull(&flox, false).unwrap(), PullResult::UpToDate);
         assert_eq!(env.compare_remote().unwrap(), BranchOrd::Ahead);
         assert_eq!(env.pull(&flox, true).unwrap(), PullResult::Updated {
-            discarded: vec![GenerationId::from(2), GenerationId::from(3)],
+            discarded: Some(vec![GenerationId::from(2), GenerationId::from(3)]),
         });
         assert_eq!(env.compare_remote().unwrap(), BranchOrd::Equal);
         assert_eq!(
@@ -3234,7 +3246,7 @@ mod compare_remote_tests {
 
         // Force pull succeeds
         assert_eq!(env_b.pull(&flox, true).unwrap(), PullResult::Updated {
-            discarded: vec![GenerationId::from(2)]
+            discarded: Some(vec![GenerationId::from(2)])
         });
         assert_eq!(env_b.compare_remote().unwrap(), BranchOrd::Equal);
     }

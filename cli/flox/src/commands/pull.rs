@@ -39,14 +39,19 @@ use crate::utils::events::env_detail_from_concrete;
 use crate::utils::{local_environment_id, message};
 use crate::{environment_subcommand_metric, subcommand_metric};
 
-fn report_discarded(discarded: &[GenerationId]) {
-    if !discarded.is_empty() {
-        let ids = discarded
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
-        message::warning(format!("Discarded local generations {ids}."));
+fn report_discarded(discarded: Option<&[GenerationId]>) {
+    match discarded {
+        None => {},
+        Some([]) => message::warning("Discarded unpublished local changes."),
+        Some([id]) => message::warning(format!("Discarded local generation {id}.")),
+        Some(ids) => {
+            let ids = ids
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            message::warning(format!("Discarded local generations {ids}."));
+        },
     }
 }
 
@@ -255,7 +260,7 @@ impl Pull {
 
         match state {
             PullResult::Updated { discarded } => {
-                report_discarded(&discarded);
+                report_discarded(discarded.as_deref());
                 message::updated(formatdoc! {"
                     Pulled {env_ref} from {floxhub_host}{suffix}
 
@@ -293,7 +298,7 @@ impl Pull {
 
         match pull_result {
             PullResult::Updated { discarded } => {
-                report_discarded(&discarded);
+                report_discarded(discarded.as_deref());
                 // Note: RemoteEnvironment::pull() already updates the out links via update_out_link()
 
                 message::updated(formatdoc! {"
