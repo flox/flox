@@ -118,7 +118,7 @@ impl ConfigArgs {
     pub async fn handle(&self, config: Config, flox: Flox) -> Result<()> {
         subcommand_metric!("config");
         match self {
-            ConfigArgs::List => println!("{}", config.get_verbatim(&[])?),
+            ConfigArgs::List => println!("{}", redact_token(config).get_verbatim(&[])?),
             ConfigArgs::Reset => {
                 match fs::remove_file(&flox.config_dir.join(FLOX_CONFIG_FILE)).await {
                     Err(err) if err.kind() != io::ErrorKind::NotFound => {
@@ -128,24 +128,12 @@ impl ConfigArgs {
                 }
             },
             ConfigArgs::Set(ConfigSet { key, value, .. }) => {
-                let parsed_value = match Value::from_str(value) {
-                    Ok(parsed) => {
-                        debug!(supplied = value, ?parsed, "parsed config value");
-                        parsed
-                    },
-                    Err(error) => {
-                        debug!(
-                            supplied = value,
-                            ?error,
-                            "failed to parse as JSON value, treating as unquoted string"
-                        );
-                        Value::String(value.clone())
-                    },
-                };
+                let query = parse_toml_key(key).context("Could not parse key")?;
+                let parsed_value = parse_config_value(&query, value);
 
                 let enables_metrics =
                     key == "disable_metrics" && parsed_value == Value::Bool(false);
-                update_config(&flox.config_dir, key, Some(parsed_value))?;
+                update_config_with_query(&flox.config_dir, &query, Some(parsed_value))?;
 
                 if enables_metrics && do_not_track_from_env() {
                     message::info(indoc! {"
@@ -160,6 +148,57 @@ impl ConfigArgs {
             },
         }
         Ok(())
+    }
+}
+
+const REDACTED_VALUE: &str = "<redacted>";
+
+/// Replace a configured FloxHub token with a placeholder.
+///
+/// The listing ends up in terminal scrollback, screen shares and CI logs. The
+/// token is a credential, so show only that one is set; an empty string is
+/// kept as `""` because `FLOX_FLOXHUB_TOKEN=""` masks saved credentials
+/// rather than holding one.
+fn redact_token(mut config: Config) -> Config {
+    if config
+        .flox
+        .floxhub_token
+        .as_deref()
+        .is_some_and(|token| !token.is_empty())
+    {
+        config.flox.floxhub_token = Some(REDACTED_VALUE.to_string());
+    }
+    config
+}
+
+/// Parse a `--set` value as JSON when possible, falling back to a plain string,
+/// while keeping secret values out of debug logs.
+fn parse_config_value(query: &[Key], value: &str) -> Value {
+    let secret = matches!(query, [segment] if segment.get() == "floxhub_token");
+    match Value::from_str(value) {
+        Ok(parsed) => {
+            if secret {
+                debug!(supplied = REDACTED_VALUE, "parsed config value");
+            } else {
+                debug!(supplied = value, ?parsed, "parsed config value");
+            }
+            parsed
+        },
+        Err(error) => {
+            if secret {
+                debug!(
+                    supplied = REDACTED_VALUE,
+                    "failed to parse as JSON value, treating as unquoted string"
+                );
+            } else {
+                debug!(
+                    supplied = value,
+                    ?error,
+                    "failed to parse as JSON value, treating as unquoted string"
+                );
+            }
+            Value::String(value.to_string())
+        },
     }
 }
 
@@ -262,9 +301,146 @@ fn parse_toml_key(key: &str) -> Result<Vec<Key>, TomlError> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+    use std::num::NonZeroU8;
+    use std::path::PathBuf;
+
+    use flox_config::{EnvironmentTrust, InstallerChannel};
+    use flox_rust_sdk::flox::test_helpers::flox_instance;
+    use flox_rust_sdk::utils::logging::test_helpers::CollectingWriter;
     use pretty_assertions::assert_eq;
 
     use super::*;
+
+    fn sample_config() -> Config {
+        let mut config = Config::default();
+        config.flox.disable_metrics = true;
+        config.flox.cache_dir = PathBuf::from("/tmp/cache");
+        config.flox.data_dir = PathBuf::from("/tmp/data");
+        config.flox.state_dir = PathBuf::from("/tmp/state");
+        config.flox.config_dir = PathBuf::from("/tmp/config");
+        config.flox.floxhub_url = Some("https://hub.example.com".parse().unwrap());
+        config.flox.search_limit = Some(NonZeroU8::new(25).unwrap());
+        config.flox.installer_channel = Some(InstallerChannel::Stable);
+        config.flox.trusted_environments =
+            HashMap::from([("owner/env".parse().unwrap(), EnvironmentTrust::Trust)]);
+        config
+    }
+
+    #[test]
+    fn config_listing_redacts_token_and_keeps_other_keys() {
+        let mut config = sample_config();
+        config.flox.floxhub_token = Some("dummy-floxhub-token".to_string());
+
+        let mut expected = sample_config();
+        expected.flox.floxhub_token = Some("<redacted>".to_string());
+
+        let rendered = redact_token(config).get_verbatim(&[]).unwrap();
+
+        assert_eq!(rendered, expected.get_verbatim(&[]).unwrap());
+        assert!(!rendered.contains("dummy-floxhub-token"));
+        assert!(rendered.contains("floxhub_token = \"<redacted>\""));
+    }
+
+    #[test]
+    fn config_listing_omits_unset_token() {
+        let config = sample_config();
+        let expected = sample_config();
+
+        let rendered = redact_token(config).get_verbatim(&[]).unwrap();
+
+        assert_eq!(rendered, expected.get_verbatim(&[]).unwrap());
+        assert!(
+            !rendered
+                .lines()
+                .any(|line| line.starts_with("floxhub_token ="))
+        );
+    }
+
+    #[test]
+    fn config_listing_keeps_empty_token_empty() {
+        let mut config = sample_config();
+        config.flox.floxhub_token = Some(String::new());
+
+        let mut expected = sample_config();
+        expected.flox.floxhub_token = Some(String::new());
+
+        let rendered = redact_token(config).get_verbatim(&[]).unwrap();
+
+        assert_eq!(rendered, expected.get_verbatim(&[]).unwrap());
+        assert!(!rendered.contains("<redacted>"));
+    }
+
+    #[tokio::test]
+    async fn config_set_persists_token_and_redacts_debug_logs() {
+        let (flox_non_token, _dir_non_token) = flox_instance();
+        let dir_non_token = flox_non_token.config_dir.clone();
+        let (flox_plain, _dir_plain) = flox_instance();
+        let dir_plain = flox_plain.config_dir.clone();
+        let (flox_json, _dir_json) = flox_instance();
+        let dir_json = flox_json.config_dir.clone();
+
+        let writer = CollectingWriter::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(writer.clone())
+            .with_ansi(false)
+            .compact()
+            .without_time()
+            .with_level(false)
+            .with_target(false)
+            .finish();
+
+        {
+            let _guard = tracing::subscriber::set_default(subscriber);
+
+            ConfigArgs::Set(ConfigSet {
+                set: (),
+                key: "disable_metrics".to_string(),
+                value: "true".to_string(),
+            })
+            .handle(Config::default(), flox_non_token)
+            .await
+            .unwrap();
+
+            ConfigArgs::Set(ConfigSet {
+                set: (),
+                key: "floxhub_token".to_string(),
+                value: "dummy-floxhub-token".to_string(),
+            })
+            .handle(Config::default(), flox_plain)
+            .await
+            .unwrap();
+
+            ConfigArgs::Set(ConfigSet {
+                set: (),
+                key: "'floxhub_token'".to_string(),
+                value: "\"dummy-json-token\"".to_string(),
+            })
+            .handle(Config::default(), flox_json)
+            .await
+            .unwrap();
+        }
+
+        assert_eq!(
+            std::fs::read_to_string(dir_non_token.join(FLOX_CONFIG_FILE)).unwrap(),
+            "disable_metrics = true\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir_plain.join(FLOX_CONFIG_FILE)).unwrap(),
+            "floxhub_token = \"dummy-floxhub-token\"\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir_json.join(FLOX_CONFIG_FILE)).unwrap(),
+            "floxhub_token = \"dummy-json-token\"\n"
+        );
+
+        let logs = writer.to_string();
+        assert!(!logs.contains("dummy-floxhub-token"));
+        assert!(!logs.contains("dummy-json-token"));
+        assert!(logs.contains("<redacted>"));
+        assert!(logs.contains("supplied=\"true\""));
+    }
 
     #[test]
     fn parse_toml_key_no_quoting_needed() {
