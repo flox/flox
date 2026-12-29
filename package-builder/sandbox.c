@@ -261,32 +261,48 @@ bool sandbox_check_argv0() { return false; }
 // be more than enough for most cases.
 #define FLOX_SANDBOX_ALLOW_DIRS_MAXLEN PATH_MAX
 
-// The allow-list of directory prefixes, parsed once from
+// The pre-resolved allow-list of directory prefixes, built once from
 // FLOX_SANDBOX_ALLOW_DIRS plus a handful of built-in and environment-derived
-// entries. After allow_dirs_once has fired, this array is read-only and can be
-// scanned from any number of threads without locking.
-//
-// NOTE: the entries point either into allow_dirs_buf (the tokenized copy of
-// the env var) or directly at strings owned by the environment
-// (getenv()/string literals). We never free or mutate them after init.
+// entries. Resolving realpath() during allow_dirs_init() avoids repeating
+// realpath() on every allow-dir for every intercepted file syscall. After
+// allow_dirs_once has fired, this array is read-only and can be scanned from
+// any number of threads without locking.
+typedef struct {
+  char path[PATH_MAX];
+  size_t len;
+} allow_dir_entry_t;
+
 static pthread_once_t allow_dirs_once = PTHREAD_ONCE_INIT;
 static int allow_dirs_count = 0;
 static char allow_dirs_buf[FLOX_SANDBOX_ALLOW_DIRS_MAXLEN];
-// Entries are read-only after init (string literals, getenv() results, or
-// tokens inside allow_dirs_buf), so the array holds `const char *`.
-static const char *allow_dirs[FLOX_SANDBOX_ALLOW_DIRS_MAXENTRIES];
+static allow_dir_entry_t allow_dirs[FLOX_SANDBOX_ALLOW_DIRS_MAXENTRIES];
 
-// Append one entry to allow_dirs[], guarding against overflow. Only called
-// from allow_dirs_init (i.e. under allow_dirs_once), so the increment is safe.
+// Append one entry to allow_dirs[], resolving its realpath once and guarding
+// against nonexistent paths, duplicates, and overflow. Only called from
+// allow_dirs_init (i.e. under allow_dirs_once), so the increment is safe.
 static void allow_dirs_push(const char *dir) {
-  if (dir == NULL)
+  if (dir == NULL || dir[0] == '\0')
     return;
+  char resolved[PATH_MAX];
+  if (realpath(dir, resolved) == NULL) {
+    debug("check_allowed_basenames(): skipping path '%s', does not exist", dir);
+    return;
+  }
+  for (int i = 0; i < allow_dirs_count; i++) {
+    if (strcmp(allow_dirs[i].path, resolved) == 0)
+      return;
+  }
   if (allow_dirs_count >= FLOX_SANDBOX_ALLOW_DIRS_MAXENTRIES) {
     _error("check_allowed_basenames() too many allow dirs, ignoring '%s'", dir);
     fflush(stderr);
     return;
   }
-  allow_dirs[allow_dirs_count++] = dir;
+  snprintf(allow_dirs[allow_dirs_count].path,
+           sizeof(allow_dirs[allow_dirs_count].path), "%s", resolved);
+  allow_dirs[allow_dirs_count].len = strlen(resolved);
+  debug("check_allowed_basenames() allow_dirs[%d] = %s", allow_dirs_count,
+        allow_dirs[allow_dirs_count].path);
+  allow_dirs_count++;
 }
 
 // One-time initializer for allow_dirs[], invoked via pthread_once() from
@@ -296,7 +312,7 @@ static void allow_dirs_push(const char *dir) {
 // immutable array.
 static void allow_dirs_init(void) {
   // Copy FLOX_SANDBOX_ALLOW_DIRS into a writable buffer and tokenize it on
-  // spaces, recording a pointer to each entry.
+  // spaces, resolving and recording each entry.
   const char *allow_dirs_env = getenv("FLOX_SANDBOX_ALLOW_DIRS");
   if (allow_dirs_env != NULL) {
     // Warn and truncate if the value would not fit in allow_dirs_buf. Measure
@@ -316,8 +332,6 @@ static void allow_dirs_init(void) {
     char *saveptr = NULL; // strtok_r() context
     char *allow_dir = strtok_r(allow_dirs_buf, " ", &saveptr);
     while (allow_dir != NULL) {
-      debug("check_allowed_basenames() allow_dirs[%d] = %s", allow_dirs_count,
-            allow_dir);
       allow_dirs_push(allow_dir);
       allow_dir = strtok_r(NULL, " ", &saveptr);
     }
@@ -341,7 +355,8 @@ static void allow_dirs_init(void) {
 }
 
 bool check_allowed_basenames(const char *pathname) {
-  // Build the allow-list exactly once, even under concurrent first calls.
+  // Build and pre-resolve the allow-list exactly once, even under concurrent
+  // first calls.
   pthread_once(&allow_dirs_once, allow_dirs_init);
 
   // Thread id is used only for debug tracing. Capture it as an unsigned 64-bit
@@ -350,32 +365,27 @@ bool check_allowed_basenames(const char *pathname) {
   // was only added in glibc 2.30, so calling it would bind gettid@GLIBC_2.30
   // and raise the library's minimum glibc above the 2.17/2.2.5 target. macOS
   // uses pthread_threadid_np(), which yields a uint64_t.
+  unsigned long long tid = 0;
+  if (debug_sandbox) {
 #ifdef linux
-  unsigned long long tid = (unsigned long long)syscall(SYS_gettid);
+    tid = (unsigned long long)syscall(SYS_gettid);
 #else // Darwin
-  uint64_t tid_raw = 0;
-  pthread_threadid_np(NULL, &tid_raw);
-  unsigned long long tid = (unsigned long long)tid_raw;
+    uint64_t tid_raw = 0;
+    pthread_threadid_np(NULL, &tid_raw);
+    tid = (unsigned long long)tid_raw;
 #endif
+  }
 
-  // Scan the (now immutable) allow-list. The comparison buffer is local, so
-  // concurrent scans do not interfere.
-  char allow_dir_real_path[PATH_MAX];
+  // Scan the (now immutable) pre-resolved allow-list.
   for (int i = 0; i < allow_dirs_count; i++) {
-    // We were passed a realpath, so resolve each allow dir to a realpath too
-    // before comparing. Allow dirs that do not exist are simply skipped.
-    if (realpath(allow_dirs[i], allow_dir_real_path) == NULL) {
-      debug("check_allowed_basenames(): skipping path '%s', does not exist",
-            allow_dirs[i]);
-      continue;
-    }
+    const char *allow_dir_real_path = allow_dirs[i].path;
+    size_t allow_len = allow_dirs[i].len;
     debug("check_allowed_basenames('%s'): tid=%llu, i=%d, comparing to '%s'",
           pathname, tid, i, allow_dir_real_path);
     // A prefix match alone is not enough: it would allow sibling paths that
     // merely share a textual prefix (e.g. an allowed "/tmp" would also match
     // "/tmpfoo"). Require the match to end on a path-component boundary, i.e.
     // pathname continues with '/' (a child) or '\0' (the dir itself).
-    size_t allow_len = strlen(allow_dir_real_path);
     if (strncmp(pathname, allow_dir_real_path, allow_len) == 0 &&
         (pathname[allow_len] == '/' || pathname[allow_len] == '\0')) {
       debug("%s is an allowed basename", pathname);
@@ -723,6 +733,82 @@ bool sandbox_check_path(const char *pathname) {
   exit(1);
 }
 
+// Fail closed under enforce/pure when a *at(dirfd, pathname) path cannot be
+// resolved or exceeds PATH_MAX, so malformed or unresolvable dirfds never
+// silently bypass the sandbox.
+static bool handle_at_resolve_failure(int dirfd, const char *pathname,
+                                      const char *reason) {
+  if (sandbox_level <= 1) {
+    warn("cannot resolve dirfd %d for '%s' (%s); allowing in warn mode", dirfd,
+         pathname, reason);
+    return true;
+  }
+  _error("cannot resolve dirfd %d for '%s' (%s)", dirfd, pathname, reason);
+  fflush(stderr);
+  return false;
+}
+
+// Check a *at(dirfd, pathname) access. Relative paths with a non-AT_FDCWD
+// directory descriptor must be resolved against dirfd's path rather than the
+// process cwd; otherwise a cwd inside an allowed directory (like $FLOX_SRC_DIR)
+// makes sandbox_check_path() inspect the wrong file and bypass enforcement.
+static bool sandbox_check_at_path(int dirfd, const char *pathname) {
+  ensure_init();
+  if (sandbox_level == 0)
+    return true;
+  if (pathname == NULL || pathname[0] == '/' || dirfd == AT_FDCWD)
+    return sandbox_check_path(pathname);
+
+  if (dirfd < 0)
+    return handle_at_resolve_failure(dirfd, pathname, "invalid dirfd");
+
+  char dir_path[PATH_MAX];
+  size_t dir_len = 0;
+
+#ifdef linux
+  if (orig_readlink == NULL)
+    return handle_at_resolve_failure(dirfd, pathname,
+                                     "readlink symbol unavailable");
+  char proc_fd[64];
+  int proc_n = snprintf(proc_fd, sizeof(proc_fd), "/proc/self/fd/%d", dirfd);
+  if (proc_n < 0 || (size_t)proc_n >= sizeof(proc_fd))
+    return handle_at_resolve_failure(dirfd, pathname, "dirfd path too long");
+  ssize_t dir_len_s = orig_readlink(proc_fd, dir_path, sizeof(dir_path) - 1);
+  if (dir_len_s <= 0 || (size_t)dir_len_s >= sizeof(dir_path) - 1)
+    return handle_at_resolve_failure(dirfd, pathname,
+                                     "cannot resolve /proc/self/fd");
+  dir_len = (size_t)dir_len_s;
+  dir_path[dir_len] = '\0';
+#else // Darwin
+  if (fcntl(dirfd, F_GETPATH, dir_path) != 0)
+    return handle_at_resolve_failure(dirfd, pathname,
+                                     "fcntl(F_GETPATH) failed");
+  dir_path[sizeof(dir_path) - 1] = '\0';
+  dir_len = strlen(dir_path);
+  if (dir_len == 0)
+    return handle_at_resolve_failure(dirfd, pathname, "empty dirfd path");
+#endif
+
+  if (dir_path[0] != '/')
+    return handle_at_resolve_failure(dirfd, pathname,
+                                     "dirfd is not a filesystem path");
+
+  char joined[PATH_MAX];
+  int joined_n;
+  if (pathname[0] == '\0') {
+    joined_n = snprintf(joined, sizeof(joined), "%s", dir_path);
+  } else if (dir_path[dir_len - 1] == '/') {
+    joined_n = snprintf(joined, sizeof(joined), "%s%s", dir_path, pathname);
+  } else {
+    joined_n = snprintf(joined, sizeof(joined), "%s/%s", dir_path, pathname);
+  }
+  if (joined_n < 0 || (size_t)joined_n >= sizeof(joined))
+    return handle_at_resolve_failure(dirfd, pathname,
+                                     "resolved path exceeds PATH_MAX");
+
+  return sandbox_check_path(joined);
+}
+
 #ifdef linux
 
 // Interceptor for open
@@ -771,7 +857,7 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
     return orig_openat(dirfd, pathname, flags, mode);
   in_sandbox = 1;
   in_dir_probe = (flags & O_DIRECTORY) ? 1 : 0;
-  bool allowed = sandbox_check_path(pathname);
+  bool allowed = sandbox_check_at_path(dirfd, pathname);
   in_dir_probe = 0;
   in_sandbox = 0;
   if (allowed)
@@ -826,7 +912,7 @@ ssize_t readlinkat(int dirfd, const char *pathname, char *buf, size_t bufsiz) {
     return orig_readlinkat(dirfd, pathname, buf, bufsiz);
   in_sandbox = 1;
   in_readlink = 1;
-  bool allowed = sandbox_check_path(pathname);
+  bool allowed = sandbox_check_at_path(dirfd, pathname);
   in_readlink = 0;
   in_sandbox = 0;
   if (allowed)
@@ -881,7 +967,7 @@ ssize_t __readlinkat_chk(int dirfd, const char *pathname, char *buf,
     return orig_readlinkat_chk(dirfd, pathname, buf, bufsiz, buflen);
   in_sandbox = 1;
   in_readlink = 1;
-  bool allowed = sandbox_check_path(pathname);
+  bool allowed = sandbox_check_at_path(dirfd, pathname);
   in_readlink = 0;
   in_sandbox = 0;
   if (allowed)
@@ -940,7 +1026,7 @@ int my_openat(int dirfd, const char *pathname, int flags, ...) {
     return openat(dirfd, pathname, flags, mode);
   in_sandbox = 1;
   in_dir_probe = (flags & O_DIRECTORY) ? 1 : 0;
-  bool allowed = sandbox_check_path(pathname);
+  bool allowed = sandbox_check_at_path(dirfd, pathname);
   in_dir_probe = 0;
   in_sandbox = 0;
   if (allowed)
@@ -973,7 +1059,7 @@ ssize_t my_readlinkat(int dirfd, const char *pathname, char *buf,
     return readlinkat(dirfd, pathname, buf, bufsiz);
   in_sandbox = 1;
   in_readlink = 1;
-  bool allowed = sandbox_check_path(pathname);
+  bool allowed = sandbox_check_at_path(dirfd, pathname);
   in_readlink = 0;
   in_sandbox = 0;
   if (allowed)
