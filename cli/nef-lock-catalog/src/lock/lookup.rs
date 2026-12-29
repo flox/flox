@@ -46,6 +46,14 @@ pub enum LockError {
         missing: BTreeMap<CatalogRef, Option<String>>,
     },
 
+    /// A scanned catalog reference could not be encoded for the catalog lookup
+    /// request (e.g. its wire key exceeds the 1024-character API limit).
+    #[error("Catalog reference '{reference}' is invalid for lookup: {reason}.")]
+    InvalidReference {
+        reference: CatalogRef,
+        reason: String,
+    },
+
     /// The catalog lookup request itself failed.
     #[error(transparent)]
     Client(#[from] FloxhubClientError),
@@ -78,7 +86,7 @@ pub async fn lock_references(
     client: &impl CatalogClientTrait,
     references: BTreeSet<CatalogRef>,
 ) -> Result<BuildLock, LockError> {
-    let request = build_request(&references);
+    let request = build_request(&references)?;
     // The exact JSON POSTed to `/build-inputs/lookup`, for `--verbose`. Guarded
     // so the request is only serialized when the level is enabled.
     if tracing::enabled!(tracing::Level::DEBUG) {
@@ -99,13 +107,16 @@ pub async fn lock_references(
 /// `reference_point` is defaulted to `None` for now. The endpoint is
 /// system-independent: the response carries source revs + DAG edges, which
 /// carry no system, so the request has no system field.
-fn build_request(references: &BTreeSet<CatalogRef>) -> BuildInputsLookupRequest {
+fn build_request(references: &BTreeSet<CatalogRef>) -> Result<BuildInputsLookupRequest, LockError> {
     let group = LookupGroup {
         key: LOOKUP_GROUP_KEY.to_string(),
-        references: references.iter().map(wire_reference).collect(),
+        references: references
+            .iter()
+            .map(wire_reference)
+            .collect::<Result<Vec<_>, _>>()?,
     };
 
-    BuildInputsLookupRequest {
+    Ok(BuildInputsLookupRequest {
         groups: vec![group],
         reference_point: None,
         // Catalog-input resolution is independent of the nixpkgs base-catalog
@@ -113,7 +124,7 @@ fn build_request(references: &BTreeSet<CatalogRef>) -> BuildInputsLookupRequest 
         // marks it deprecated, but older servers still read it, so send the
         // default stability until the field is dropped from the spec.
         stability: Some(DEFAULT_STABILITY.to_owned()),
-    }
+    })
 }
 
 /// Render a scanned reference for the wire.
@@ -122,16 +133,21 @@ fn build_request(references: &BTreeSet<CatalogRef>) -> BuildInputsLookupRequest 
 /// (`catalogs.<catalog>.<package>`), but the catalog server's reference
 /// namespace is catalog-relative (`<catalog>.<package>`). Drop the leading root
 /// segment so the request matches what the server expects.
-fn wire_reference(reference: &CatalogRef) -> ReferencesItem {
+fn wire_reference(reference: &CatalogRef) -> Result<ReferencesItem, LockError> {
     // An attribute Nix would not read bare goes out quoted, which the dotted
     // wire format needs to stay unambiguous — it cannot express a name
     // containing a `.` any other way.
     //
-    // Catalog paths are well below the 1024-char wire limit.
+    // ReferencesItem rejects wire keys exceeding the API's 1024-char limit.
     reference
         .wire_key()
         .parse()
-        .expect("catalog reference exceeded 1024 chars")
+        .map_err(
+            |err: <ReferencesItem as std::str::FromStr>::Err| LockError::InvalidReference {
+                reference: reference.clone(),
+                reason: err.to_string(),
+            },
+        )
 }
 
 /// Map a lookup response into a [BuildLock], or fail with the unresolvable
@@ -202,7 +218,7 @@ mod tests {
             CatalogRef::new_unchecked("catalogs.myorg.world"),
         ]);
 
-        let wire = build_request(&references);
+        let wire = build_request(&references).unwrap();
 
         // All references collapse into a single wire group, and the leading
         // `catalogs` root segment is dropped — the server's reference namespace
@@ -423,5 +439,46 @@ mod tests {
                 "advisory {advisory}"
             );
         }
+    }
+
+    #[test]
+    fn wire_reference_accepts_1024_chars_and_rejects_1025_chars() {
+        let prefix = "myorg.";
+        let max_pkg = "a".repeat(1024 - prefix.len());
+        let at_limit = CatalogRef::new_unchecked(&format!("catalogs.{prefix}{max_pkg}"));
+        assert_eq!(at_limit.wire_key().len(), 1024);
+        let item = wire_reference(&at_limit).expect("1024-char wire key should succeed");
+        assert_eq!(item.as_str(), at_limit.wire_key());
+
+        let over_limit = CatalogRef::new_unchecked(&format!("catalogs.{prefix}{max_pkg}b"));
+        assert_eq!(over_limit.wire_key().len(), 1025);
+        let err = build_request(&BTreeSet::from([at_limit, over_limit.clone()]))
+            .expect_err("1025-char wire key should fail cleanly");
+        assert!(
+            matches!(
+                err,
+                LockError::InvalidReference { ref reference, ref reason }
+                    if reference == &over_limit && reason.contains("1024")
+            ),
+            "unexpected error: {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn lock_references_rejects_overlong_reference_without_network() {
+        let over_limit = CatalogRef::new_unchecked(&format!("catalogs.myorg.{}", "a".repeat(1020)));
+        assert!(over_limit.wire_key().len() > 1024);
+
+        let client = floxhub_client::client::test_helpers::new_noop();
+        let err = lock_references(&client, BTreeSet::from([over_limit.clone()]))
+            .await
+            .expect_err("overlong reference should fail before calling catalog");
+        assert!(
+            matches!(
+                err,
+                LockError::InvalidReference { ref reference, .. } if reference == &over_limit
+            ),
+            "unexpected error: {err:?}"
+        );
     }
 }
