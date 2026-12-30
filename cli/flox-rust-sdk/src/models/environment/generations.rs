@@ -800,6 +800,7 @@ impl AllGenerationsMetadata {
             kind,
             previous_generation: current_generation,
             current_generation: next_generation,
+            switch: None,
         };
 
         // update self
@@ -852,6 +853,7 @@ impl AllGenerationsMetadata {
             previous_generation: Some(previous_generation),
             current_generation: next_generation,
             kind: HistoryKind::SwitchGeneration,
+            switch: None,
         };
 
         // add action to history
@@ -888,11 +890,15 @@ impl AllGenerationsMetadata {
         &self.history
     }
 
-    /// Get the current live generation id
+    /// Get the current live generation id.
+    ///
+    /// This is the target of the latest entry that makes its generation live,
+    /// so creations recorded with `switch: false` do not count.
     pub fn current_gen(&self) -> Option<GenerationId> {
         self.history
             .iter()
-            .next_back()
+            .rev()
+            .find(|spec| spec.makes_generation_live())
             .map(|spec| spec.current_generation)
     }
 
@@ -922,12 +928,14 @@ impl AllGenerationsMetadata {
                     new.last_live = None;
                 },
                 _ => {
-                    // Adding a generation performs an implicit switch.
+                    // Adding a generation performs an implicit switch,
+                    // unless the entry opts out with `switch: false`.
                     // Hence, record that the previous generation was only live
                     // until the creation of the new generation.
-                    if let Some(prev) = spec
-                        .previous_generation
-                        .and_then(|generation| map.get_mut(&generation))
+                    if spec.makes_generation_live()
+                        && let Some(prev) = spec
+                            .previous_generation
+                            .and_then(|generation| map.get_mut(&generation))
                     {
                         prev.last_live = Some(spec.timestamp);
                     }
@@ -1138,9 +1146,21 @@ pub struct HistorySpec {
     /// Previous generation before a new generation was created,
     /// or the generation live before a generation switch.
     pub previous_generation: Option<GenerationId>,
+
+    /// Only meaningful on generation creating entries.
+    /// `Some(false)` records the created generation without making it live;
+    /// `None` and `Some(true)` make it live.
+    /// Entries are never written with this field by this CLI.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switch: Option<bool>,
 }
 
 impl HistorySpec {
+    /// Whether `current_generation` becomes the live generation through this entry.
+    fn makes_generation_live(&self) -> bool {
+        matches!(self.kind, HistoryKind::SwitchGeneration) || self.switch != Some(false)
+    }
+
     /// A short summary of the change.
     /// Summaries generally try to capture the _intent_ of the change
     /// rather than giving an exhaustive account about the complete change.
@@ -1611,6 +1631,116 @@ mod tests {
             )
         }
 
+        /// Build metadata from raw history entries, as another writer
+        /// (e.g. FloxHub) would have stored them.
+        fn metadata_from_entries(entries: Vec<Value>) -> AllGenerationsMetadata {
+            let total = entries
+                .iter()
+                .filter(|e| e["kind"] != "switch_generation")
+                .count();
+            let value = json!({
+                "version": 2,
+                "total_generations": total,
+                "history": entries,
+            });
+            serde_json::from_value(value).unwrap()
+        }
+
+        fn entry(kind: &str, current: usize, previous: Option<usize>, ts: i64) -> Value {
+            let mut value = make_value(&json!({
+                "kind": kind,
+                "current_generation": current.to_string(),
+                "timestamp": ts,
+            }));
+            let object = value.as_object_mut().unwrap();
+            match previous {
+                Some(previous) => {
+                    object.insert("previous_generation".into(), json!(previous.to_string()))
+                },
+                None => object.remove("previous_generation"),
+            };
+            value
+        }
+
+        fn deferred(current: usize, previous: usize, ts: i64) -> Value {
+            let mut value = entry("edit", current, Some(previous), ts);
+            value["switch"] = json!(false);
+            value
+        }
+
+        /// 10 is live; 11, 12 and 13 are created with `switch: false`.
+        fn deferred_history() -> Vec<Value> {
+            let mut entries = vec![entry("initialize", 1, None, 100)];
+            for generation in 2..=10 {
+                entries.push(entry(
+                    "edit",
+                    generation,
+                    Some(generation - 1),
+                    100 + generation as i64,
+                ));
+            }
+            entries.extend([
+                deferred(11, 10, 200),
+                deferred(12, 10, 201),
+                deferred(13, 10, 202),
+            ]);
+            entries
+        }
+
+        /// Creations with `switch: false` leave the live generation alone
+        /// while the history keeps every creation.
+        #[test]
+        fn deferred_creations_do_not_change_current_generation() {
+            let metadata = metadata_from_entries(deferred_history());
+            assert_eq!(metadata.current_gen(), Some(GenerationId(10)));
+            assert_eq!(metadata.history().len(), 13);
+            let generations = metadata.generations();
+            assert_eq!(
+                generations.keys().map(|id| **id).collect::<Vec<_>>(),
+                (1..=13).collect::<Vec<_>>()
+            );
+            // 10 is still live, and the deferred generations never were.
+            assert_eq!(generations[&GenerationId(10)].last_live, None);
+        }
+
+        /// A switch from 10 directly to 13 makes 13 live, and 10 stops being live.
+        #[test]
+        fn switch_after_deferred_creations_makes_target_current() {
+            let mut entries = deferred_history();
+            entries.push(entry("switch_generation", 13, Some(10), 300));
+            let metadata = metadata_from_entries(entries);
+            assert_eq!(metadata.current_gen(), Some(GenerationId(13)));
+            let generations = metadata.generations();
+            assert_eq!(generations[&GenerationId(13)].last_live, None);
+            assert!(generations[&GenerationId(10)].last_live.is_some());
+        }
+
+        /// Only a literal `false` defers; `true` and an absent field make the
+        /// created generation live as before.
+        #[test]
+        fn switch_true_or_absent_makes_creation_current() {
+            let mut with_true = entry("edit", 2, Some(1), 101);
+            with_true["switch"] = json!(true);
+            for second in [with_true, entry("edit", 2, Some(1), 101)] {
+                let metadata =
+                    metadata_from_entries(vec![entry("initialize", 1, None, 100), second]);
+                assert_eq!(metadata.current_gen(), Some(GenerationId(2)));
+                assert!(metadata.generations()[&GenerationId(1)].last_live.is_some());
+            }
+        }
+
+        /// The CLI switches relative to the effective live generation,
+        /// so a switch recorded after a deferred creation names 10 as previous.
+        #[test]
+        fn switch_generation_uses_effective_current_as_previous() {
+            let mut metadata = metadata_from_entries(deferred_history());
+            let (_, spec) = metadata
+                .switch_generation(default_switch_generation_options(GenerationId(13)))
+                .unwrap();
+            assert_eq!(spec.previous_generation, Some(GenerationId(10)));
+            assert_eq!(metadata.current_gen(), Some(GenerationId(13)));
+        }
+
         #[test]
         fn history_summaries() {
             let all_targets = [];
@@ -1708,6 +1838,7 @@ mod tests {
                     timestamp: Utc::now(),
                     current_generation: 2.into(),
                     previous_generation: Some(1.into()),
+                    switch: None,
                 };
                 let summary = spec.summary();
                 assert_str_eq!(summary, message)
