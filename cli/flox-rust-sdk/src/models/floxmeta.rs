@@ -214,8 +214,11 @@ impl FloxMeta {
 /// * Disable global and system config
 ///   to avoid user config interfering with flox operations
 /// * Set required user config (name and email)
+/// * Keep generation checkouts from creating symlinks even if the remote
+///   doesn't enforce FloxHub's file restrictions
 fn floxmeta_local_git_options() -> GitCommandOptions {
     let mut options = GitCommandOptions::default();
+    options.add_config_flag("core.symlinks", "false");
 
     // set the user config
     // todo: eventually use the user's name and email once integrated with FloxHub

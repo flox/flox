@@ -738,6 +738,7 @@ pub mod test_helpers {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::os::unix::fs::symlink;
     use std::path::{Path, PathBuf};
     use std::str::FromStr;
 
@@ -748,6 +749,7 @@ mod tests {
     use super::*;
     use crate::flox::Flox;
     use crate::flox::test_helpers::flox_instance;
+    use crate::models::environment::generations::test_helpers::{ARGV, AUTHOR, HOSTNAME};
     use crate::models::environment::{EnvironmentName, EnvironmentOwner};
     use crate::models::floxmeta::{FloxMeta, floxmeta_dir};
     use crate::providers::git::tests::{commit_file, test_git_options};
@@ -806,6 +808,26 @@ mod tests {
         .unwrap();
 
         FloxMeta::open(flox, test_pointer).unwrap()
+    }
+
+    #[test]
+    fn generation_checkout_materializes_symlinks_as_regular_files() {
+        let (mut flox, tempdir) = flox_instance();
+        let (pointer, _, remote) = create_mock_remote(&mut flox);
+        let branch = remote_branch_name(&pointer);
+        remote.checkout(&branch, true).unwrap();
+        symlink("target", remote.path().join("link")).unwrap();
+        remote.add(&[Path::new("link")]).unwrap();
+        remote.commit("Add symlink").unwrap();
+
+        let floxmeta = FloxMeta::clone(&flox, &pointer).unwrap();
+        let mut generations = Generations::new(floxmeta.git, branch);
+        let checkout = generations
+            .writable(&tempdir, AUTHOR, HOSTNAME, &ARGV)
+            .unwrap();
+        let link = checkout.git().path().join("link");
+        assert!(link.symlink_metadata().unwrap().is_file());
+        assert_eq!(fs::read_to_string(link).unwrap(), "target");
     }
 
     /// Test that when ensure_generation_locked has input state of:
