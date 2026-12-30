@@ -14,9 +14,7 @@ use tracing::debug;
 /// Count version changes vs rebuilds in a diff.
 pub(crate) fn count_upgrade_categories(diff: &SingleSystemUpgradeDiff) -> (usize, usize) {
     diff.values().fold((0, 0), |(vc, rb), (before, after)| {
-        let old_version = before.version().unwrap_or("unknown");
-        let new_version = after.version().unwrap_or("unknown");
-        if new_version != old_version {
+        if version_changed(before, after) {
             (vc + 1, rb)
         } else {
             (vc, rb + 1)
@@ -44,52 +42,50 @@ pub(crate) fn format_upgrade_summary(version_changes: usize, rebuilds: usize) ->
     }
 }
 
-/// Render a diff of locked packages before and after an upgrade.
-///
-/// Version changes show: `- pkg: 1.0 (build OLD) -> 2.0 (build NEW)`, each
-/// side without its build when its lock records none.
-/// Rebuilds show: `- pkg: 1.0 (build OLD -> NEW)` when both locks name their
-/// build, otherwise `- pkg: 1.0 (rebuild, rev DATE -> DATE)` with fallback to
-/// rev hash or bare `(rebuild)` when rev info is unavailable.
+/// Render a diff of locked packages, one `- pkg: CHANGE` line per package,
+/// where CHANGE is [change_label].
 pub(crate) fn render_diff(diff: &SingleSystemUpgradeDiff) -> String {
-    render_diff_with(diff, false)
-}
-
-/// Like [render_diff], but a version change to a package locked from an older
-/// revision shows: `- pkg: 2.0 -> 1.0 (older rev, DATE -> DATE)`
-pub(crate) fn render_diff_flagging_older_revisions(diff: &SingleSystemUpgradeDiff) -> String {
-    render_diff_with(diff, true)
-}
-
-fn render_diff_with(diff: &SingleSystemUpgradeDiff, flag_older_revisions: bool) -> String {
-    use itertools::Itertools as _;
     diff.iter()
         .map(|(_, (before, after))| {
-            let install_id = before.install_id();
-            let old_version = before.version().unwrap_or("unknown");
-            let new_version = after.version().unwrap_or("unknown");
-
-            if new_version != old_version {
-                let marker = flag_older_revisions
-                    .then(|| older_revision_detail(before, after))
-                    .flatten()
-                    .map(|detail| format!(" (older rev, {detail})"))
-                    .unwrap_or_default();
-                return format!(
-                    "- {install_id}: {} -> {}{marker}",
-                    version_and_build(before),
-                    version_and_build(after)
-                );
-            }
-            if let Some((old, new)) = build_change(before, after) {
-                return format!("- {install_id}: {old_version} (build {old} -> {new})");
-            }
-            if let Some((old, new)) = source_revision_change(before, after) {
-                return format!("- {install_id}: {old_version} (rebuild, rev {old} -> {new})");
-            }
-            format!("- {install_id}: {old_version} (rebuild)")
+            format!("- {}: {}", before.install_id(), change_label(before, after))
         })
         .join("\n")
+}
+
+/// Whether the package's version differs between the two locks.
+pub(crate) fn version_changed(before: &LockedPackage, after: &LockedPackage) -> bool {
+    before.version() != after.version()
+}
+
+/// How a package changed between two locks:
+///
+/// - `1.0 (build OLD) -> 2.0 (build NEW)` for a version change, each side
+///   without its build when its lock records none, and followed by
+///   `(older rev, DATE -> DATE)` when the new lock's revision is on an
+///   earlier day.
+/// - `1.0 (build OLD -> NEW)` for a new build of the same version.
+/// - `1.0 (rebuild, rev OLD -> NEW)` when the locks record no build, with
+///   revision dates or short hashes.
+/// - `1.0 (rebuild)` when neither tells what changed, as for a flake package.
+pub(crate) fn change_label(before: &LockedPackage, after: &LockedPackage) -> String {
+    let version = before.version().unwrap_or("unknown");
+    if version_changed(before, after) {
+        let marker = older_revision_detail(before, after)
+            .map(|detail| format!(" (older rev, {detail})"))
+            .unwrap_or_default();
+        return format!(
+            "{} -> {}{marker}",
+            version_and_build(before),
+            version_and_build(after)
+        );
+    }
+    if let Some((old, new)) = build_change(before, after) {
+        return format!("{version} (build {old} -> {new})");
+    }
+    if let Some((old, new)) = source_revision_change(before, after) {
+        return format!("{version} (rebuild, rev {old} -> {new})");
+    }
+    format!("{version} (rebuild)")
 }
 
 /// The `OLD -> NEW` revision dates when `after` is locked from a catalog
@@ -466,7 +462,7 @@ fn join_and(items: &[String]) -> String {
 
 /// The package's version followed by its build, as `1.0 (build 42.2.1078696)`,
 /// or the version alone when the lock records no build.
-pub(crate) fn version_and_build(package: &LockedPackage) -> String {
+fn version_and_build(package: &LockedPackage) -> String {
     let version = package.version().unwrap_or("unknown");
     let build = package.as_catalog_package_ref().and_then(|pkg| {
         let coordinate = pkg.build_coordinate.as_ref()?;
@@ -480,7 +476,7 @@ pub(crate) fn version_and_build(package: &LockedPackage) -> String {
 
 /// The labels of the old and new build, when both locks record a coordinate
 /// and the coordinates differ.
-pub(crate) fn build_change<'a>(
+fn build_change<'a>(
     before: &'a LockedPackage,
     after: &'a LockedPackage,
 ) -> Option<(BuildLabel<'a>, BuildLabel<'a>)> {
@@ -505,7 +501,7 @@ pub(crate) fn build_change<'a>(
 ///
 /// Locks written by flox 1.21.1 and earlier don't record a coordinate, so
 /// this is the only build detail they give.
-pub(crate) fn source_revision_change(
+fn source_revision_change(
     before: &LockedPackage,
     after: &LockedPackage,
 ) -> Option<(String, String)> {
@@ -585,7 +581,7 @@ mod tests {
         };
         use flox_manifest::lockfile::{LockedPackage, LockedPackageFlake};
 
-        use super::{SingleSystemUpgradeDiff, render_diff_flagging_older_revisions};
+        use super::{SingleSystemUpgradeDiff, render_diff};
 
         fn catalog(version: &str, derivation: &str, (y, m, d): (i32, u32, u32)) -> LockedPackage {
             let (_, _, mut pkg) = fake_catalog_package_lock("pkg", None);
@@ -607,7 +603,7 @@ mod tests {
         fn rendered(before: LockedPackage, after: LockedPackage) -> String {
             let mut diff = SingleSystemUpgradeDiff::new();
             diff.insert("pkg".to_string(), (before, after));
-            render_diff_flagging_older_revisions(&diff)
+            render_diff(&diff)
         }
 
         #[test]

@@ -29,12 +29,7 @@ use crate::environment_subcommand_metric;
 use crate::utils::events::env_detail_from_concrete;
 use crate::utils::message;
 use crate::utils::tracing::sentry_set_tag;
-use crate::utils::upgrade_output::{
-    build_change,
-    render_diff,
-    source_revision_change,
-    version_and_build,
-};
+use crate::utils::upgrade_output::{change_label, render_diff};
 
 // List packages installed in an environment
 #[derive(Bpaf, Clone)]
@@ -430,22 +425,7 @@ impl List {
 
             let upgrade_line = maybe_diff.and_then(|diff| {
                 diff.get(install_id).map(|(before, after)| {
-                    let old_version = before.version().unwrap_or("unknown");
-                    let new_version = after.version().unwrap_or("unknown");
-                    let change = if new_version != old_version {
-                        format!(
-                            "{} -> {}",
-                            version_and_build(before),
-                            version_and_build(after)
-                        )
-                    } else if let Some((old, new)) = build_change(before, after) {
-                        format!("build {old} -> {new}")
-                    } else if let Some((old, new)) = source_revision_change(before, after) {
-                        format!("rebuild (rev {old} -> {new})")
-                    } else {
-                        "rebuild".to_string()
-                    };
-                    format!("  Upgrade available:    {change}")
+                    format!("  Upgrade available:    {}", change_label(before, after))
                 })
             });
 
@@ -1839,7 +1819,7 @@ mod tests {
                   License:              N/A
                   Unfree:               N/A
                   Broken:               N/A
-                  Upgrade available:    build 42.2.1078696 -> 42.3.1078696
+                  Upgrade available:    2.4.0 (build 42.2.1078696 -> 42.3.1078696)
             "}),
             "catalog package block does not show the build:\n{out}"
         );
