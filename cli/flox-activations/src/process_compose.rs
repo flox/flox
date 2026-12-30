@@ -198,12 +198,13 @@ pub fn start_process_compose_no_services(
         .stdout(Stdio::null())
         .stderr(Stdio::null());
 
+    // Debug formatting the full command would log hook exports and
+    // _FLOX_HOOK_DIFF, both of which can contain secrets.
     info!(
         ?config_file,
         ?socket_path,
         ?log_file,
-        "spawning process-compose without any services: {:?}",
-        command
+        "spawning process-compose without any services"
     );
     command.spawn().context("Failed to spawn process-compose")?;
 
