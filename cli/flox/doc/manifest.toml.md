@@ -325,7 +325,7 @@ and `flake` is described below:
 `flake`
 :   Specifies a Nix flake installable, which Nix refers to as a flake output
     attribute and documents at
-    https://nix.dev/manual/nix/2.17/command-ref/new-cli/nix#flake-output-attribute.
+    https://nix.dev/manual/nix/latest/command-ref/new-cli/nix#flake-output-attribute.
     Flake installables are of the form `flakeref[#attrpath]`, where
     flakeref is a flake reference and attrpath is an optional attribute path.
 
