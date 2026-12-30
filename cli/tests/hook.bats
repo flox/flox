@@ -51,6 +51,14 @@ project2_teardown() {
   unset PROJECT2_DIR
 }
 
+# A sibling project sharing PROJECT2_DIR's environment through a relative link.
+linked_project_setup() {
+  project2_setup
+  export LINKED_DIR="$BATS_TEST_TMPDIR/linked"
+  mkdir -p "$LINKED_DIR/src"
+  ln -s "../${PROJECT2_DIR##*/}/.flox" "$LINKED_DIR/.flox"
+}
+
 # A project nested inside PROJECT2_DIR, for stacked auto-activation.
 # Cleaned up by project2_teardown.
 project3_setup() {
@@ -1068,6 +1076,84 @@ set_auto_activate_pattern() {
   assert_success
   assert_output --partial "var2:unset"
   assert_output --partial "tracked:unset"
+}
+
+# bats test_tags=hook:prompt:symlink
+@test "bash: a symlinked .flox requires consent for the project containing the link" {
+  project_setup
+  linked_project_setup
+  "$FLOX_BIN" activate allow -d "$PROJECT2_DIR"
+
+  export KNOWN_PROMPT="hooktest> "
+  echo 'export PS1="$KNOWN_PROMPT"' >"$HOME/.bashrc"
+  echo 'set enable-bracketed-paste off' >"$HOME/.inputrc"
+  FLOX_SHELL="bash" run -0 expect "$TESTS_DIR/activate/hook-consent.exp" "$PROJECT_DIR" "$LINKED_DIR" "y" 'echo TEST_VAR2="$TEST_VAR2"'
+  assert_output --partial 'TEST_VAR2=auto2'
+
+  # The saved decision is independent of the shared environment's own directory.
+  "$FLOX_BIN" activate deny -d "$PROJECT2_DIR"
+  FLOX_AUTO_ACTIVATE=allowlist run --separate-stderr bash -c '
+    export FLOX_SHELL=$(which bash)
+    eval "$("$FLOX_BIN" activate -d "$PROJECT_DIR")"
+    cd "$1"
+    _flox_hook
+    _flox_hook
+    echo "linked:${TEST_VAR2:-unset}"
+    rm "$1/.flox"
+    cd "$PROJECT2_DIR"
+    _flox_hook
+    echo "target:${TEST_VAR2:-unset}"
+    echo "tracked:${_FLOX_AUTO_ACTIVATED_ENVIRONMENTS:-unset}"
+  ' bash "$LINKED_DIR"
+  assert_success
+  assert_line "linked:auto2"
+  assert_line "target:unset"
+  assert_line "tracked:unset"
+}
+
+# bats test_tags=hook:allow:symlink
+@test "bash: allow and deny apply to the project containing a symlinked .flox" {
+  project_setup
+  linked_project_setup
+  git -C "$LINKED_DIR" init --quiet
+  "$FLOX_BIN" activate allow -d "$LINKED_DIR"
+  FLOX_AUTO_ACTIVATE=allowlist run --separate-stderr bash -c '
+    export FLOX_SHELL=$(which bash)
+    eval "$("$FLOX_BIN" activate -d "$PROJECT_DIR")"
+    cd "$PROJECT2_DIR"
+    _flox_hook
+    echo "target:${TEST_VAR2:-unset}"
+    cd "$1/src"
+    _flox_hook
+    echo "linked:${TEST_VAR2:-unset}"
+    "$FLOX_BIN" activate deny
+    cd "$PROJECT_DIR"
+    _flox_hook
+    cd "$1"
+    _flox_hook
+    echo "denied:${TEST_VAR2:-unset}"
+  ' bash "$LINKED_DIR"
+  assert_success
+  assert_line "target:unset"
+  assert_line "linked:auto2"
+  assert_line "denied:unset"
+}
+
+# bats test_tags=hook:allow:symlink
+@test "bash: a symlinked .flox does not reattach a manually activated environment" {
+  linked_project_setup
+  "$FLOX_BIN" activate allow -d "$LINKED_DIR"
+  run --separate-stderr bash -c '
+    export FLOX_SHELL=$(which bash)
+    eval "$("$FLOX_BIN" activate -d "$PROJECT2_DIR")"
+    initial_diff=$_FLOX_HOOK_DIFF
+    cd "$1"
+    _flox_hook
+    cd ..
+    _flox_hook
+    test "$initial_diff" = "$_FLOX_HOOK_DIFF" && test "$TEST_VAR2" = auto2
+  ' bash "$LINKED_DIR"
+  assert_success
 }
 
 # bats test_tags=hook:prompt:yes

@@ -1146,6 +1146,20 @@ pub(crate) fn copy_dir_recursive(
 /// If not, it checks if the current directory is contained by a git repo,
 /// and if it is, it searches upwards, stopping at the repo toplevel.
 pub fn find_dot_flox(initial_dir: &Path) -> Result<Option<DotFlox>, EnvironmentError> {
+    let Some(project_dir) = find_dot_flox_parent(initial_dir)? else {
+        return Ok(None);
+    };
+    DotFlox::open_in(&project_dir)
+        .map(Some)
+        .map_err(|err| EnvironmentError::InvalidDotFlox {
+            path: project_dir.join(DOT_FLOX),
+            source: Box::new(err),
+        })
+}
+
+/// Find the canonical project directory using the same search as [`find_dot_flox`],
+/// before resolving the project's `.flox` entry.
+pub fn find_dot_flox_parent(initial_dir: &Path) -> Result<Option<PathBuf>, EnvironmentError> {
     let path = CanonicalPath::new(initial_dir).map_err(EnvironmentError::StartDiscoveryDir)?;
 
     let tentative_dot_flox = path.join(DOT_FLOX);
@@ -1155,12 +1169,7 @@ pub fn find_dot_flox(initial_dir: &Path) -> Result<Option<DotFlox>, EnvironmentE
     );
     // Look for an immediate child named `.flox`
     if tentative_dot_flox.exists() {
-        let pointer = DotFlox::open_in(&path).map_err(|err| EnvironmentError::InvalidDotFlox {
-            path: tentative_dot_flox.clone(),
-            source: Box::new(err),
-        })?;
-        debug!(".flox found: path={}", tentative_dot_flox.display());
-        return Ok(Some(pointer));
+        return Ok(Some(path.into_inner()));
     }
 
     // Check if we're in a git repo.
@@ -1185,13 +1194,7 @@ pub fn find_dot_flox(initial_dir: &Path) -> Result<Option<DotFlox>, EnvironmentE
         debug!("looking for .flox: path={}", tentative_dot_flox.display());
 
         if tentative_dot_flox.exists() {
-            let pointer =
-                DotFlox::open_in(ancestor).map_err(|err| EnvironmentError::InvalidDotFlox {
-                    path: ancestor.to_path_buf(),
-                    source: Box::new(err),
-                })?;
-            debug!(".flox found: path={}", tentative_dot_flox.display());
-            return Ok(Some(pointer));
+            return Ok(Some(ancestor.to_path_buf()));
         }
     }
     Ok(None)
@@ -1209,10 +1212,12 @@ pub fn find_dot_flox(initial_dir: &Path) -> Result<Option<DotFlox>, EnvironmentE
 /// rather than failing discovery, so one broken environment can't break every
 /// shell prompt.
 ///
-/// Environments are returned outermost-first (closest to the filesystem root
+/// Consent belongs to the directory containing the `.flox` entry, even if
+/// the entry is a symlink to a shared environment.
+/// Project directories are returned outermost-first (closest to the filesystem root
 /// first), which is the order they should be activated in so that the
 /// innermost environment ends up on top of the activation stack.
-pub fn find_all_dot_flox(initial_dir: &Path) -> Result<Vec<DotFlox>, EnvironmentError> {
+pub fn find_all_dot_flox_parents(initial_dir: &Path) -> Result<Vec<PathBuf>, EnvironmentError> {
     let path = CanonicalPath::new(initial_dir).map_err(EnvironmentError::StartDiscoveryDir)?;
 
     let mut found = Vec::new();
@@ -1222,7 +1227,7 @@ pub fn find_all_dot_flox(initial_dir: &Path) -> Result<Vec<DotFlox>, Environment
             continue;
         }
         match DotFlox::open_in(ancestor) {
-            Ok(dot_flox) => found.push(dot_flox),
+            Ok(_) => found.push(ancestor.to_path_buf()),
             Err(err) => debug!(
                 path = traceable_path(&tentative_dot_flox),
                 %err,
@@ -1809,16 +1814,9 @@ mod test {
             .unwrap();
         }
 
-        let found_environments = find_all_dot_flox(&start_path).unwrap();
-        assert_eq!(found_environments, vec![
-            DotFlox {
-                path: outer_dot_flox.canonicalize().unwrap(),
-                pointer: (*MANAGED_ENV_POINTER).clone()
-            },
-            DotFlox {
-                path: inner_dot_flox.canonicalize().unwrap(),
-                pointer: (*MANAGED_ENV_POINTER).clone()
-            },
+        assert_eq!(find_all_dot_flox_parents(&start_path).unwrap(), vec![
+            path.canonicalize().unwrap(),
+            foo.canonicalize().unwrap()
         ]);
     }
 
@@ -1848,11 +1846,32 @@ mod test {
 
         GitCommandProvider::init(&foo, false).unwrap();
 
-        let found_environments = find_all_dot_flox(&start_path).unwrap();
-        assert_eq!(found_environments, vec![DotFlox {
-            path: actual_dot_flox.canonicalize().unwrap(),
-            pointer: (*MANAGED_ENV_POINTER).clone()
-        }]);
+        assert_eq!(find_all_dot_flox_parents(&start_path).unwrap(), vec![
+            path.canonicalize().unwrap()
+        ]);
+    }
+
+    #[test]
+    fn dot_flox_discovery_resolves_the_project_but_keeps_the_symlink_origin() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let alias = temp.path().join("alias");
+        let target = temp.path().join("shared/.flox");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join(ENVIRONMENT_POINTER_FILENAME), PATH_ENV_JSON).unwrap();
+        fs::create_dir_all(project.join("src")).unwrap();
+        GitCommandProvider::init(&project, false).unwrap();
+        std::os::unix::fs::symlink(&project, &alias).unwrap();
+        std::os::unix::fs::symlink(&target, project.join(DOT_FLOX)).unwrap();
+
+        let start = alias.join("src");
+        let origin = project.canonicalize().unwrap();
+        assert_eq!(find_dot_flox_parent(&start).unwrap(), Some(origin.clone()));
+        assert_eq!(find_all_dot_flox_parents(&start).unwrap(), vec![origin]);
+        assert_eq!(
+            find_dot_flox(&start).unwrap(),
+            Some(DotFlox::open_in(temp.path().join("shared")).unwrap())
+        );
     }
 
     /// An invalid `.flox` directory is skipped without failing discovery of
@@ -1881,11 +1900,9 @@ mod test {
         )
         .unwrap();
 
-        let found_environments = find_all_dot_flox(&start_path).unwrap();
-        assert_eq!(found_environments, vec![DotFlox {
-            path: outer_dot_flox.canonicalize().unwrap(),
-            pointer: (*MANAGED_ENV_POINTER).clone()
-        }]);
+        assert_eq!(find_all_dot_flox_parents(&start_path).unwrap(), vec![
+            path.canonicalize().unwrap()
+        ]);
     }
 
     #[test]
@@ -1893,8 +1910,8 @@ mod test {
         let temp_dir = tempfile::tempdir().unwrap();
         let start_path = temp_dir.path().join("foo").join("bar");
         std::fs::create_dir_all(&start_path).unwrap();
-        let found_environments = find_all_dot_flox(&start_path).unwrap();
-        assert_eq!(found_environments, Vec::new());
+        let found_environments = find_all_dot_flox_parents(&start_path).unwrap();
+        assert!(found_environments.is_empty());
     }
 
     #[test]

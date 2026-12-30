@@ -597,6 +597,7 @@ mod tests {
     /// `dot_flox_path`.
     fn active_path_environment(dot_flox_path: &Path, mode: ActivateMode) -> ActiveEnvironment {
         ActiveEnvironment {
+            auto_activation_dir: None,
             environment: UninitializedEnvironment::DotFlox(DotFlox {
                 path: dot_flox_path.to_path_buf(),
                 pointer: EnvironmentPointer::Path(PathPointer::new("proj".parse().unwrap())),
@@ -676,6 +677,7 @@ mod tests {
         let dot_flox_path = tempdir.path().join("proj/.flox");
 
         let target = deactivation_target(&flox, &ActiveEnvironment {
+            auto_activation_dir: None,
             environment: UninitializedEnvironment::DotFlox(DotFlox {
                 path: dot_flox_path.clone(),
                 pointer: EnvironmentPointer::Path(PathPointer::new("proj".parse().unwrap())),
@@ -715,6 +717,7 @@ mod tests {
         assert_ne!(dot_flox_path, raw_dot_flox_path);
 
         let target = deactivation_target(&flox, &ActiveEnvironment {
+            auto_activation_dir: None,
             environment: UninitializedEnvironment::Remote(pointer),
             generation: None,
             mode: ActivateMode::Dev,
@@ -738,6 +741,7 @@ mod tests {
         );
 
         let target = deactivation_target(&flox, &ActiveEnvironment {
+            auto_activation_dir: None,
             environment: UninitializedEnvironment::Remote(pointer.clone()),
             generation: None,
             mode: ActivateMode::Run,

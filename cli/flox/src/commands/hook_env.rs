@@ -26,7 +26,7 @@ use flox_core::hook_actions::{
 };
 use flox_core::util::message::escape_control_chars;
 use flox_rust_sdk::flox::Flox;
-use flox_rust_sdk::models::environment::find_all_dot_flox;
+use flox_rust_sdk::models::environment::find_all_dot_flox_parents;
 use indoc::formatdoc;
 use nix::unistd::getppid;
 use shell_gen::{GenerateShell, SetVar, Shell, ShellWithPath, UnsetVar};
@@ -212,7 +212,7 @@ impl HookEnv {
                         escape_control_chars(project_dir.display())
                     )
                 })?;
-                let layer_dir = layer.environment.path().and_then(Path::parent);
+                let layer_dir = layer.project_dir();
                 if layer_dir != Some(project_dir.as_path()) {
                     bail!(
                         "activation stack does not match the auto-deactivation plan (expected '{}')",
@@ -880,30 +880,15 @@ fn gather_auto_activate_context(
     pending_deactivations: bool,
 ) -> Result<AutoActivateContext> {
     let cwd = std::env::current_dir().context("failed to read current directory")?;
-    let discovered: Vec<PathBuf> = find_all_dot_flox(&cwd)
-        .context("failed to discover environments for auto-activation")?
-        .into_iter()
-        .filter_map(|dot_flox| dot_flox.path.parent().map(Path::to_path_buf))
-        .collect();
-    // `find_all_dot_flox` canonicalized the same starting path, so reuse its
-    // canonicalization rules for the containment checks.
+    let discovered = find_all_dot_flox_parents(&cwd)
+        .context("failed to discover environments for auto-activation")?;
     let cwd = cwd
         .canonicalize()
         .context("failed to canonicalize current directory")?;
-    // Active environments are recorded into `_FLOX_ACTIVE_ENVIRONMENTS` from
-    // the opened `ConcreteEnvironment`, whose `.flox` path is a `CanonicalPath`
-    // (activation can't open an environment without canonicalizing it). So
-    // these paths are already canonical and comparable to `discovered` and the
-    // state variables without re-canonicalizing here.
     let active = activated_environments()
-        .iter()
-        .map(|env| env.path().and_then(Path::parent).map(Path::to_path_buf))
+        .iter_full()
+        .map(|layer| layer.project_dir().map(Path::to_path_buf))
         .collect();
-    // `flox activate allow`/`deny` key the config by the environment's parent
-    // path, which they derive by popping `.flox` off a `CanonicalPath`. Exact
-    // keys are therefore already canonical and comparable to `discovered`
-    // without re-canonicalizing here; pattern keys are matched against the
-    // same canonical directories.
     let mut allowed = Vec::new();
     let mut denied = Vec::new();
     for path in &discovered {

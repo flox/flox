@@ -44,6 +44,7 @@ use flox_rust_sdk::models::environment::{
     Environment,
     EnvironmentError,
     UpgradeResult,
+    find_dot_flox_parent,
 };
 use flox_rust_sdk::providers::lock_manifest::LockResult;
 use flox_rust_sdk::providers::services::process_compose::{PROCESS_COMPOSE_BIN, ProcessStates};
@@ -386,25 +387,43 @@ impl Activate {
         config: Config,
         mut flox: Flox,
     ) -> Result<()> {
+        // Resolve the project before opening `.flox`, which may itself be a symlink.
+        let environment = match environment {
+            EnvironmentSelect::Unspecified => {
+                let dir = find_dot_flox_parent(&env::current_dir()?)?
+                    .ok_or(EnvironmentSelectError::EnvNotFoundInCurrentDirectory)?;
+                EnvironmentSelect::Dir(dir)
+            },
+            EnvironmentSelect::Dir(dir) => EnvironmentSelect::Dir(dir.canonicalize()?),
+            other => other,
+        };
         let concrete_environment = environment
             .to_concrete_environment(&mut flox, None)
             .await
             .context("Failed to find environment")?;
+        let env_dir = concrete_environment.parent_path()?;
+        let project_dir = match &environment {
+            EnvironmentSelect::Dir(dir) => dir,
+            _ => &env_dir,
+        };
 
-        let verb = match subcommand {
+        let (verb, preference) = match subcommand {
             AutoActivate::Allow => {
                 environment_subcommand_metric!("activate::allow", concrete_environment);
-                allow(&config, &concrete_environment)?;
-                "allowed"
+                ("allowed", AutoActivationPreference::Allow)
             },
             AutoActivate::Deny => {
                 environment_subcommand_metric!("activate::deny", concrete_environment);
-                deny(&config, &concrete_environment)?;
-                "denied"
+                ("denied", AutoActivationPreference::Deny)
             },
         };
+        write_auto_activation_preference(&config.flox.config_dir, project_dir, preference)?;
 
-        let description = environment_description(&concrete_environment)?;
+        let description = if project_dir == &env_dir {
+            environment_description(&concrete_environment)?
+        } else {
+            format!("'{}'", escape_control_chars(project_dir.display()))
+        };
         message::updated(formatdoc! {"
             Auto-activation {verb} for {description}.
         "});
@@ -434,7 +453,7 @@ impl ActivateOptions {
     /// rather than exec'ing). If empty and `self.start_services` is true, all services for the
     /// current system will be started with a non-ephemeral activation.
     ///
-    /// `check_upgrades` is the environment the user selected, for an activation
+    /// `environment_select` is the environment the user selected, for an activation
     /// that notifies about available upgrades and starts a new upgrade check.
     /// `services` activations pass `None` and do neither.
     pub async fn activate(
@@ -444,11 +463,19 @@ impl ActivateOptions {
         mut concrete_environment: ConcreteEnvironment,
         invocation_type: InvocationType,
         services_for_ephemeral_activation: Vec<String>,
-        check_upgrades: Option<&EnvironmentSelect>,
+        environment_select: Option<&EnvironmentSelect>,
     ) -> Result<()> {
         ensure_prompt_hook_version_compatible_for_activate()?;
 
         let now_active = UninitializedEnvironment::from_concrete_environment(&concrete_environment);
+
+        // Several projects can share one environment, but it can occupy
+        // only one layer of the activation stack.
+        let mut flox_active_environments = activated_environments();
+        let already_active = flox_active_environments.is_active(&now_active);
+        if self.from_hook && already_active {
+            return Ok(());
+        }
 
         // Read before `lockfile()`, which may re-lock and overwrite them.
         let old_lockfile = concrete_environment.existing_lockfile(&flox)?;
@@ -468,7 +495,7 @@ impl ActivateOptions {
 
         // After locking, so the setting and the lockfile the notice compares
         // against both reflect the current manifest.
-        if let Some(environment_select) = check_upgrades {
+        if let Some(environment_select) = environment_select {
             if (invocation_type == InvocationType::Interactive
                 || invocation_type == InvocationType::InPlace)
                 && config.flox.upgrade_notifications.unwrap_or(true)
@@ -629,11 +656,6 @@ impl ActivateOptions {
             path
         };
 
-        // read the currently active environments from the environment
-        let mut flox_active_environments = activated_environments();
-
-        // Detect if the current environment is already active
-        let already_active = flox_active_environments.is_active(&now_active);
         if already_active {
             debug!(
                 "Environment is already active: environment={}. Not adding to active environments",
@@ -647,11 +669,18 @@ impl ActivateOptions {
             }
         } else {
             // Add to _FLOX_ACTIVE_ENVIRONMENTS so we can detect what environments are active.
-            flox_active_environments.set_last_active(
+            let layer = flox_active_environments.set_last_active(
                 now_active.clone(),
                 self.generation,
                 mode.clone(),
             );
+            if self.from_hook
+                && let Some(EnvironmentSelect::Dir(dir)) = environment_select
+                && layer.project_dir() != Some(dir)
+            {
+                // The hook supplies the canonical directory found during discovery.
+                layer.auto_activation_dir = Some(dir.clone());
+            }
         };
 
         // Determine values for `set_prompt` and `hide_default_prompt`, taking
@@ -1206,37 +1235,6 @@ fn notify_environment_upgrades(
     Ok(())
 }
 
-/// Allow auto-activation for an environment by updating the config.
-///
-/// Writes the allow preference to the config file for the environment's parent
-/// path.
-pub fn allow(config: &Config, concrete_environment: &ConcreteEnvironment) -> Result<()> {
-    set_auto_activation_preference(
-        config,
-        concrete_environment,
-        AutoActivationPreference::Allow,
-    )
-}
-
-/// Deny auto-activation for an environment by updating the config.
-///
-/// Writes the deny preference to the config file for the environment's parent
-/// path.
-pub fn deny(config: &Config, concrete_environment: &ConcreteEnvironment) -> Result<()> {
-    set_auto_activation_preference(config, concrete_environment, AutoActivationPreference::Deny)
-}
-
-/// Record the user's per-directory auto-activation preference under
-/// `auto_activate_environments` in the config.
-fn set_auto_activation_preference(
-    config: &Config,
-    concrete_environment: &ConcreteEnvironment,
-    preference: AutoActivationPreference,
-) -> Result<()> {
-    let env_path = concrete_environment.parent_path()?;
-    write_auto_activation_preference(&config.flox.config_dir, &env_path, preference)
-}
-
 /// Write an auto-activation preference for a project directory (the directory
 /// containing `.flox`) to the config under `auto_activate_environments`.
 ///
@@ -1247,9 +1245,8 @@ fn set_auto_activation_preference(
 /// nested tables.
 ///
 /// `env_path` must be canonical so it matches the directories the prompt hook
-/// discovers. Subcommand callers get this from
-/// [`Environment::parent_path`] (a popped `CanonicalPath`); the prompt hook
-/// passes the already-canonical discovered directory.
+/// discovers. Canonicalize the directory containing the `.flox` entry
+/// before resolving that entry.
 ///
 /// Refuses a directory whose path contains a glob character and writes
 /// nothing. Lookup reads every key as a glob pattern, so such a key would also

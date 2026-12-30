@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::env;
 use std::fmt::{self, Display};
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use anyhow::Result;
@@ -19,12 +20,25 @@ pub struct ActiveEnvironment {
     /// Metadata to (re)open the activated environment.
     pub environment: UninitializedEnvironment,
 
+    /// Project that triggered auto-activation when it differs from the
+    /// resolved environment. Keep it even if the symlink is later removed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_activation_dir: Option<PathBuf>,
+
     /// Specific generation that was activated, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub generation: Option<GenerationId>,
 
     /// --mode the environment was activated with
     pub mode: ActivateMode,
+}
+
+impl ActiveEnvironment {
+    pub fn project_dir(&self) -> Option<&Path> {
+        self.auto_activation_dir
+            .as_deref()
+            .or_else(|| self.environment.path()?.parent())
+    }
 }
 
 /// A list of environments that are currently active
@@ -53,6 +67,7 @@ impl FromStr for ActiveEnvironments {
                     envs.into_iter()
                         .map(|environment| ActiveEnvironment {
                             environment,
+                            auto_activation_dir: None,
                             generation: None,
                             // Dev mode was the default for restarting services
                             // before we recorded the mode
@@ -84,12 +99,13 @@ impl ActiveEnvironments {
         environment: UninitializedEnvironment,
         generation: Option<GenerationId>,
         mode: ActivateMode,
-    ) {
-        self.0.push_front(ActiveEnvironment {
+    ) -> &mut ActiveEnvironment {
+        self.0.push_front_mut(ActiveEnvironment {
             environment,
+            auto_activation_dir: None,
             generation,
             mode,
-        });
+        })
     }
 
     /// Check if the given environment is active
@@ -192,8 +208,6 @@ pub(crate) fn activated_environments() -> ActiveEnvironments {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use flox_core::data::environment_ref::EnvironmentName;
     use flox_rust_sdk::models::environment::{DotFlox, EnvironmentPointer, PathPointer};
 
@@ -291,11 +305,13 @@ mod tests {
             ActiveEnvironments(VecDeque::from(vec![
                 ActiveEnvironment {
                     environment: env1,
+                    auto_activation_dir: None,
                     generation: None,
                     mode: ActivateMode::Dev,
                 },
                 ActiveEnvironment {
                     environment: env2,
+                    auto_activation_dir: None,
                     generation: None,
                     mode: ActivateMode::Dev,
                 },

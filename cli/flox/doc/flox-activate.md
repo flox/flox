@@ -132,6 +132,11 @@ Services are not started unless `auto-start = true` is set in the manifest's
 
 ## Allowing and denying environments
 
+When `.flox` is a symlink, the decision applies to the directory containing
+the link and persists if the link target changes.
+Projects that share an environment this way have independent decisions.
+A symlink to the entire project uses that project's existing decision.
+
 The first time you enter a directory with an environment that you have neither
 allowed nor denied,
 and `auto_activate` is set to `prompt` (the default),
