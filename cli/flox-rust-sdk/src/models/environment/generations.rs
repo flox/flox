@@ -988,7 +988,8 @@ pub struct SingleGenerationMetadata {
     /// and also if it never was, i.e. it was created with `switch: false`
     /// and has not been switched to yet.
     /// Compare with [AllGenerationsMetadata::current_gen]
-    /// to tell the two apart.
+    /// to tell the two apart;
+    /// `flox generations list --json` adds a `live` key for this.
     pub last_live: Option<DateTime<Utc>>,
 
     /// log message(s) describing the change from the previous generation

@@ -37,6 +37,12 @@ which generation is currently live.
 `--json`
 :   Render generations as JSON (mutually exclusive with `-t`). **Attention:**
     the output is not guaranteed to be stable.
+    The output maps each generation ID to its metadata.
+    `live` is `true` for the live generation and `false` for all others,
+    so no generation has `live: true` while none is live yet.
+    `last_live` is `null` both for the live generation
+    and for a generation that was created without being made live
+    and has not been live since, so use `live` to tell them apart.
 
 `--no-pager`
 :   Explicitly disable paged output
