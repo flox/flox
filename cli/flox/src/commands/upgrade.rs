@@ -1189,7 +1189,7 @@ mod tests {
         without_candidate_pages.assert_calls(1);
         assert_eq!(writer.to_string(), indoc! {"
             Dry run: 1 version change and 1 rebuild in 'name':
-            - curl: 8.23.0 (build 1142255) -> 8.20.0 (build 1027867) (older rev, 2026-12-13 -> 2026-07-05)
+            - curl: 8.23.0 (build 1142255) -> 8.20.0 (build 1027867) ! older build, 2026-12-13 -> 2026-07-05
             - hello: 2.12.3 (build 1142255 -> 1027867)
 
             To apply these changes, run upgrade without the '--dry-run' flag.

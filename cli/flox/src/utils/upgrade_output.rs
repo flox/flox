@@ -61,7 +61,7 @@ pub(crate) fn version_changed(before: &LockedPackage, after: &LockedPackage) -> 
 ///
 /// - `1.0 (build OLD) -> 2.0 (build NEW)` for a version change, each side
 ///   without its build when its lock records none, and followed by
-///   `(older rev, DATE -> DATE)` when the new lock's revision is on an
+///   `! older build, DATE -> DATE` when the new lock's revision is on an
 ///   earlier day.
 /// - `1.0 (build OLD -> NEW)` for a new build of the same version.
 /// - `1.0 (rebuild, rev OLD -> NEW)` when the locks record no build, with
@@ -71,7 +71,7 @@ pub(crate) fn change_label(before: &LockedPackage, after: &LockedPackage) -> Str
     let version = before.version().unwrap_or("unknown");
     if version_changed(before, after) {
         let marker = older_revision_detail(before, after)
-            .map(|detail| format!(" (older rev, {detail})"))
+            .map(|detail| format!(" ! older build, {detail}"))
             .unwrap_or_default();
         return format!(
             "{} -> {}{marker}",
@@ -613,7 +613,7 @@ mod tests {
                     catalog("6.0.422", "a", (2025, 3, 1)),
                     catalog("6.0.202", "b", (2024, 11, 2)),
                 ),
-                "- pkg: 6.0.422 -> 6.0.202 (older rev, 2025-03-01 -> 2024-11-02)"
+                "- pkg: 6.0.422 -> 6.0.202 ! older build, 2025-03-01 -> 2024-11-02"
             );
         }
 
@@ -648,7 +648,7 @@ mod tests {
                     catalog("unstable-2020-04-06", "a", (2025, 3, 1)),
                     catalog("unstable-2019-01-01", "b", (2024, 11, 2)),
                 ),
-                "- pkg: unstable-2020-04-06 -> unstable-2019-01-01 (older rev, 2025-03-01 -> 2024-11-02)"
+                "- pkg: unstable-2020-04-06 -> unstable-2019-01-01 ! older build, 2025-03-01 -> 2024-11-02"
             );
         }
 
