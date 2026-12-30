@@ -64,8 +64,11 @@ let
       # Serialize pulls against this working directory: a service-start pull
       # (flox-pull@) and a scheduled pull (flox-autopull@) are separate
       # units and may otherwise run concurrently, e.g. when a persistent
-      # timer fires its catch-up run around boot.
-      exec 9>.flox-pull.lock
+      # timer fires its catch-up run around boot. The lock must stay out of
+      # the working directory: the service user could replace it there with a
+      # symlink, which root would follow.
+      mkdir -p /run/flox-pull
+      exec 9>/run/flox-pull/${escapeShellArg name}.lock
       flock 9
 
       ${optionalString (cfg.floxHubTokenFile != null) ''
@@ -77,14 +80,15 @@ let
       ''}
 
       # Run a command as the service user, preserving the environment
-      # (including an exported FLOX_FLOXHUB_TOKEN).
+      # (including an exported FLOX_FLOXHUB_TOKEN) but not the lock, which
+      # a leftover child process could otherwise keep held.
       as_user() {
         setpriv --reuid "$user" --regid "$group" --init-groups \
           env ${
             escapeShellArgs (
               common.serviceEnvironment pkgs.runtimeShell cfg.workingDirectory cfg.user metrics.enable
             )
-          } "$@"
+          } "$@" 9>&-
       }
 
       # Fingerprint of the local generation history, used to detect whether
