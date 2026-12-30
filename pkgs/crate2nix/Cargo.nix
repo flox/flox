@@ -173,6 +173,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "nix-progress" = rec {
+      packageId = "nix-progress";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "nix-progress";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "shell_gen" = rec {
       packageId = "shell_gen";
       build = internal.buildRustCrateWithFeatures {
@@ -6220,6 +6230,10 @@ rec {
             features = [ "signal" "process" "user" "fs" "signal" ];
           }
           {
+            name = "nix-progress";
+            packageId = "nix-progress";
+          }
+          {
             name = "pollster";
             packageId = "pollster";
           }
@@ -6321,6 +6335,10 @@ rec {
           {
             name = "tracing";
             packageId = "tracing";
+          }
+          {
+            name = "tracing-indicatif";
+            packageId = "tracing-indicatif";
           }
           {
             name = "tracing-subscriber";
@@ -10813,6 +10831,25 @@ rec {
           "zerocopy" = [ "fs" "uio" ];
         };
         resolvedDefaultFeatures = [ "default" "feature" "fs" "memoffset" "poll" "process" "signal" "socket" "user" ];
+      };
+      "nix-progress" = rec {
+        crateName = "nix-progress";
+        version = "0.0.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ../../cli/nix-progress; };
+        libName = "nix_progress";
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+
       };
       "nom 7.1.3" = rec {
         crateName = "nom";
