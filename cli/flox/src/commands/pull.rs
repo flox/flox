@@ -309,7 +309,9 @@ impl Pull {
     /// This will create a new environment in the given directory.
     /// Uses [ManagedEnvironment::open] which will try to clone the environment.
     ///
-    /// If the directory already exists, this will fail early.
+    /// If the directory already contains an environment, this will fail early
+    /// unless `force` is set. With `force`, an existing checkout of `env_ref` is
+    /// updated in place and any other environment is deleted first.
     /// If opening the environment fails, the .flox/ directory will be cleaned up.
     async fn pull_new_environment(
         flox: &Flox,
@@ -320,9 +322,21 @@ impl Pull {
         generation: Option<GenerationId>,
     ) -> Result<()> {
         let dot_flox_path = env_path.join(DOT_FLOX);
+        let pointer = ManagedPointer::new(
+            env_ref.owner().clone(),
+            env_ref.name().clone(),
+            &flox.floxhub,
+        );
+
         if dot_flox_path.exists() {
             if force {
-                match open_path(flox, &dot_flox_path, None) {
+                match open_path(flox, &env_path, None) {
+                    // The requested environment is already in the directory,
+                    // so update it in place like `flox pull --force` does.
+                    Ok(ConcreteEnvironment::Managed(env)) if !copy && *env.pointer() == pointer => {
+                        Self::pull_managed_environment_updates(flox, env, force)?;
+                        return Ok(());
+                    },
                     Ok(concrete_env) => match concrete_env {
                         ConcreteEnvironment::Path(env) => {
                             env.delete(flox)
@@ -349,11 +363,6 @@ impl Pull {
         }
 
         // region: write pointer
-        let pointer = ManagedPointer::new(
-            env_ref.owner().clone(),
-            env_ref.name().clone(),
-            &flox.floxhub,
-        );
         let mut pointer_content =
             serde_json::to_string_pretty(&pointer).context("Could not serialize pointer")?;
         pointer_content.push('\n');
@@ -761,7 +770,9 @@ enum PullResultResolutionContext {
 
 #[cfg(test)]
 mod tests {
+    use flox_manifest::test_helpers::with_latest_schema;
     use flox_rust_sdk::flox::test_helpers::{flox_instance, flox_instance_with_optional_floxhub};
+    use flox_rust_sdk::models::env_registry::{env_registry_path, read_environment_registry};
     use flox_rust_sdk::models::environment::managed_environment::test_helpers::{
         mock_managed_environment_unlocked,
         unusable_mock_managed_environment,
@@ -997,5 +1008,87 @@ mod tests {
         .unwrap();
 
         assert!(dot_flox_path.exists());
+    }
+
+    /// Check out `owner/name` in a new directory, with a file in `.flox/cache`
+    /// like the ones hooks and services leave there.
+    ///
+    /// Returns the directory and the path to that file.
+    fn checkout_with_cache_file(flox: &Flox) -> (PathBuf, PathBuf) {
+        let pointer = mock_managed_environment_unlocked(
+            flox,
+            &with_latest_schema(""),
+            "owner".parse().unwrap(),
+        )
+        .pointer()
+        .clone();
+
+        let project_dir = tempdir_in(&flox.temp_dir).unwrap().keep();
+        let dot_flox_path = project_dir.join(DOT_FLOX);
+        let cache_file = dot_flox_path.join("cache").join("file");
+        fs::create_dir_all(dot_flox_path.join("cache")).unwrap();
+        fs::write(&cache_file, "").unwrap();
+        fs::write(
+            dot_flox_path.join(ENVIRONMENT_POINTER_FILENAME),
+            serde_json::to_string(&pointer).unwrap(),
+        )
+        .unwrap();
+        ManagedEnvironment::open(flox, pointer, &dot_flox_path, None).unwrap();
+
+        (project_dir, cache_file)
+    }
+
+    #[tokio::test]
+    async fn pull_new_force_updates_same_ref_in_place() {
+        let (flox, _temp_dir_handle) =
+            flox_instance_with_optional_floxhub(Some(&"owner".parse().unwrap()));
+        let (project_dir, cache_file) = checkout_with_cache_file(&flox);
+        let env_ref = "owner/name".parse().unwrap();
+
+        let result =
+            Pull::pull_new_environment(&flox, project_dir, env_ref, false, true, None).await;
+
+        assert!(cache_file.exists(), ".flox was deleted: {result:?}");
+        result.unwrap();
+    }
+
+    #[tokio::test]
+    async fn pull_new_force_deletes_different_ref() {
+        let (flox, _temp_dir_handle) =
+            flox_instance_with_optional_floxhub(Some(&"owner".parse().unwrap()));
+        let (project_dir, cache_file) = checkout_with_cache_file(&flox);
+        let registered_paths = || {
+            read_environment_registry(env_registry_path(&flox))
+                .unwrap()
+                .unwrap()
+                .entries
+                .into_iter()
+                .map(|entry| entry.path)
+                .collect::<Vec<_>>()
+        };
+        let dot_flox_path = project_dir.join(DOT_FLOX).canonicalize().unwrap();
+        assert!(registered_paths().contains(&dot_flox_path));
+
+        // `owner/other` doesn't exist, so nothing is registered in its place.
+        let env_ref = "owner/other".parse().unwrap();
+        Pull::pull_new_environment(&flox, project_dir, env_ref, false, true, None)
+            .await
+            .unwrap_err();
+
+        assert!(!cache_file.exists());
+        assert!(!registered_paths().contains(&dot_flox_path));
+    }
+
+    #[tokio::test]
+    async fn pull_new_force_copy_replaces_same_ref() {
+        let (flox, _temp_dir_handle) =
+            flox_instance_with_optional_floxhub(Some(&"owner".parse().unwrap()));
+        let (project_dir, cache_file) = checkout_with_cache_file(&flox);
+        let env_ref = "owner/name".parse().unwrap();
+
+        // Building the new environment needs Nix, only check what was replaced.
+        let _ = Pull::pull_new_environment(&flox, project_dir, env_ref, true, true, None).await;
+
+        assert!(!cache_file.exists());
     }
 }

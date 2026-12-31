@@ -56,6 +56,11 @@ been pulled into the current directory, or the directory specified by the
 `-f` may be specified to forcibly update the environment locally even if
 there are local changes not reflected in the remote environment.
 
+Passing `-f` with the `<owner>/<name>` of the environment that is already in the
+directory updates it in the same way.
+If the directory contains a different environment, or `--copy` is used,
+the existing environment is deleted and replaced.
+
 ## Updating FloxHub environments (`--reference <owner>/<name>`)
 
 When using the `--reference` flag, commands will operate on a
