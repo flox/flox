@@ -845,13 +845,21 @@ fn format_package_block_all(
     match package {
         PackageToList::Catalog(descriptor, locked) => {
             let outputs_lines = format_outputs_lines(package);
+            let build_line = locked
+                .build_coordinate
+                .as_ref()
+                .map(|build| {
+                    let label = build.label(locked.source_is_base_catalog);
+                    format!("\n  Build:                {label}")
+                })
+                .unwrap_or_default();
             formatdoc! {"
                 {name}:
                   Description:          {description}
                   Package Path:         {attr_path}
                   Package Name:         {pname}
                   Priority:             {priority}
-                  Version:              {version}
+                  Version:              {version}{build_line}
                   License:              {license}
                   Unfree:               {unfree}
                   Broken:               {broken}
@@ -973,6 +981,7 @@ where
 mod tests {
     use std::fs;
 
+    use flox_core::data::BuildCoordinate;
     use flox_manifest::lockfile::LockedPackage;
     use flox_manifest::lockfile::test_helpers::{
         LOCKED_NIX_EVAL_JOBS,
@@ -1765,6 +1774,48 @@ mod tests {
                   Stability:            stable
             "}),
             "catalog package block does not match expected format:\n{out}"
+        );
+    }
+
+    /// A catalog package locked with its build shows the build after its
+    /// version.
+    #[test]
+    fn print_all_catalog_package_block_with_build() {
+        let (_iid, descriptor, mut lock) = fake_catalog_package_lock("libfoo", None);
+        let mut descriptor = descriptor.unwrap_catalog_descriptor().unwrap();
+        descriptor.pkg_path = "myorg/libfoo".to_string();
+        lock.pname = "libfoo".to_string();
+        lock.version = "2.4.0".to_string();
+        lock.build_coordinate = Some(BuildCoordinate::new(42, 2, 1078696));
+        lock.source_is_base_catalog = Some(false);
+
+        let packages = [PackageToList::Catalog(descriptor, lock)];
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        List::print_all(
+            &mut out,
+            &mut err,
+            &packages,
+            &Lockfile::default(),
+            EnvDetail::default(),
+            None,
+            "aarch64-darwin",
+        )
+        .unwrap();
+        let out = String::from_utf8(out).unwrap();
+
+        assert!(
+            out.contains(indoc! {"
+                libfoo_install_id:
+                  Description:          N/A
+                  Package Path:         myorg/libfoo
+                  Package Name:         libfoo
+                  Priority:             5
+                  Version:              2.4.0
+                  Build:                42.2.1078696
+                  License:              N/A
+            "}),
+            "catalog package block does not show the build:\n{out}"
         );
     }
 

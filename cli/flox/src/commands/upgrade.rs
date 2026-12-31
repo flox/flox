@@ -26,6 +26,10 @@ use crate::utils::upgrade_output::{
 };
 use crate::{environment_subcommand_metric, subcommand_metric};
 
+/// Printed after the list of changes, since `flox show` lists the latest version's builds
+/// and links to the package's FloxHub page.
+const SHOW_BUILDS_TIP: &str = "Use 'flox show <PKG_PATH>' to see a package's builds.";
+
 // Upgrade packages in an environment
 #[derive(Bpaf, Clone)]
 pub struct Upgrade {
@@ -162,6 +166,7 @@ impl Upgrade {
                 {rendered_diff}
 
                 To apply these changes, run upgrade without the '--dry-run' flag.
+                {SHOW_BUILDS_TIP}
             "});
 
             return Ok(());
@@ -183,6 +188,8 @@ impl Upgrade {
             message::plain(formatdoc! {"
             {icon} Upgraded {summary} in {description}:
             {rendered_diff}
+
+            {SHOW_BUILDS_TIP}
             "});
         }
 
@@ -890,6 +897,7 @@ mod tests {
             - hello: 2.10 -> 2.12.3
 
             To apply these changes, run upgrade without the '--dry-run' flag.
+            Use 'flox show <PKG_PATH>' to see a package's builds.
 
         "#});
     }
@@ -1051,6 +1059,7 @@ mod tests {
             - hello: 2.10 -> 2.12.3
 
             To apply these changes, run upgrade without the '--dry-run' flag.
+            Use 'flox show <PKG_PATH>' to see a package's builds.
 
         "#});
     }
@@ -1184,6 +1193,7 @@ mod tests {
             - hello: 2.12.3 (rebuild, rev 2026-12-13 -> 2026-07-05)
 
             To apply these changes, run upgrade without the '--dry-run' flag.
+            Use 'flox show <PKG_PATH>' to see a package's builds.
 
         "});
     }
@@ -1463,8 +1473,8 @@ mod tests {
         }
     }
 
-    /// Run a dry-run upgrade of an environment that has a version change on this system
-    async fn run_dry_run_with_version_change() -> String {
+    /// Run an upgrade, or a dry run, of an environment that has a version change on this system
+    async fn run_upgrade_with_version_change(dry_run: bool) -> String {
         let (mut flox, _tempdir) = flox_instance();
         let (subscriber, writer) = test_subscriber_message_only();
 
@@ -1489,7 +1499,7 @@ mod tests {
             catalog_replay_client(GENERATED_DATA.join("resolve/hello.yaml")).await;
         Upgrade {
             environment: EnvironmentSelect::Dir(environment.parent_path().unwrap()),
-            dry_run: true,
+            dry_run,
             groups_or_iids: Vec::new(),
         }
         .handle(flox)
@@ -1506,12 +1516,29 @@ mod tests {
     )]
     #[tokio::test(flavor = "multi_thread")]
     #[serial(global_events_client)]
+    async fn upgrade_shows_changes_and_the_show_tip() {
+        assert_str_eq!(run_upgrade_with_version_change(false).await, indoc! {"
+            ✔ Upgraded 1 version change in 'name':
+            - hello: 2.10.1 -> 2.12.3
+
+            Use 'flox show <PKG_PATH>' to see a package's builds.
+
+            "});
+    }
+
+    #[cfg_attr(
+        all(target_os = "macos", target_arch = "x86_64"),
+        ignore = "catalog recordings don't cover x86_64-darwin"
+    )]
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial(global_events_client)]
     async fn dry_run_shows_version_change_summary() {
-        assert_str_eq!(run_dry_run_with_version_change().await, indoc! {"
+        assert_str_eq!(run_upgrade_with_version_change(true).await, indoc! {"
             Dry run: 1 version change in 'name':
             - hello: 2.10.1 -> 2.12.3
 
             To apply these changes, run upgrade without the '--dry-run' flag.
+            Use 'flox show <PKG_PATH>' to see a package's builds.
 
             "});
     }
