@@ -46,6 +46,7 @@ impl OriginInfo {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct BranchInfo {
     pub name: String,
     pub remote: Option<String>,
@@ -187,6 +188,9 @@ impl GitCommandError {
                 if stderr.contains("DENIED")
                     || stderr.contains("Authentication failed")
                     || stderr.contains("Permission denied")
+                    || stderr.contains("terminal prompts disabled")
+                    || stderr.contains("returned error: 401")
+                    || stderr.contains("returned error: 403")
         )
     }
 }
@@ -793,9 +797,7 @@ impl GitCommandProvider {
         let flag = match GitCommandProvider::run_command(&mut command) {
             Ok(out) => PushFlag::from_stdout(&out.to_string_lossy())
                 .expect("canonical git output should parse"),
-            Err(ref err @ GitCommandError::BadExit(_, _, ref stderr))
-                if stderr.contains("DENIED") || stderr.contains("Authentication failed") =>
-            {
+            Err(ref err) if err.is_access_denied() => {
                 debug!("Access denied: {err}");
                 return Err(GitRemoteCommandError::AccessDenied);
             },
@@ -939,50 +941,81 @@ const REF_NOT_FOUND_ERR_PREFIX: &str = "fatal: couldn't find remote ref ";
 const REMOTE_BRANCH_NOT_FOUND_ERR_PREFIX: &str = "warning: Could not find remote branch ";
 /// Message prefix when _cloning_ a missing branch of a repo
 const REMOTE_BRANCH_NOT_FOUND_IN_UPSTREAM_ERR_PREFIX: &str = "fatal: Remote branch ";
+/// Extract the missing ref or branch name from a git stderr line.
+fn parse_ref_not_found(stderr: &str) -> Option<&str> {
+    stderr.lines().find_map(|line| {
+        if let Some(ref_name) = line.strip_prefix(REF_NOT_FOUND_ERR_PREFIX) {
+            return Some(ref_name);
+        }
+        if let Some(branch_name) = line.strip_prefix(REMOTE_BRANCH_NOT_FOUND_ERR_PREFIX) {
+            return Some(branch_name.strip_suffix(" to clone").unwrap_or(branch_name));
+        }
+        if let Some(branch_name) = line.strip_prefix(REMOTE_BRANCH_NOT_FOUND_IN_UPSTREAM_ERR_PREFIX)
+        {
+            return Some(
+                branch_name
+                    .rsplit_once(" not found in upstream ")
+                    .map_or(branch_name, |(name, _)| name),
+            );
+        }
+        None
+    })
+}
+
+/// Parse one `git for-each-ref` record into a [BranchInfo], skipping symbolic refs.
+fn parse_branch_info_line(line: &str) -> Result<Option<BranchInfo>, GitCommandError> {
+    let mut fields = line.splitn(4, '\t');
+    let (Some(refname), Some(rev), Some(symref), Some(description)) =
+        (fields.next(), fields.next(), fields.next(), fields.next())
+    else {
+        return Err(GitCommandError::InvalidOutput(format!(
+            "unexpected git for-each-ref output: {line}"
+        )));
+    };
+
+    // Symbolic refs (e.g. `refs/remotes/origin/HEAD`) are aliases, not branches.
+    if !symref.is_empty() {
+        return Ok(None);
+    }
+
+    let (remote, name) = if let Some(local) = refname.strip_prefix("refs/heads/") {
+        (None, local)
+    } else if let Some((remote, branch)) = refname
+        .strip_prefix("refs/remotes/")
+        .and_then(|remote_ref| remote_ref.split_once('/'))
+    {
+        (Some(remote.to_string()), branch)
+    } else {
+        return Err(GitCommandError::InvalidOutput(format!(
+            "unexpected refname in git for-each-ref output: {refname}"
+        )));
+    };
+
+    Ok(Some(BranchInfo {
+        name: name.to_string(),
+        remote,
+        rev: rev.to_string(),
+        description: description.to_string(),
+    }))
+}
+
 impl From<GitCommandError> for GitRemoteCommandError {
     fn from(err: GitCommandError) -> Self {
-        match err {
-            ref e if e.is_access_denied() => {
-                debug!("Access denied: {err}");
-                GitRemoteCommandError::AccessDenied
-            },
-            GitCommandError::BadExit(_, ref stdout, _)
-                if stdout.contains("[rejected] (fetch first)") =>
-            {
-                debug!("Branches diverged: {err}");
-                GitRemoteCommandError::Diverged
-            },
-            GitCommandError::BadExit(_, _, ref stderr)
-                if stderr.starts_with(REF_NOT_FOUND_ERR_PREFIX) =>
-            {
-                let ref_name = stderr.strip_prefix(REF_NOT_FOUND_ERR_PREFIX).unwrap();
-                debug!("Ref not found: {ref_name}");
-                GitRemoteCommandError::RefNotFound(ref_name.to_string())
-            },
-            GitCommandError::BadExit(_, _, ref stderr)
-                if stderr.starts_with(REMOTE_BRANCH_NOT_FOUND_ERR_PREFIX) =>
-            {
-                let branch_name = stderr
-                    .strip_prefix(REMOTE_BRANCH_NOT_FOUND_ERR_PREFIX)
-                    .unwrap();
-                let branch_name = branch_name.strip_suffix(" to clone").unwrap_or(branch_name);
-                debug!("Could not find remote branch: {branch_name}");
-                GitRemoteCommandError::RefNotFound(branch_name.to_string())
-            },
-            GitCommandError::BadExit(_, _, ref stderr)
-                if stderr.starts_with(REMOTE_BRANCH_NOT_FOUND_IN_UPSTREAM_ERR_PREFIX) =>
-            {
-                let branch_name = stderr
-                    .strip_prefix(REMOTE_BRANCH_NOT_FOUND_IN_UPSTREAM_ERR_PREFIX)
-                    .unwrap();
-                let branch_name = branch_name
-                    .strip_suffix(" not found in upstream origin")
-                    .unwrap_or(branch_name);
-                debug!("Could not find remote branch in upstream: {branch_name}");
-                GitRemoteCommandError::RefNotFound(branch_name.to_string())
-            },
-            e => GitRemoteCommandError::Command(e),
+        if err.is_access_denied() {
+            debug!("Access denied: {err}");
+            return GitRemoteCommandError::AccessDenied;
         }
+        if let GitCommandError::BadExit(_, ref stdout, ref stderr) = err {
+            if stdout.contains("[rejected] (fetch first)") {
+                debug!("Branches diverged: {err}");
+                return GitRemoteCommandError::Diverged;
+            }
+            if let Some(ref_name) = parse_ref_not_found(stderr) {
+                debug!("Ref not found: {ref_name}");
+                return GitRemoteCommandError::RefNotFound(ref_name.to_string());
+            }
+        }
+        GitRemoteCommandError::Command(err)
     }
 }
 
@@ -1297,50 +1330,20 @@ impl GitProvider for GitCommandProvider {
 
     fn list_branches(&self) -> Result<Vec<BranchInfo>, Self::ListBranchesError> {
         let mut command = self.new_command();
-        command.arg("branch");
-        command.args(["--all", "--verbose"]);
+        command.args([
+            "for-each-ref",
+            "--format=%(refname)%09%(objectname)%09%(symref)%09%(contents:subject)",
+            "refs/heads",
+            "refs/remotes",
+        ]);
 
-        let info = GitCommandProvider::run_command(&mut command)?
+        let output = GitCommandProvider::run_command(&mut command)?;
+        output
             .to_string_lossy()
             .lines()
-            .map(|line| {
-                // split all lines into three parts (undoing git's default format)
-                // using the `--format` option failed on me to produce any useful output at all
-                // If using the git cli that would probably be the better way
-                // of providing parseable data.
-                //
-                // the git output is formatted as
-                // [*] <name> <whitespace> <rev hash> <whitespace> <subject>
-                //  L present iff branch is currently checked out
-
-                // the active branch is denoted by a leading '*', which cannot be disabled?
-                let (full_name, rest) =
-                    line.trim_start_matches('*').trim().split_once(' ').unwrap();
-                // hash part
-                let (hash, rest) = rest.trim().split_once(' ').unwrap();
-                // description
-                let description = rest.trim_start();
-                (full_name, hash, description)
-            })
-            .map(|(full_name, hash, description)| {
-                // discard unknown remotes
-                let (remote, name) = match full_name
-                    .strip_prefix("remotes/")
-                    .and_then(|remote| remote.split_once('/'))
-                {
-                    Some((remote, name)) => (Some(remote), name),
-                    None => (None, full_name),
-                };
-                BranchInfo {
-                    name: name.to_string(),
-                    remote: remote.map(String::from),
-                    rev: hash.to_string(),
-                    description: description.to_string(),
-                }
-            })
-            .collect();
-
-        Ok(info)
+            .filter(|line| !line.is_empty())
+            .filter_map(|line| parse_branch_info_line(line).transpose())
+            .collect()
     }
 
     fn list_files_untracked(&self, path: &Path) -> Result<Vec<String>, GitCommandError> {
@@ -1393,23 +1396,15 @@ impl GitProvider for GitCommandProvider {
         command.arg(rev);
 
         let out = GitCommandProvider::run_command(&mut command)?;
-        if let Some(output) = out.to_str() {
-            if let Ok(count) = output.trim().parse::<u64>() {
-                Ok(count)
-            } else {
-                Err(GitCommandError::BadExit(
-                    1,
-                    out.into_string().unwrap(),
-                    "Unable to parse rev-list output".to_string(),
-                ))
-            }
-        } else {
-            Err(GitCommandError::BadExit(
+        let output = out.to_string_lossy();
+        let Ok(count) = output.trim().parse::<u64>() else {
+            return Err(GitCommandError::BadExit(
                 1,
-                out.into_string().unwrap(),
+                output.into_owned(),
                 "Unable to parse rev-list output".to_string(),
-            ))
-        }
+            ));
+        };
+        Ok(count)
     }
 
     fn rev_date(&self, rev: &str) -> Result<DateTime<Utc>, Self::ShowDateError> {
@@ -1421,23 +1416,15 @@ impl GitProvider for GitCommandProvider {
         command.arg(rev);
 
         let out = GitCommandProvider::run_command(&mut command)?;
-        if let Some(output) = out.to_str() {
-            if let Ok(date_fixed_offset) = DateTime::parse_from_rfc2822(output.trim()) {
-                Ok(date_fixed_offset.with_timezone(&Utc))
-            } else {
-                Err(GitCommandError::BadExit(
-                    1,
-                    out.into_string().unwrap(),
-                    "Unable to parse date in git show output".to_string(),
-                ))
-            }
-        } else {
-            Err(GitCommandError::BadExit(
+        let output = out.to_string_lossy();
+        let Ok(date_fixed_offset) = DateTime::parse_from_rfc2822(output.trim()) else {
+            return Err(GitCommandError::BadExit(
                 1,
-                out.into_string().unwrap(),
-                "Git show command returned an error.".to_string(),
-            ))
-        }
+                output.into_owned(),
+                "Unable to parse date in git show output".to_string(),
+            ));
+        };
+        Ok(date_fixed_offset.with_timezone(&Utc))
     }
 
     /// Returns a list of remote names configured for this repo.
@@ -1448,10 +1435,10 @@ impl GitProvider for GitCommandProvider {
             .into_string()
             .map_err(|s| GitCommandError::InvalidOutput(s.to_string_lossy().to_string()))?;
         let remotes = output
-            .trim()
-            .split('\n')
-            .map(|s| s.to_string())
-            .collect::<Vec<_>>();
+            .lines()
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
         Ok(remotes)
     }
 
@@ -1478,10 +1465,11 @@ impl GitProvider for GitCommandProvider {
             .into_string()
             .map_err(|s| GitCommandError::InvalidOutput(s.to_string_lossy().to_string()))?;
         let branches = output
-            .trim()
-            .split('\n')
-            .map(|s| s.trim().to_string())
-            .collect::<Vec<_>>();
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
         Ok(branches)
     }
 
@@ -1528,7 +1516,12 @@ pub mod tests {
 
     use std::collections::HashMap;
     use std::fs;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::{SocketAddr, TcpListener, TcpStream};
     use std::os::unix::fs::PermissionsExt;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread;
 
     use pretty_assertions::assert_eq;
     use tempfile::TempDir;
@@ -1539,7 +1532,94 @@ pub mod tests {
         let mut options = GitCommandOptions::default();
         options.add_config_flag("user.name", "Test User");
         options.add_config_flag("user.email", "test@example.com");
+        // Pin the initial branch so tests creating `main` do not collide on
+        // git builds or user configs where `init.defaultBranch` is `main`.
+        options.add_config_flag("init.defaultBranch", "master");
         options
+    }
+
+    /// Configure `options` so git ignores host config, `~/.netrc`, and terminal prompts.
+    fn configure_isolated_http_options(
+        options: &mut GitCommandOptions,
+        home: &Path,
+        credential_helper: &str,
+    ) {
+        options.add_env_var("HOME", home.to_string_lossy());
+        options.add_env_var("GIT_CONFIG_SYSTEM", "/dev/null");
+        options.add_env_var("GIT_CONFIG_GLOBAL", "/dev/null");
+        options.add_env_var("GIT_TERMINAL_PROMPT", "0");
+        options.add_config_flag("credential.helper", credential_helper);
+    }
+
+    /// Wrap git in `repo` with a shell script prefix that falls back to `GIT_BIN`.
+    fn wrap_git_with_script(repo: &mut GitCommandProvider, tempdir: &TempDir, prefix: &str) {
+        let git_wrapper = tempdir.path().join("git-wrapper");
+        fs::write(
+            &git_wrapper,
+            format!("#!/bin/sh\n{prefix}\nexec \"{}\" \"$@\"\n", *GIT_BIN),
+        )
+        .unwrap();
+        let mut permissions = fs::metadata(&git_wrapper).unwrap().permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&git_wrapper, permissions).unwrap();
+        repo.options.set_exe(git_wrapper.to_string_lossy());
+    }
+
+    struct MockHttpServer {
+        url: String,
+        addr: SocketAddr,
+        shutdown: Arc<AtomicBool>,
+        handle: Option<thread::JoinHandle<()>>,
+    }
+
+    impl MockHttpServer {
+        fn start(status_line: &'static str, extra_headers: &'static str) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let shutdown = Arc::new(AtomicBool::new(false));
+            let thread_shutdown = Arc::clone(&shutdown);
+
+            let handle = thread::spawn(move || {
+                for stream in listener.incoming() {
+                    if thread_shutdown.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let Ok(mut stream) = stream else {
+                        continue;
+                    };
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    while let Ok(n) = reader.read_line(&mut line) {
+                        if n == 0 || line == "\r\n" || line == "\n" {
+                            break;
+                        }
+                        line.clear();
+                    }
+                    let response = format!(
+                        "HTTP/1.1 {status_line}\r\n{extra_headers}Content-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                    let _ = stream.flush();
+                }
+            });
+
+            Self {
+                url: format!("http://{addr}/repo.git"),
+                addr,
+                shutdown,
+                handle: Some(handle),
+            }
+        }
+    }
+
+    impl Drop for MockHttpServer {
+        fn drop(&mut self) {
+            self.shutdown.store(true, Ordering::SeqCst);
+            let _ = TcpStream::connect(self.addr);
+            if let Some(handle) = self.handle.take() {
+                let _ = handle.join();
+            }
+        }
     }
 
     pub fn init_temp_repo(bare: bool) -> (GitCommandProvider, tempfile::TempDir) {
@@ -1871,19 +1951,11 @@ pub mod tests {
     #[test]
     fn missing_branch_with_git_wrapper_stderr_returns_does_not_exist() {
         let (mut repo, tempdir_handle) = init_temp_repo(false);
-        let git_wrapper = tempdir_handle.path().join("git-wrapper");
-        fs::write(
-            &git_wrapper,
-            format!(
-                "#!/bin/sh\nprintf '%s\\n' 'wrapper diagnostic' >&2\nexec \"{}\" \"$@\"\n",
-                &*GIT_BIN
-            ),
-        )
-        .unwrap();
-        let mut permissions = fs::metadata(&git_wrapper).unwrap().permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&git_wrapper, permissions).unwrap();
-        repo.options.set_exe(git_wrapper.to_string_lossy());
+        wrap_git_with_script(
+            &mut repo,
+            &tempdir_handle,
+            "printf '%s\\n' 'wrapper diagnostic' >&2",
+        );
 
         match repo.branch_hash("branch_1") {
             Err(GitCommandBranchHashError::DoesNotExist) => {},
@@ -2061,15 +2133,15 @@ pub mod tests {
     #[test]
     fn test_push_access_denied() {
         let (mut repo, _tempdir_handle) = init_temp_repo(false);
+        let fake_home = tempfile::tempdir().unwrap();
         repo.add_remote("origin", "https://github.com/torvalds/linux")
             .unwrap();
 
         {
             let options = repo.get_options_mut();
-            options.add_env_var("GIT_CONFIG_SYSTEM", "/dev/null");
-            options.add_env_var("GIT_CONFIG_GLOBAL", "/dev/null");
-            options.add_config_flag(
-                "credential.helper",
+            configure_isolated_http_options(
+                options,
+                fake_home.path(),
                 r#"!f(){ echo "username="; echo "password="; }; f"#,
             );
             options.add_config_flag("user.name", "testuser");
@@ -2086,15 +2158,13 @@ pub mod tests {
     #[test]
     fn test_fetch_access_denied() {
         let (mut repo, _tempdir_handle) = init_temp_repo(false);
+        let fake_home = tempfile::tempdir().unwrap();
         repo.add_remote("origin", "https://github.com/flox/flox-private")
             .unwrap();
 
-        repo.get_options_mut()
-            .add_env_var("GIT_CONFIG_SYSTEM", "/dev/null");
-        repo.get_options_mut()
-            .add_env_var("GIT_CONFIG_GLOBAL", "/dev/null");
-        repo.get_options_mut().add_config_flag(
-            "credential.helper",
+        configure_isolated_http_options(
+            repo.get_options_mut(),
+            fake_home.path(),
             r#"!f(){ echo "username="; echo "password="; }; f"#,
         );
 
@@ -2107,12 +2177,12 @@ pub mod tests {
     #[test]
     fn test_clone_access_denied() {
         let tempdir = tempfile::tempdir().unwrap();
+        let fake_home = tempfile::tempdir().unwrap();
         let mut options = GitCommandOptions::default();
 
-        options.add_env_var("GIT_CONFIG_SYSTEM", "/dev/null");
-        options.add_env_var("GIT_CONFIG_GLOBAL", "/dev/null");
-        options.add_config_flag(
-            "credential.helper",
+        configure_isolated_http_options(
+            &mut options,
+            fake_home.path(),
             r#"!f(){ echo "username="; echo "password="; }; f"#,
         );
 
@@ -2520,5 +2590,263 @@ pub mod tests {
             .get_current_branch_remote_info("refs/heads/release")
             .expect_err("refs/heads/release does not exist as its own ref");
         assert!(matches!(err, GitCommandGetOriginError::NoUpstream));
+    }
+
+    #[test]
+    fn list_branches_handles_empty_commit_subject() {
+        let (repo, _tempdir) = init_temp_repo(false);
+        let file = repo.path.join("empty-msg");
+        fs::write(&file, "content").unwrap();
+        repo.add(&[&file]).unwrap();
+        GitCommandProvider::run_command(repo.new_command().args([
+            "commit",
+            "--allow-empty-message",
+            "-m",
+            "",
+        ]))
+        .unwrap();
+
+        let rev = repo.branch_hash("master").unwrap();
+        assert_eq!(repo.list_branches().unwrap(), vec![BranchInfo {
+            name: "master".to_string(),
+            remote: None,
+            rev,
+            description: String::new(),
+        }]);
+    }
+
+    #[test]
+    fn list_branches_skips_detached_head_and_remote_symref() {
+        let (remote, _remote_dir) = init_temp_repo(false);
+        remote.checkout("main", true).unwrap();
+        commit_file(&remote, "init");
+        let main_rev = remote.branch_hash("main").unwrap();
+
+        let clone_dir = tempfile::tempdir().unwrap();
+        let mut repo = <GitCommandProvider as GitProvider>::clone(
+            repo_local_url(&remote),
+            clone_dir.path(),
+            false,
+        )
+        .unwrap();
+        repo.set_options(test_git_options());
+
+        // Add a local branch with `/` and an empty subject, then detach HEAD.
+        repo.checkout("feature/empty", true).unwrap();
+        let file = repo.path.join("empty-msg");
+        fs::write(&file, "content").unwrap();
+        repo.add(&[&file]).unwrap();
+        GitCommandProvider::run_command(repo.new_command().args([
+            "commit",
+            "--allow-empty-message",
+            "-m",
+            "",
+        ]))
+        .unwrap();
+        let feature_rev = repo.branch_hash("feature/empty").unwrap();
+        GitCommandProvider::run_command(repo.new_command().args(["checkout", "--detach", "HEAD"]))
+            .unwrap();
+
+        assert_eq!(repo.list_branches().unwrap(), vec![
+            BranchInfo {
+                name: "feature/empty".to_string(),
+                remote: None,
+                rev: feature_rev,
+                description: String::new(),
+            },
+            BranchInfo {
+                name: "main".to_string(),
+                remote: None,
+                rev: main_rev.clone(),
+                description: "init".to_string(),
+            },
+            BranchInfo {
+                name: "main".to_string(),
+                remote: Some("origin".to_string()),
+                rev: main_rev,
+                description: "init".to_string(),
+            },
+        ]);
+    }
+
+    #[test]
+    fn list_branches_empty_repo_returns_empty_vec() {
+        let (repo, _tempdir) = init_temp_repo(false);
+        assert_eq!(repo.list_branches().unwrap(), vec![]);
+    }
+
+    #[test]
+    fn rev_count_returns_error_on_non_utf8_output() {
+        let (mut repo, tempdir) = init_temp_repo(false);
+        commit_file(&repo, "init");
+        wrap_git_with_script(
+            &mut repo,
+            &tempdir,
+            "for arg in \"$@\"; do\n\
+             \tcase \"$arg\" in rev-list) printf '\\377\\376'; exit 0 ;; esac\n\
+             done",
+        );
+
+        let err = repo.rev_count("HEAD").unwrap_err();
+        assert!(matches!(
+            err,
+            GitCommandError::BadExit(1, ref out, _) if out == "\u{FFFD}\u{FFFD}"
+        ));
+    }
+
+    #[test]
+    fn rev_date_returns_error_on_non_utf8_output() {
+        let (mut repo, tempdir) = init_temp_repo(false);
+        commit_file(&repo, "init");
+        wrap_git_with_script(
+            &mut repo,
+            &tempdir,
+            "for arg in \"$@\"; do\n\
+             \tcase \"$arg\" in show) printf '\\377\\376'; exit 0 ;; esac\n\
+             done",
+        );
+
+        let err = repo.rev_date("HEAD").unwrap_err();
+        assert!(matches!(
+            err,
+            GitCommandError::BadExit(1, ref out, _) if out == "\u{FFFD}\u{FFFD}"
+        ));
+    }
+
+    #[test]
+    fn remotes_returns_empty_vec_when_none_configured() {
+        let (repo, _tempdir) = init_temp_repo(false);
+        assert_eq!(repo.remotes().unwrap(), Vec::<String>::new());
+
+        repo.add_remote("origin", "https://example.invalid/repo.git")
+            .unwrap();
+        assert_eq!(repo.remotes().unwrap(), vec!["origin".to_string()]);
+    }
+
+    #[test]
+    fn remote_branches_containing_revision_returns_empty_vec_when_none_match() {
+        let (remote, _remote_dir) = init_temp_repo(true);
+        let (repo, _tempdir) = init_temp_repo(false);
+        repo.checkout("main", true).unwrap();
+        commit_file(&repo, "pushed");
+        let pushed_rev = repo.status().unwrap().rev;
+        repo.add_remote("origin", &repo_local_url(&remote)).unwrap();
+        repo.push_ref("origin", "main", false).unwrap();
+        repo.fetch().unwrap();
+
+        assert_eq!(
+            repo.remote_branches_containing_revision(&pushed_rev)
+                .unwrap(),
+            vec!["origin/main".to_string()]
+        );
+
+        commit_file(&repo, "unpushed");
+        let unpushed_rev = repo.status().unwrap().rev;
+        assert_eq!(
+            repo.remote_branches_containing_revision(&unpushed_rev)
+                .unwrap(),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn is_access_denied_matches_http_401_and_403_variants() {
+        for stderr in [
+            "fatal: could not read Username for 'http://127.0.0.1:8080': terminal prompts disabled",
+            "fatal: unable to access 'http://127.0.0.1:8080/repo.git/': The requested URL returned error: 401",
+            "fatal: unable to access 'http://127.0.0.1:8080/repo.git/': The requested URL returned error: 403",
+            "remote: Permission to torvalds/linux.git denied to user.\nfatal: unable to access 'https://github.com/torvalds/linux/': The requested URL returned error: 403",
+        ] {
+            let err = GitCommandError::BadExit(128, String::new(), stderr.to_string());
+            assert!(
+                err.is_access_denied(),
+                "expected access denied for: {stderr}"
+            );
+            assert!(matches!(
+                GitRemoteCommandError::from(err),
+                GitRemoteCommandError::AccessDenied
+            ));
+        }
+    }
+
+    #[test]
+    fn remote_error_matches_ref_not_found_after_banner_lines() {
+        for (stderr, expected) in [
+            (
+                "remote: Welcome to server\nfatal: couldn't find remote ref refs/heads/missing\nfatal: trailing",
+                "refs/heads/missing",
+            ),
+            (
+                "remote: Welcome to server\nwarning: Could not find remote branch missing to clone",
+                "missing",
+            ),
+            (
+                "Cloning into '/tmp/repo'...\nfatal: Remote branch missing not found in upstream origin",
+                "missing",
+            ),
+        ] {
+            let err = GitCommandError::BadExit(128, String::new(), stderr.to_string());
+            match GitRemoteCommandError::from(err) {
+                GitRemoteCommandError::RefNotFound(found) => assert_eq!(found, expected),
+                other => panic!("expected RefNotFound({expected:?}), got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn local_http_401_and_403_return_access_denied_for_clone_fetch_and_push_ref() {
+        let cases = [
+            (
+                "401 Unauthorized",
+                "WWW-Authenticate: Basic realm=\"git\"\r\n",
+                "",
+            ),
+            (
+                "401 Unauthorized",
+                "WWW-Authenticate: Basic realm=\"git\"\r\n",
+                r#"!f(){ echo "username="; echo "password="; }; f"#,
+            ),
+            ("403 Forbidden", "", ""),
+        ];
+
+        for (status_line, extra_headers, helper) in cases {
+            let server = MockHttpServer::start(status_line, extra_headers);
+            let fake_home = tempfile::tempdir().unwrap();
+
+            // `clone_branch_with`
+            let clone_dir = tempfile::tempdir().unwrap();
+            let mut clone_opts = test_git_options();
+            configure_isolated_http_options(&mut clone_opts, fake_home.path(), helper);
+            let clone_err = GitCommandProvider::clone_branch_with(
+                clone_opts,
+                &server.url,
+                clone_dir.path(),
+                "main",
+                false,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(clone_err, GitRemoteCommandError::AccessDenied),
+                "clone {status_line} ({helper}) returned {clone_err:?}"
+            );
+
+            // `fetch` and `push_ref`
+            let (mut repo, _repo_dir) = init_temp_repo(false);
+            configure_isolated_http_options(repo.get_options_mut(), fake_home.path(), helper);
+            repo.add_remote("origin", &server.url).unwrap();
+            commit_file(&repo, "init");
+
+            let fetch_err = repo.fetch().unwrap_err();
+            assert!(
+                matches!(fetch_err, GitRemoteCommandError::AccessDenied),
+                "fetch {status_line} ({helper}) returned {fetch_err:?}"
+            );
+
+            let push_err = repo.push_ref("origin", "HEAD", false).unwrap_err();
+            assert!(
+                matches!(push_err, GitRemoteCommandError::AccessDenied),
+                "push_ref {status_line} ({helper}) returned {push_err:?}"
+            );
+        }
     }
 }

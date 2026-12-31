@@ -314,8 +314,8 @@ mod header_tests {
             true,
         );
         assert!(
-            matches!(result, Err(GitRemoteCommandError::Command(_))),
-            "Expected clone to fail with a command error, got: {result:?}"
+            matches!(result, Err(GitRemoteCommandError::AccessDenied)),
+            "Expected clone to fail with access denied, got: {result:?}"
         );
     }
 
