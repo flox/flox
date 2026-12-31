@@ -148,7 +148,7 @@ pub enum ManagedEnvironmentError {
         "Unpublished changes in {0}. Run 'flox push -r {0}' before making another automatic change."
     )]
     Unpublished(RemoteEnvironmentRef),
-    #[error("The environment changed on FloxHub. Review the latest changes before retrying.")]
+    #[error("The environment changed on FloxHub.")]
     RemoteChanged,
     #[error("failed to push environment")]
     Push(#[source] GitRemoteCommandError),

@@ -459,7 +459,7 @@ pub fn format_managed_error(err: &ManagedEnvironmentError) -> String {
             formatdoc! {"
                 FloxHub rejected the push.
                 {reason}
-                Correct the problem and retry the command."
+                Correct the problem and retry the push."
             }
         },
         ManagedEnvironmentError::Push(_) => display_chain(err),

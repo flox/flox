@@ -103,40 +103,63 @@ pub struct RemoteChange {
     before: String,
 }
 
+#[derive(Debug, Error)]
+pub enum RemoteChangeError {
+    #[error(transparent)]
+    Restored(ManagedEnvironmentError),
+    #[error("{rejection}. Could not restore the local environment: {restore}")]
+    RestoreFailed {
+        #[source]
+        rejection: Box<ManagedEnvironmentError>,
+        restore: Box<EnvironmentError>,
+    },
+    #[error(transparent)]
+    Other(#[from] EnvironmentError),
+}
+
 impl RemoteChange {
-    pub fn publish(self, env: &mut RemoteEnvironment, flox: &Flox) -> Result<(), EnvironmentError> {
-        let attempted = env.inner.verify_single_change(&self.before)?;
-        match env.inner.push_revision(flox, false, &attempted) {
-            Ok(PushResult::Updated) => Ok(()),
+    pub fn publish(
+        self,
+        env: &mut RemoteEnvironment,
+        flox: &Flox,
+    ) -> Result<(), RemoteChangeError> {
+        let attempted = env
+            .inner
+            .verify_single_change(&self.before)
+            .map_err(EnvironmentError::from)?;
+        let rejection = match env.inner.push_revision(flox, false, &attempted) {
+            Ok(PushResult::Updated) => return Ok(()),
             Ok(PushResult::UpToDate) => {
                 // Another writer may have already published this revision.
                 env.pull(flox, false)?;
                 if env.compare_remote()? != BranchOrd::Equal {
-                    return Err(ManagedEnvironmentError::PushUnconfirmed.into());
+                    return Err(
+                        EnvironmentError::from(ManagedEnvironmentError::PushUnconfirmed).into(),
+                    );
                 }
-                Ok(())
+                return Ok(());
             },
-            Err(
-                err @ EnvironmentError::ManagedEnvironment(
-                    ManagedEnvironmentError::AccessDenied
-                    | ManagedEnvironmentError::Diverged(_)
-                    | ManagedEnvironmentError::Push(_),
-                ),
-            ) => {
-                env.inner
-                    .restore_rejected_change(flox, &self.before, &attempted)?;
-                if matches!(
-                    err,
-                    EnvironmentError::ManagedEnvironment(
-                        ManagedEnvironmentError::Diverged(_)
-                            | ManagedEnvironmentError::Push(GitRemoteCommandError::Diverged)
-                    )
-                ) {
-                    return Err(ManagedEnvironmentError::RemoteChanged.into());
-                }
-                Err(err)
-            },
-            Err(err) => Err(err),
+            Err(EnvironmentError::ManagedEnvironment(
+                ManagedEnvironmentError::Diverged(_)
+                | ManagedEnvironmentError::Push(GitRemoteCommandError::Diverged),
+            )) => ManagedEnvironmentError::RemoteChanged,
+            Err(EnvironmentError::ManagedEnvironment(
+                err @ (ManagedEnvironmentError::AccessDenied
+                | ManagedEnvironmentError::Push(GitRemoteCommandError::Rejected(_))),
+            )) => err,
+            Err(err) => return Err(err.into()),
+        };
+
+        // Only a completed restore makes it safe to suggest reapplying the change.
+        match env
+            .inner
+            .restore_rejected_change(flox, &self.before, &attempted)
+        {
+            Ok(()) => Err(RemoteChangeError::Restored(rejection)),
+            Err(restore) => Err(RemoteChangeError::RestoreFailed {
+                rejection: Box::new(rejection),
+                restore: Box::new(restore),
+            }),
         }
     }
 }

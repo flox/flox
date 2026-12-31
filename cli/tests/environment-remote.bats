@@ -688,6 +688,9 @@ if [[ " $* " == *" push --porcelain dynamicorigin "* ]]; then
       ;;
   esac
 fi
+if [[ "$PUSH_SCENARIO" == fail-restore && -f "$PUSH_LOG" && " $* " == *" update-ref "* ]]; then
+  exit 128
+fi
 if [[ "$PUSH_SCENARIO" == fail-fetch && -f "$PUSH_LOG" && " $* " == *" fetch dynamicorigin "* ]]; then
   exit 128
 fi
@@ -805,6 +808,8 @@ EOF
   '
   assert_failure
   assert_output --partial "aarch64-linux: cannot build package"
+  assert_output --partial "Undid the local change."
+  assert_output --partial "Delete this file when you no longer need it."
   assert_output --partial "flox edit -r owner/test -f"
   local saved
   saved=$(find "$FLOX_CACHE_DIR" -maxdepth 1 -name 'manifest-*.toml')
@@ -823,6 +828,8 @@ EOF
   run "$FLOX_BIN" install -r owner/test hello
   assert_failure
   assert_output --partial "aarch64-linux: cannot build package"
+  assert_output --partial "Undid the local change."
+  assert_output --partial "run the command again."
   chmod -x "$FLOXHUB_FLOXMETA_DIR/hooks/pre-receive"
   "$FLOX_BIN" install -r owner/test hello
   export _FLOX_USE_CATALOG_MOCK="$GENERATED_DATA/resolve/hello.yaml"
@@ -886,10 +893,46 @@ version = 1
 EOF
   assert_failure
   assert_output --partial "Could not confirm"
+  assert_output --partial "flox push -r owner/test"
+  refute_output --partial "flox edit -r owner/test -f"
+  refute_output --partial "Undid the local change."
   assert_equal "$(cat "$PUSH_LOG")" push
   unset GIT_PKG
   "$FLOX_BIN" push -r owner/test
   git -C "$FLOXHUB_FLOXMETA_DIR" show test:2/env/manifest.toml | grep disconnected
+}
+
+@test "remote sync reports both rejection and a failed restore" {
+  make_empty_remote_env
+  export FLOX_REMOTE_SYNC=true
+  reject_updates
+  intercept_push fail-restore
+  run "$FLOX_BIN" edit -r owner/test -f - <<'EOF'
+version = 1
+# save me
+EOF
+  assert_failure
+  assert_output --partial "aarch64-linux: cannot build package"
+  assert_output --partial "Could not restore the local environment"
+  refute_output --partial "Undid the local change."
+  refute_output --partial "flox edit -r owner/test -f"
+  grep 'save me' "$FLOX_CACHE_DIR"/manifest-*.toml
+}
+
+@test "remote sync suggests a pull when only the refresh failed" {
+  make_empty_remote_env
+  export FLOX_REMOTE_SYNC=true
+  intercept_push fail-fetch
+  run "$FLOX_BIN" edit -r owner/test -f - <<'EOF'
+version = 1
+# accepted
+EOF
+  assert_failure
+  assert_output --partial "FloxHub accepted the push"
+  assert_output --partial "flox pull -r owner/test"
+  refute_output --partial "flox edit -r owner/test -f"
+  refute_output --partial "flox push -r owner/test"
+  git -C "$FLOXHUB_FLOXMETA_DIR" show test:2/env/manifest.toml | grep accepted
 }
 
 @test "remote sync does not publish directory changes or unchanged edits" {
@@ -937,8 +980,24 @@ EOF
   '
   assert_failure
   assert_output --partial "environment changed on FloxHub"
+  assert_output --partial "flox pull -r owner/test"
+  assert_output --partial "flox edit -r owner/test"
+  assert_output --partial "merge your saved edits"
+  refute_output --partial "flox edit -r owner/test -f"
   git -C "$FLOXHUB_FLOXMETA_DIR" show test:2/env/manifest.toml | grep 'concurrent writer'
   grep 'local edit' "$FLOX_CACHE_DIR"/manifest-*.toml
-  printf 'version = 1\n# retry\n' | "$FLOX_BIN" edit -r owner/test -f -
-  git -C "$FLOXHUB_FLOXMETA_DIR" show test:3/env/manifest.toml | grep retry
+  "$FLOX_BIN" pull -r owner/test
+  cat >editor <<'EOF'
+#!/usr/bin/env bash
+grep 'local edit' "$FLOX_CACHE_DIR"/manifest-*.toml >>"$1"
+EOF
+  run expect -c '
+    set timeout 30
+    spawn $env(FLOX_BIN) edit -r owner/test
+    expect eof
+    exit [lindex [wait] 3]
+  '
+  assert_success
+  git -C "$FLOXHUB_FLOXMETA_DIR" show test:3/env/manifest.toml | grep 'concurrent writer'
+  git -C "$FLOXHUB_FLOXMETA_DIR" show test:3/env/manifest.toml | grep 'local edit'
 }
