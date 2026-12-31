@@ -13,10 +13,10 @@ use flox_core::activate::context::ActivateMode;
 use flox_events::{CliEnvironmentPayload, EventKind, EventsHub};
 use flox_manifest::interfaces::AsLatestSchema;
 use flox_manifest::lockfile::Lockfile;
-use flox_manifest::parsed::common::ContainerizeConfig;
+use flox_manifest::parsed::common::{Containerize as ManifestContainerize, ContainerizeConfig};
 use flox_rust_sdk::flox::Flox;
 use flox_rust_sdk::models::environment::Environment;
-use flox_rust_sdk::providers::container_builder::{ContainerBuilder, MkContainerNix};
+use flox_rust_sdk::providers::container_builder::{ContainerBuilder, MkContainerNix, OCIConfig};
 use flox_rust_sdk::utils::{ReaderExt, WireTap};
 use indoc::{formatdoc, indoc};
 use macos_containerize_proxy::ContainerizeProxy;
@@ -111,15 +111,8 @@ impl Containerize {
             let mode = self
                 .mode
                 .unwrap_or(manifest.options.activate.mode.clone().unwrap_or_default());
-            let container_config = manifest
-                .containerize
-                .as_ref()
-                .and_then(|c| c.config.clone())
-                .or_else(|| should_extend_config(&self.labels).then(Default::default))
-                .map(|mut c| {
-                    extend_config(&self.labels, &mut c);
-                    c.into()
-                });
+            let container_config =
+                build_container_config(manifest.containerize.as_ref(), &self.labels);
             // this method is only executed on linux
             #[cfg_attr(not(target_os = "linux"), allow(deprecated))]
             let builder = MkContainerNix::new(
@@ -152,8 +145,17 @@ impl Containerize {
     }
 }
 
-fn should_extend_config(labels: &[String]) -> bool {
-    labels.is_empty()
+fn build_container_config(
+    manifest_containerize: Option<&ManifestContainerize>,
+    labels: &[String],
+) -> Option<OCIConfig> {
+    manifest_containerize
+        .and_then(|c| c.config.clone())
+        .or_else(|| (!labels.is_empty()).then(Default::default))
+        .map(|mut config| {
+            extend_config(labels, &mut config);
+            config.into()
+        })
 }
 
 fn extend_config(labels: &[String], config: &mut ContainerizeConfig) {
@@ -568,5 +570,67 @@ mod tests {
         assert!(temp_env::with_var("PATH", neither_path, || {
             docker_target.validate_in_path().is_err()
         }));
+    }
+
+    #[test]
+    fn build_container_config_skips_empty_config_without_labels() {
+        assert_eq!(build_container_config(None, &[]), None);
+        assert_eq!(
+            build_container_config(Some(&ManifestContainerize { config: None }), &[]),
+            None
+        );
+    }
+
+    #[test]
+    fn build_container_config_applies_cli_labels_without_manifest_config() {
+        let config = build_container_config(None, &["env=prod".to_string(), "flag".to_string()]);
+        let expected = Some(OCIConfig::from(ContainerizeConfig {
+            labels: Some(
+                [
+                    ("env".to_string(), "prod".to_string()),
+                    ("flag".to_string(), String::new()),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+            ..Default::default()
+        }));
+        assert_eq!(config, expected);
+    }
+
+    #[test]
+    fn build_container_config_merges_cli_labels_with_manifest_config() {
+        let manifest_containerize = ManifestContainerize {
+            config: Some(ContainerizeConfig {
+                user: Some("alice".to_string()),
+                labels: Some(
+                    [
+                        ("a".to_string(), "1".to_string()),
+                        ("b".to_string(), "2".to_string()),
+                    ]
+                    .into_iter()
+                    .collect(),
+                ),
+                ..Default::default()
+            }),
+        };
+        let config = build_container_config(
+            Some(&manifest_containerize),
+            &["b=override".to_string(), "c=3".to_string()],
+        );
+        let expected = Some(OCIConfig::from(ContainerizeConfig {
+            user: Some("alice".to_string()),
+            labels: Some(
+                [
+                    ("a".to_string(), "1".to_string()),
+                    ("b".to_string(), "override".to_string()),
+                    ("c".to_string(), "3".to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+            ..Default::default()
+        }));
+        assert_eq!(config, expected);
     }
 }

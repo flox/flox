@@ -59,14 +59,16 @@
 //! the `--debug` or `-vv` flags. It also reports progress to `stderr` whereas
 //! the final amount of freed disk space is reported to `stdout`.
 
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Child, ChildStderr, ChildStdout, Stdio};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use bpaf::Bpaf;
 use flox_rust_sdk::flox::Flox;
 use flox_rust_sdk::models::env_registry;
 use flox_rust_sdk::providers::nix::nix_base_command;
+use indoc::formatdoc;
 use tracing::{Span, debug, info_span, instrument, trace};
 
 use crate::{message, subcommand_metric};
@@ -245,6 +247,8 @@ fn gc_readers(
     Ok((stdout, reader, proc))
 }
 
+const MAX_STDERR_TAIL_LINES: usize = 20;
+
 /// Runs `nix store gc` and updates the spinner so that there's an indication
 /// that garbage collection hasn't stalled.
 #[instrument(
@@ -256,7 +260,11 @@ fn gc_readers(
 )]
 fn run_store_gc() -> Result<String> {
     let mut cmd = gc_command();
-    let (mut stdout, reader, mut proc) = gc_readers(&mut cmd)?;
+    run_store_gc_command(&mut cmd)
+}
+
+fn run_store_gc_command(cmd: &mut std::process::Command) -> Result<String> {
+    let (mut stdout, reader, mut proc) = gc_readers(cmd)?;
     let (sender, receiver) = std::sync::mpsc::channel::<GcProgress>();
 
     let mut gc_progress = GcProgress::new();
@@ -273,8 +281,9 @@ fn run_store_gc() -> Result<String> {
         // spinner thread only when we need to.
         let reader_thread: std::thread::ScopedJoinHandle<
             '_,
-            std::result::Result<(), anyhow::Error>,
+            std::result::Result<Vec<String>, anyhow::Error>,
         > = s.spawn(move || {
+            let mut stderr_tail = VecDeque::with_capacity(MAX_STDERR_TAIL_LINES);
             for line in reader.lines() {
                 let line = line.context("Failed to read GC process output")?;
                 trace!(line, "line from gc reader");
@@ -285,9 +294,15 @@ fn run_store_gc() -> Result<String> {
                         .context("Background thread exited early")?;
                     gc_progress = new_progress;
                 }
+                if !line.trim().is_empty() {
+                    if stderr_tail.len() == MAX_STDERR_TAIL_LINES {
+                        stderr_tail.pop_front();
+                    }
+                    stderr_tail.push_back(line);
+                }
             }
             debug!("consumed all output, exiting gc reader thread");
-            Ok(())
+            Ok(stderr_tail.into_iter().collect())
         });
         debug!("spawned gc reader thread");
 
@@ -327,12 +342,24 @@ fn run_store_gc() -> Result<String> {
                 .context("failed to read GC process stdout")?;
             buf.trim().to_string()
         };
-        // Wait for the reader thread to exit.
-        reader_thread
+        // Wait for the child and reader thread so the process is always reaped.
+        let status = proc
+            .wait()
+            .context("Failed while waiting for GC process to exit")?;
+        let stderr_tail = reader_thread
             .join()
             .map_err(|_| anyhow!("Background thread panicked"))??;
-        proc.wait()
-            .context("Failed while waiting for GC process to exit")?;
+        if !status.success() {
+            if stderr_tail.is_empty() {
+                bail!("Nix store GC failed: {status}");
+            }
+            bail!(formatdoc! {"
+                Nix store GC failed ({status}).
+                Nix output:
+                {stderr}",
+                stderr = stderr_tail.join("\n"),
+            });
+        }
         debug!("joined gc reader thread");
         Ok::<String, anyhow::Error>(freed_msg)
     })?;
@@ -468,5 +495,52 @@ mod tests {
             GcProgress::DeletingStorePaths(_)
         ));
         assert!(states.next().is_none());
+    }
+
+    fn sh_gc_command(script: &str) -> std::process::Command {
+        let mut cmd = std::process::Command::new("sh");
+        cmd.args(["-c", script]);
+        cmd.stderr(Stdio::piped());
+        cmd.stdout(Stdio::piped());
+        cmd
+    }
+
+    #[test]
+    fn run_store_gc_command_succeeds_and_returns_trimmed_stdout() {
+        let mut cmd = sh_gc_command(
+            "echo 'finding garbage collector roots' >&2; echo '  0 store paths deleted, 0.00 MiB freed  '",
+        );
+        let freed = run_store_gc_command(&mut cmd).unwrap();
+        assert_eq!(freed, "0 store paths deleted, 0.00 MiB freed");
+    }
+
+    #[test]
+    fn run_store_gc_command_fails_and_surfaces_nix_stderr() {
+        let mut cmd = sh_gc_command(
+            "echo 'finding garbage collector roots' >&2; echo 'error: cannot connect to socket' >&2; exit 1",
+        );
+        let err = run_store_gc_command(&mut cmd).unwrap_err().to_string();
+        assert!(err.starts_with("Nix store GC failed ("), "{err}");
+        assert!(err.contains("Nix output:\n"), "{err}");
+        assert!(err.contains("error: cannot connect to socket"), "{err}");
+    }
+
+    #[test]
+    fn run_store_gc_command_fails_with_empty_stderr() {
+        let mut cmd = sh_gc_command("exit 2");
+        let err = run_store_gc_command(&mut cmd).unwrap_err().to_string();
+        assert!(err.starts_with("Nix store GC failed: "), "{err}");
+        assert!(!err.contains("Nix output:"), "{err}");
+    }
+
+    #[test]
+    fn run_store_gc_command_bounds_stderr_tail() {
+        let mut cmd = sh_gc_command(
+            "i=1; while [ $i -le 25 ]; do echo \"noise-$i\" >&2; i=$((i+1)); done; echo 'error: fatal' >&2; exit 1",
+        );
+        let err = run_store_gc_command(&mut cmd).unwrap_err().to_string();
+        assert!(!err.contains("noise-1\n"), "{err}");
+        assert!(err.contains("noise-25"), "{err}");
+        assert!(err.contains("error: fatal"), "{err}");
     }
 }

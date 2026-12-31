@@ -246,7 +246,7 @@ fn convert_error(
             An environment named {env_ref} already exists!
 
             To rename your environment: 'flox edit --name <new name>'
-            To pull and manually re-apply your changes: 'flox delete && flox pull -r {owner}/{name}'
+            To pull and manually re-apply your changes: 'flox delete && flox pull {owner}/{name}'
             To overwrite and force update: 'flox push --force'
         "}
         .into(),
@@ -288,18 +288,23 @@ fn cant_change_owner_error(pointer: &ManagedPointer, owner: EnvironmentOwner) ->
 mod tests {
     use std::str::FromStr;
 
-    use flox_core::data::environment_ref::EnvironmentOwner;
-    use flox_rust_sdk::flox::test_helpers::{flox_instance_with_optional_floxhub, set_test_auth};
+    use flox_core::data::environment_ref::{EnvironmentOwner, RemoteEnvironmentRef};
+    use flox_rust_sdk::flox::test_helpers::{
+        flox_instance,
+        flox_instance_with_optional_floxhub,
+        set_test_auth,
+    };
+    use flox_rust_sdk::models::environment::managed_environment::ManagedEnvironmentError;
     use flox_rust_sdk::models::environment::managed_environment::test_helpers::mock_managed_environment_in;
     use flox_rust_sdk::models::environment::path_environment::test_helpers::new_path_environment_in;
     use flox_rust_sdk::models::environment::remote_environment::RemoteEnvironment;
-    use flox_rust_sdk::models::environment::{Environment, ManagedPointer};
+    use flox_rust_sdk::models::environment::{Environment, EnvironmentError, ManagedPointer};
     use flox_rust_sdk::utils::logging::test_helpers::test_subscriber_message_only;
     use indoc::indoc;
     use pretty_assertions::assert_eq;
     use tracing::instrument::WithSubscriber;
 
-    use super::Push;
+    use super::{Push, convert_error};
     use crate::commands::EnvironmentSelect;
 
     const EMPTY_MANIFEST: &str = "version = 1";
@@ -537,5 +542,43 @@ mod tests {
             The environment on FloxHub is already up to date.
 
         "});
+    }
+
+    #[test]
+    fn convert_error_upstream_already_exists_suggests_pull_without_remote_flag() {
+        let (flox, _tempdir) = flox_instance();
+        let owner = EnvironmentOwner::from_str("owner").unwrap();
+        let name = "my-env".parse().unwrap();
+        let env_ref = RemoteEnvironmentRef::new_from_parts(owner.clone(), name);
+        let pointer = ManagedPointer::new(owner, "my-env".parse().unwrap(), &flox.floxhub);
+
+        let err =
+            EnvironmentError::ManagedEnvironment(ManagedEnvironmentError::UpstreamAlreadyExists {
+                env_ref,
+                upstream: flox.floxhub.base_url().to_string(),
+            });
+
+        let converted = convert_error(err, pointer.clone(), true).to_string();
+        assert_eq!(converted, indoc! {"
+            An environment named owner/my-env already exists!
+
+            To rename your environment: 'flox edit --name <new name>'
+            To pull and manually re-apply your changes: 'flox delete && flox pull owner/my-env'
+            To overwrite and force update: 'flox push --force'
+        "});
+
+        let non_create_err =
+            EnvironmentError::ManagedEnvironment(ManagedEnvironmentError::UpstreamAlreadyExists {
+                env_ref: RemoteEnvironmentRef::new_from_parts(
+                    "owner".parse().unwrap(),
+                    "my-env".parse().unwrap(),
+                ),
+                upstream: flox.floxhub.base_url().to_string(),
+            });
+        let fallback = convert_error(non_create_err, pointer, false);
+        assert!(
+            fallback.downcast_ref::<EnvironmentError>().is_some(),
+            "create_remote=false should preserve original EnvironmentError, got: {fallback}"
+        );
     }
 }
