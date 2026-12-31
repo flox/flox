@@ -75,7 +75,9 @@ fail() {
 #   out_file  : that file (NOT listed in requisites -> out of closure)
 # ----------------------------------------------------------------------------
 fixture="$(mktemp -d "${TMPDIR:-/tmp}/flox-sandbox-tests.XXXXXX")"
-trap 'rm -rf "$fixture"' EXIT
+src_dir="$(mktemp -d "$HOME/flox-sandbox-tests-src.XXXXXX")"
+out_dir="$(mktemp -d "$HOME/flox-sandbox-tests-out.XXXXXX")"
+trap 'rm -rf "$fixture" "$src_dir" "$out_dir"' EXIT
 
 in_store="" in_file="" out_store="" out_file=""
 for d in /nix/store/*/; do
@@ -294,6 +296,101 @@ if [[ "$out" == *".. ("* ]]; then
   pass "warn: relative path reported with resolved realpath in parentheses"
 else
   fail "warn: expected '.. (<realpath>)' in the warning" "$out"
+fi
+
+# openat(dirfd, "outside.txt", O_RDONLY) from a cwd inside $FLOX_SRC_DIR where a
+# decoy "outside.txt" also exists in cwd must resolve dirfd rather than
+# resolving "outside.txt" against cwd (which would match $FLOX_SRC_DIR and
+# bypass enforce mode).
+printf 'decoy\n' > "$src_dir/outside.txt"
+printf 'secret\n' > "$out_dir/outside.txt"
+out="$(cd "$src_dir" && env "$preload_var=$sandbox_lib" FLOX_ENV="$fixture" \
+    FLOX_SANDBOX_ALLOW_DIRS="$allow_dirs" FLOX_SRC_DIR="$src_dir" \
+    FLOX_VIRTUAL_SANDBOX=enforce \
+    "$root/tests/sandbox_probe" openat "$out_dir" outside.txt 2>&1)"; rc=$?
+if [[ $rc -ne 0 && "$out" == *"outside.txt"* && "$out" == *"is not in the sandbox"* && "$out" != *"OPENAT_OK"* ]]; then
+  pass "enforce: openat(out_dirfd, relative) blocked even when decoy exists in FLOX_SRC_DIR cwd"
+else
+  fail "enforce: openat(out_dirfd, relative) bypassed sandbox (rc=$rc)" "$out"
+fi
+
+# In-closure counterpart: openat(in_dirfd, basename, O_RDONLY) from the same
+# $FLOX_SRC_DIR cwd must succeed silently under enforce mode.
+in_dir="$(dirname "$in_file")"
+in_base="$(basename "$in_file")"
+out="$(cd "$src_dir" && env "$preload_var=$sandbox_lib" FLOX_ENV="$fixture" \
+    FLOX_SANDBOX_ALLOW_DIRS="$allow_dirs" FLOX_SRC_DIR="$src_dir" \
+    FLOX_VIRTUAL_SANDBOX=enforce \
+    "$root/tests/sandbox_probe" openat "$in_dir" "$in_base" 2>&1)"; rc=$?
+if [[ $rc -eq 0 && "$out" == *"OPENAT_OK"* && "$out" != *"is not in the sandbox"* ]]; then
+  pass "enforce: openat(in_dirfd, relative) allowed silently"
+else
+  fail "enforce: openat(in_dirfd, relative) should succeed silently (rc=$rc)" "$out"
+fi
+
+# warn mode counterpart: openat(out_dirfd, "outside.txt", O_RDONLY) from
+# $FLOX_SRC_DIR cwd succeeds but flags the resolved out-of-closure path.
+out="$(cd "$src_dir" && env "$preload_var=$sandbox_lib" FLOX_ENV="$fixture" \
+    FLOX_SANDBOX_ALLOW_DIRS="$allow_dirs" FLOX_SRC_DIR="$src_dir" \
+    FLOX_VIRTUAL_SANDBOX=warn \
+    "$root/tests/sandbox_probe" openat "$out_dir" outside.txt 2>&1)"; rc=$?
+if [[ $rc -eq 0 && "$out" == *"OPENAT_OK"* && "$out" == *"outside.txt"* && "$out" == *"is not in the sandbox"* ]]; then
+  pass "warn: openat(out_dirfd, relative) warned with resolved path and allowed"
+else
+  fail "warn: openat(out_dirfd, relative) should warn and succeed (rc=$rc)" "$out"
+fi
+
+# Nonexistent entries in FLOX_SANDBOX_ALLOW_DIRS must be skipped safely during
+# pre-resolution without breaking valid allow-dirs or enforce mode.
+out="$(env "$preload_var=$sandbox_lib" FLOX_ENV="$fixture" \
+    FLOX_SANDBOX_ALLOW_DIRS="/no/such/allow/dir $allow_dirs" \
+    FLOX_VIRTUAL_SANDBOX=enforce \
+    "$root/tests/sandbox_probe" open "$out_file" 2>&1)"; rc=$?
+if [[ $rc -ne 0 && "$out" == *"$out_file is not in the sandbox"* ]]; then
+  pass "enforce: nonexistent FLOX_SANDBOX_ALLOW_DIRS entry skipped safely"
+else
+  fail "enforce: nonexistent allow-dir entry broke enforcement (rc=$rc)" "$out"
+fi
+
+# readlinkat(out_dirfd, relative) from $FLOX_SRC_DIR cwd must also resolve
+# dirfd and flag the symlink read.
+ln -sf "$out_file" "$out_dir/outlink"
+out="$(cd "$src_dir" && env "$preload_var=$sandbox_lib" FLOX_ENV="$fixture" \
+    FLOX_SANDBOX_ALLOW_DIRS="$allow_dirs" FLOX_SRC_DIR="$src_dir" \
+    FLOX_VIRTUAL_SANDBOX=enforce \
+    "$root/tests/sandbox_probe" readlinkat "$out_dir" outlink 2>&1)"; rc=$?
+if [[ $rc -eq 0 && "$out" == *"READLINKAT_OK"* && "$out" == *"symlink read"* ]]; then
+  pass "enforce: readlinkat(out_dirfd, relative) warns on symlink target"
+else
+  fail "enforce: readlinkat(out_dirfd, relative) should warn and succeed (rc=$rc)" "$out"
+fi
+
+# Invalid dirfd and oversized relative path must fail closed with EACCES rather
+# than bypassing enforce mode.
+out="$(cd "$src_dir" && env "$preload_var=$sandbox_lib" FLOX_ENV="$fixture" \
+    FLOX_SANDBOX_ALLOW_DIRS="$allow_dirs" FLOX_SRC_DIR="$src_dir" \
+    FLOX_VIRTUAL_SANDBOX=enforce \
+    "$root/tests/sandbox_probe" openat - outside.txt 2>&1)"; rc=$?
+if [[ $rc -ne 0 && "$out" == *"OPENAT_FAIL"* && "$out" == *"errno=13 "* ]]; then
+  pass "enforce: openat(invalid dirfd, relative) fails closed with EACCES"
+else
+  fail "enforce: openat(invalid dirfd, relative) should fail closed with EACCES (rc=$rc)" "$out"
+fi
+
+path_max="$(getconf PATH_MAX / 2>/dev/null || echo 1024)"
+long_rel=""
+while [[ $((${#long_rel} + 13)) -lt "$path_max" ]]; do
+  long_rel+="./"
+done
+long_rel+="outside.txt"
+out="$(cd "$src_dir" && env "$preload_var=$sandbox_lib" FLOX_ENV="$fixture" \
+    FLOX_SANDBOX_ALLOW_DIRS="$allow_dirs" FLOX_SRC_DIR="$src_dir" \
+    FLOX_VIRTUAL_SANDBOX=enforce \
+    "$root/tests/sandbox_probe" openat "$out_dir" "$long_rel" 2>&1)"; rc=$?
+if [[ $rc -ne 0 && "$out" == *"OPENAT_FAIL"* && "$out" == *"errno=13 "* ]]; then
+  pass "enforce: openat(dirfd, oversized relative) fails closed with EACCES"
+else
+  fail "enforce: openat(dirfd, oversized relative) should fail closed with EACCES (rc=$rc)" "$out"
 fi
 
 # A FLOX_SANDBOX_ALLOW glob (from the manifest's sandbox-allow) silently permits

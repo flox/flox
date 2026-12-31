@@ -17,6 +17,16 @@
  *       accordingly. (In "enforce" mode the sandbox terminates the process
  *       itself before we can print, which is exactly the behavior under test.)
  *
+ *   sandbox_probe openat <dir> <relpath>
+ *       Open <dir> with O_DIRECTORY (or pass "-" to test invalid dirfd -1),
+ *       then call openat(dirfd, <relpath>, O_RDONLY). Prints
+ *       "OPENAT_OK <dir>/<relpath>" or
+ *       "OPENAT_FAIL <dir>/<relpath> errno=<n> (<msg>)".
+ *
+ *   sandbox_probe readlinkat <dir> <relpath>
+ *       Open <dir> with O_DIRECTORY, then call
+ *       readlinkat(dirfd, <relpath>, ...).
+ *
  *   sandbox_probe storm <nthreads> <niters> <path1> [path2 ...]
  *       Spawn <nthreads> threads, each opening the given paths in round-robin
  *       <niters> times, immediately closing any successful descriptor. This is
@@ -67,6 +77,65 @@ static int do_open(const char *path) {
   }
   close(fd);
   printf("OPEN_OK %s\n", path);
+  return 0;
+}
+
+static int open_dirfd(const char *dir) {
+  if (strcmp(dir, "-") == 0) {
+    return -1;
+  }
+  int dfd = open(dir, O_RDONLY | O_DIRECTORY);
+  if (dfd < 0) {
+    int saved = errno;
+    printf("OPEN_DIRFD_FAIL %s errno=%d (%s)\n", dir, saved, strerror(saved));
+  }
+  return dfd;
+}
+
+static int do_openat(const char *dir, const char *rel) {
+  int dfd = open_dirfd(dir);
+  if (dfd < 0 && strcmp(dir, "-") != 0) {
+    return 1;
+  }
+  int fd = openat(dfd, rel, O_RDONLY);
+  if (fd < 0) {
+    int saved = errno;
+    if (dfd >= 0) {
+      close(dfd);
+    }
+    printf("OPENAT_FAIL %s/%s errno=%d (%s)\n", dir, rel, saved,
+           strerror(saved));
+    return 1;
+  }
+  close(fd);
+  if (dfd >= 0) {
+    close(dfd);
+  }
+  printf("OPENAT_OK %s/%s\n", dir, rel);
+  return 0;
+}
+
+static int do_readlinkat(const char *dir, const char *rel) {
+  int dfd = open_dirfd(dir);
+  if (dfd < 0 && strcmp(dir, "-") != 0) {
+    return 1;
+  }
+  char buf[PATH_MAX];
+  ssize_t n = readlinkat(dfd, rel, buf, sizeof(buf) - 1);
+  if (n < 0) {
+    int saved = errno;
+    if (dfd >= 0) {
+      close(dfd);
+    }
+    printf("READLINKAT_FAIL %s/%s errno=%d (%s)\n", dir, rel, saved,
+           strerror(saved));
+    return 1;
+  }
+  if (dfd >= 0) {
+    close(dfd);
+  }
+  buf[n] = '\0';
+  printf("READLINKAT_OK %s/%s -> %s\n", dir, rel, buf);
   return 0;
 }
 
@@ -157,6 +226,9 @@ int main(int argc, char **argv) {
   if (argc >= 3 && strcmp(argv[1], "open") == 0) {
     return do_open(argv[2]);
   }
+  if (argc >= 4 && strcmp(argv[1], "openat") == 0) {
+    return do_openat(argv[2], argv[3]);
+  }
   if (argc >= 3 && strcmp(argv[1], "open-dir") == 0) {
     return do_open_dir(argv[2]);
   }
@@ -166,16 +238,21 @@ int main(int argc, char **argv) {
   if (argc >= 3 && strcmp(argv[1], "readlink-fn") == 0) {
     return do_readlink_fn(argv[2]);
   }
+  if (argc >= 4 && strcmp(argv[1], "readlinkat") == 0) {
+    return do_readlinkat(argv[2], argv[3]);
+  }
   if (argc >= 5 && strcmp(argv[1], "storm") == 0) {
     return do_storm(argc, argv);
   }
   fprintf(stderr,
           "usage:\n"
           "  %s open <path>\n"
+          "  %s openat <dir> <relpath>\n"
           "  %s open-dir <path>\n"
           "  %s readlink <path>\n"
           "  %s readlink-fn <path>\n"
+          "  %s readlinkat <dir> <relpath>\n"
           "  %s storm <nthreads> <niters> <path1> [path2 ...]\n",
-          argv[0], argv[0], argv[0], argv[0], argv[0]);
+          argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
   return 2;
 }
