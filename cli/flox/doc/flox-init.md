@@ -54,7 +54,7 @@ and it will prompt with suggestions for packages or activation scripts to be
 added to the environment.
 These suggestions can be taken without prompting by passing `--auto-setup`.
 The suggestions can be accepted but then edited using `flox edit`.
-Currently, suggestions are made for Python and Node.js.
+Currently, suggestions are made for Python, Node.js, Go, and Rust.
 
 With `--reference` Flox will create a FloxHub environment which can
 subsequently be used by other commands using the `--reference` flag.
