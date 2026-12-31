@@ -37,6 +37,134 @@ pub mod types {
             }
         }
     }
+    /**Build coordinate `<src_rev_count>.<catalog_inputs_index>.<base_rev_count>`.
+
+Compare coordinates part by part, as numbers. Compared as text,
+`10.0.1078696` sorts before `9.0.1078696`.*/
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "title": "BuildCoordinate",
+    ///  "description": "Build coordinate `<src_rev_count>.<catalog_inputs_index>.<base_rev_count>`.\n\nCompare coordinates part by part, as numbers. Compared as text,\n`10.0.1078696` sorts before `9.0.1078696`.",
+    ///  "type": "object",
+    ///  "required": [
+    ///    "base_rev_count",
+    ///    "catalog_inputs_index",
+    ///    "src_rev_count"
+    ///  ],
+    ///  "properties": {
+    ///    "base_rev_count": {
+    ///      "title": "Base Rev Count",
+    ///      "description": "Revision count of the base catalog the package was built against.",
+    ///      "type": "integer"
+    ///    },
+    ///    "catalog_inputs_index": {
+    ///      "title": "Catalog Inputs Index",
+    ///      "description": "Index of the catalog-inputs closure the package was built against: 0 for none, then 1 and up for each distinct closure. Also 0 when no index was recorded for the closure, as for a legacy-mode publish.",
+    ///      "type": "integer"
+    ///    },
+    ///    "src_rev_count": {
+    ///      "title": "Src Rev Count",
+    ///      "description": "Revision count of the source the package was built from.",
+    ///      "type": "integer"
+    ///    }
+    ///  }
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+    pub struct BuildCoordinate {
+        ///Revision count of the base catalog the package was built against.
+        pub base_rev_count: i64,
+        ///Index of the catalog-inputs closure the package was built against: 0 for none, then 1 and up for each distinct closure. Also 0 when no index was recorded for the closure, as for a legacy-mode publish.
+        pub catalog_inputs_index: i64,
+        ///Revision count of the source the package was built from.
+        pub src_rev_count: i64,
+    }
+    impl ::std::convert::From<&BuildCoordinate> for BuildCoordinate {
+        fn from(value: &BuildCoordinate) -> Self {
+            value.clone()
+        }
+    }
+    ///`BuildCoordinateItem`
+    ///
+    /// <details><summary>JSON schema</summary>
+    ///
+    /// ```json
+    ///{
+    ///  "type": "string",
+    ///  "minLength": 1
+    ///}
+    /// ```
+    /// </details>
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct BuildCoordinateItem(::std::string::String);
+    impl ::std::ops::Deref for BuildCoordinateItem {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<BuildCoordinateItem> for ::std::string::String {
+        fn from(value: BuildCoordinateItem) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<&BuildCoordinateItem> for BuildCoordinateItem {
+        fn from(value: &BuildCoordinateItem) -> Self {
+            value.clone()
+        }
+    }
+    impl ::std::str::FromStr for BuildCoordinateItem {
+        type Err = self::error::ConversionError;
+        fn from_str(
+            value: &str,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() < 1usize {
+                return Err("shorter than 1 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for BuildCoordinateItem {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &str,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<&::std::string::String> for BuildCoordinateItem {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: &::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for BuildCoordinateItem {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for BuildCoordinateItem {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
     ///A repository URL and the revision locked from it.
     ///
     /// <details><summary>JSON schema</summary>
@@ -352,6 +480,7 @@ stats endpoints.*/
     ///  "description": "The catalog package a run published.",
     ///  "type": "object",
     ///  "required": [
+    ///    "build_coordinate",
     ///    "derivation",
     ///    "description",
     ///    "license",
@@ -360,6 +489,9 @@ stats endpoints.*/
     ///    "version"
     ///  ],
     ///  "properties": {
+    ///    "build_coordinate": {
+    ///      "$ref": "#/components/schemas/BuildCoordinate"
+    ///    },
     ///    "derivation": {
     ///      "title": "Derivation",
     ///      "description": "The published derivation's path, as environment locks record it.",
@@ -405,6 +537,7 @@ stats endpoints.*/
     /// </details>
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
     pub struct PublishedPackage {
+        pub build_coordinate: BuildCoordinate,
         ///The published derivation's path, as environment locks record it.
         pub derivation: ::std::string::String,
         ///The published derivation's description, null when it has none.
@@ -1971,6 +2104,8 @@ Filters:
   exactly, including case. Each value must name a complete
   ``<catalog>/<attr_path>``. Defaults to false.
 - ``source_commit_sha``: match source commit SHA by prefix.
+- ``build_coordinate``: match full catalog build coordinates, with
+  exactly one ``pkg_path`` and ``pkg_path_exact=true``.
 - ``since``: return runs created at or after this time. An ISO
   8601 timestamp carrying a UTC offset, e.g.
   ``2026-07-17T08:30:00Z``.
@@ -1986,6 +2121,7 @@ effect in v1; results are always ordered newest-first.
 Sends a `GET` request to `/api/v1/factory/runs`
 
 Arguments:
+- `build_coordinate`: Full catalog build coordinates, e.g. 42.2.1078696; repeatable, matched as OR. Requires exactly one pkg_path and pkg_path_exact=true.
 - `cursor`: Reserved for future use; not implemented in v1 (results are always ordered newest-first).
 - `page`
 - `page_size`
@@ -1999,6 +2135,7 @@ Arguments:
 */
     pub async fn list_runs_api_v1_factory_runs_get<'a>(
         &'a self,
+        build_coordinate: Option<&'a ::std::vec::Vec<types::BuildCoordinateItem>>,
         cursor: Option<&'a str>,
         page: Option<i64>,
         page_size: Option<::std::num::NonZeroU64>,
@@ -2024,6 +2161,12 @@ Arguments:
             .header(
                 ::reqwest::header::ACCEPT,
                 ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(
+                &progenitor_client::QueryParam::new(
+                    "build_coordinate",
+                    &build_coordinate,
+                ),
             )
             .query(&progenitor_client::QueryParam::new("cursor", &cursor))
             .query(&progenitor_client::QueryParam::new("page", &page))

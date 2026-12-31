@@ -13,7 +13,7 @@
           "runs"
         ],
         "summary": "List Runs",
-        "description": "Return a paginated list of runs, newest first.\n\nThe ``status`` filter matches runs by an effective status derived\nfrom the run's lifecycle (never stored), drawn from a six-value\nvocabulary:\n\n- ``pending``: accepted but not yet building, whether waiting for\n  dispatch or in the build coordinator's queue.\n- ``running``: building.\n- ``completed``: finished successfully.\n- ``failed``: finished unsuccessfully. Excludes timed-out runs,\n  which match ``timed_out``.\n- ``timed_out``: terminated for exceeding its time budget.\n- ``cancelled``: cancelled, whether before or after dispatch.\n\nThese six values are both the filter vocabulary and the response\nvocabulary: a timed-out run matches ``?status=timed_out`` and\nreports ``status: \"timed_out\"`` in the response body.\n\nFilters:\n\n- ``status``: match one or more effective-status values.\n- ``system``: match system names exactly. A name outside the\n  server's system vocabulary returns 422 naming the accepted\n  values, which are the systems this deployment's catalog holds\n  and so may differ between deployments.\n- ``pkg_path``: match pkgPath, ``<catalog>/<attr_path>``, by a\n  case-insensitive substring, as ``flox search`` does.\n- ``pkg_path_exact``: when true, match every ``pkg_path`` value\n  exactly, including case. Each value must name a complete\n  ``<catalog>/<attr_path>``. Defaults to false.\n- ``source_commit_sha``: match source commit SHA by prefix.\n- ``since``: return runs created at or after this time. An ISO\n  8601 timestamp carrying a UTC offset, e.g.\n  ``2026-07-17T08:30:00Z``.\n\nFilters combine with AND across parameters and OR within a repeated\none: ``?status=running&status=failed`` matches either status, and\nadding ``&system=x86_64-linux`` further requires that system. Each\nrepeated parameter accepts at most 50 values.\n\n``cursor`` and ``sort`` are reserved for future use and have no\neffect in v1; results are always ordered newest-first.",
+        "description": "Return a paginated list of runs, newest first.\n\nThe ``status`` filter matches runs by an effective status derived\nfrom the run's lifecycle (never stored), drawn from a six-value\nvocabulary:\n\n- ``pending``: accepted but not yet building, whether waiting for\n  dispatch or in the build coordinator's queue.\n- ``running``: building.\n- ``completed``: finished successfully.\n- ``failed``: finished unsuccessfully. Excludes timed-out runs,\n  which match ``timed_out``.\n- ``timed_out``: terminated for exceeding its time budget.\n- ``cancelled``: cancelled, whether before or after dispatch.\n\nThese six values are both the filter vocabulary and the response\nvocabulary: a timed-out run matches ``?status=timed_out`` and\nreports ``status: \"timed_out\"`` in the response body.\n\nFilters:\n\n- ``status``: match one or more effective-status values.\n- ``system``: match system names exactly. A name outside the\n  server's system vocabulary returns 422 naming the accepted\n  values, which are the systems this deployment's catalog holds\n  and so may differ between deployments.\n- ``pkg_path``: match pkgPath, ``<catalog>/<attr_path>``, by a\n  case-insensitive substring, as ``flox search`` does.\n- ``pkg_path_exact``: when true, match every ``pkg_path`` value\n  exactly, including case. Each value must name a complete\n  ``<catalog>/<attr_path>``. Defaults to false.\n- ``source_commit_sha``: match source commit SHA by prefix.\n- ``build_coordinate``: match full catalog build coordinates, with\n  exactly one ``pkg_path`` and ``pkg_path_exact=true``.\n- ``since``: return runs created at or after this time. An ISO\n  8601 timestamp carrying a UTC offset, e.g.\n  ``2026-07-17T08:30:00Z``.\n\nFilters combine with AND across parameters and OR within a repeated\none: ``?status=running&status=failed`` matches either status, and\nadding ``&system=x86_64-linux`` further requires that system. Each\nrepeated parameter accepts at most 50 values.\n\n``cursor`` and ``sort`` are reserved for future use and have no\neffect in v1; results are always ordered newest-first.",
         "operationId": "list_runs_api_v1_factory_runs_get",
         "security": [
           {
@@ -102,6 +102,23 @@
               "maxItems": 50
             },
             "description": "Filter by source commit SHA prefix; repeatable, matched as OR. Values must be non-empty."
+          },
+          {
+            "name": "build_coordinate",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Full catalog build coordinates, e.g. 42.2.1078696; repeatable, matched as OR. Requires exactly one pkg_path and pkg_path_exact=true.",
+              "title": "Build Coordinate",
+              "nullable": true,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "maxItems": 50
+            },
+            "description": "Full catalog build coordinates, e.g. 42.2.1078696; repeatable, matched as OR. Requires exactly one pkg_path and pkg_path_exact=true."
           },
           {
             "name": "since",
@@ -711,6 +728,33 @@
   },
   "components": {
     "schemas": {
+      "BuildCoordinate": {
+        "properties": {
+          "src_rev_count": {
+            "type": "integer",
+            "title": "Src Rev Count",
+            "description": "Revision count of the source the package was built from."
+          },
+          "catalog_inputs_index": {
+            "type": "integer",
+            "title": "Catalog Inputs Index",
+            "description": "Index of the catalog-inputs closure the package was built against: 0 for none, then 1 and up for each distinct closure. Also 0 when no index was recorded for the closure, as for a legacy-mode publish."
+          },
+          "base_rev_count": {
+            "type": "integer",
+            "title": "Base Rev Count",
+            "description": "Revision count of the base catalog the package was built against."
+          }
+        },
+        "type": "object",
+        "required": [
+          "src_rev_count",
+          "catalog_inputs_index",
+          "base_rev_count"
+        ],
+        "title": "BuildCoordinate",
+        "description": "Build coordinate `<src_rev_count>.<catalog_inputs_index>.<base_rev_count>`.\n\nCompare coordinates part by part, as numbers. Compared as text,\n`10.0.1078696` sorts before `9.0.1078696`."
+      },
       "BuildInputSource": {
         "properties": {
           "url": {
@@ -854,6 +898,9 @@
             "title": "Name",
             "description": "The published derivation's name, such as `hello-2.12.1`."
           },
+          "build_coordinate": {
+            "$ref": "#/components/schemas/BuildCoordinate"
+          },
           "derivation": {
             "type": "string",
             "title": "Derivation",
@@ -886,6 +933,7 @@
         "type": "object",
         "required": [
           "name",
+          "build_coordinate",
           "derivation",
           "version",
           "source_rev_count",
