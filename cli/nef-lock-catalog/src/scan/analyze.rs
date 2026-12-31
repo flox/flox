@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use flox_core::canonical_path::CanonicalPath;
 use rnix::ast;
@@ -449,7 +450,7 @@ enum Binding {
     /// The name is bound to an attrset literal; selecting a member continues
     /// resolution with that member's binding. Members the scanner cannot
     /// model are absent.
-    Set(HashMap<String, Binding>),
+    Set(Rc<HashMap<String, Binding>>),
     /// The name is bound to a lambda defined in this file, carrying its
     /// parameter names. Applying it to a namespace whose name the lambda
     /// binds is not an escape — the body was walked with that binding.
@@ -463,7 +464,82 @@ enum Binding {
 }
 
 /// Lexical environment: what each in-scope name is known to be.
-type Env = HashMap<String, Binding>;
+///
+/// Frames form a shared lexical parent chain so entering a nested scope
+/// (`let`, `rec { }`, lambda, or nested attrset) never clones the outer map.
+#[derive(Clone, Debug)]
+struct Env {
+    frame: Rc<EnvFrame>,
+}
+
+#[derive(Debug)]
+struct EnvFrame {
+    bindings: HashMap<String, Binding>,
+    parent: Option<Rc<EnvFrame>>,
+}
+
+impl Env {
+    fn from_bindings(bindings: HashMap<String, Binding>) -> Self {
+        Self {
+            frame: Rc::new(EnvFrame {
+                bindings,
+                parent: None,
+            }),
+        }
+    }
+
+    fn extend(&self, bindings: HashMap<String, Binding>) -> Self {
+        if bindings.is_empty() {
+            return self.clone();
+        }
+        Self {
+            frame: Rc::new(EnvFrame {
+                bindings,
+                parent: Some(self.frame.clone()),
+            }),
+        }
+    }
+
+    fn get(&self, name: &str) -> Option<&Binding> {
+        let mut current = Some(&self.frame);
+        while let Some(frame) = current {
+            if let Some(binding) = frame.bindings.get(name) {
+                return Some(binding);
+            }
+            current = frame.parent.as_ref();
+        }
+        None
+    }
+}
+
+/// Lexical lookup interface used during resolution: either a frozen [`Env`]
+/// during AST walking, or an active [`ResolvingScope`] that records local
+/// dependency reads during recursive-scope fixpoint resolution.
+trait EnvLookup {
+    fn lookup(&mut self, name: &str) -> Option<Binding>;
+}
+
+impl EnvLookup for &Env {
+    fn lookup(&mut self, name: &str) -> Option<Binding> {
+        self.get(name).cloned()
+    }
+}
+
+struct ResolvingScope<'a> {
+    local: &'a HashMap<String, Binding>,
+    outer: &'a mut dyn EnvLookup,
+    deps: &'a mut Vec<String>,
+}
+
+impl EnvLookup for ResolvingScope<'_> {
+    fn lookup(&mut self, name: &str) -> Option<Binding> {
+        if let Some(binding) = self.local.get(name) {
+            self.deps.push(name.to_string());
+            return Some(binding.clone());
+        }
+        self.outer.lookup(name)
+    }
+}
 
 /// An `import <path> …` application forwarding catalog namespaces, recorded
 /// by the walker and resolved by the IO drain loop in [analyze_file_at].
@@ -575,11 +651,12 @@ impl<'a> Walker<'a> {
     /// function's — keep root-named names rooted and shadow everything else
     /// (see [Self::walk_lambda]).
     fn walk_root(&mut self, root: &rnix::Root) {
-        let env: Env = self
-            .root_attributes
-            .iter()
-            .map(|root| (root.clone(), Binding::Path(AttrPath::root(root))))
-            .collect();
+        let env = Env::from_bindings(
+            self.root_attributes
+                .iter()
+                .map(|root| (root.clone(), Binding::Path(AttrPath::root(root))))
+                .collect(),
+        );
         if let Some(expr) = root.expr() {
             self.walk(expr.syntax(), &env);
         }
@@ -720,19 +797,19 @@ impl<'a> Walker<'a> {
     /// silently. Every other parameter is opaque — the scanner cannot know
     /// what it will be applied to.
     fn walk_lambda(&mut self, lambda: &ast::Lambda, env: &Env) {
-        let mut inner = env.clone();
+        let mut bindings = HashMap::new();
         match lambda.param() {
             Some(ast::Param::IdentParam(param)) => {
                 if let Some(name) = param.ident().as_ref().and_then(ident_name) {
                     let binding = self.param_binding(&name);
-                    inner.insert(name, binding);
+                    bindings.insert(name, binding);
                 }
             },
             Some(ast::Param::Pattern(pat)) => {
                 for entry in pat.pat_entries() {
                     if let Some(name) = entry.ident().as_ref().and_then(ident_name) {
                         let binding = self.param_binding(&name);
-                        inner.insert(name, binding);
+                        bindings.insert(name, binding);
                     }
                 }
                 // The @-name is the whole argument set: members named in the
@@ -752,16 +829,22 @@ impl<'a> Walker<'a> {
                             (entry_name, binding)
                         })
                         .collect();
-                    inner.insert(name, Binding::Set(members));
+                    bindings.insert(name, Binding::Set(Rc::new(members)));
                 }
+                let inner = env.extend(bindings);
                 for entry in pat.pat_entries() {
                     if let Some(default) = entry.default() {
                         self.walk(default.syntax(), &inner);
                     }
                 }
+                if let Some(body) = lambda.body() {
+                    self.walk(body.syntax(), &inner);
+                }
+                return;
             },
             None => {},
         }
+        let inner = env.extend(bindings);
         if let Some(body) = lambda.body() {
             self.walk(body.syntax(), &inner);
         }
@@ -808,7 +891,7 @@ impl<'a> Walker<'a> {
             let Some(value) = entry.value() else { continue };
             let consumed = attrs.len() == 1
                 && attrs.first().and_then(attr_static_name).is_some()
-                && resolve_binding(&value, env).is_some();
+                && can_resolve_binding(&value, env);
             if consumed {
                 self.walk_binding_rhs(&value, env);
             } else {
@@ -1146,12 +1229,12 @@ impl<'a> Walker<'a> {
                 self.walk(argument.syntax(), env);
             },
             ast::Expr::AttrSet(attrset) => {
-                let scope = if attrset.rec_token().is_some() {
-                    recursive_scope_env(attrset, env)
+                if attrset.rec_token().is_some() {
+                    let scope = recursive_scope_env(attrset, env);
+                    self.walk_attrset(attrset, &consumer, &scope);
                 } else {
-                    env.clone()
-                };
-                self.walk_attrset(attrset, &consumer, &scope);
+                    self.walk_attrset(attrset, &consumer, env);
+                }
             },
             other => self.walk(other.syntax(), env),
         }
@@ -1364,12 +1447,12 @@ impl<'a> Walker<'a> {
             // the binding policy too (`s = { org = catalogs.myorg; }` only
             // defines aliases reachable through `s`).
             ast::Expr::AttrSet(attrset) => {
-                let scope = if attrset.rec_token().is_some() {
-                    recursive_scope_env(attrset, env)
+                if attrset.rec_token().is_some() {
+                    let scope = recursive_scope_env(attrset, env);
+                    self.walk_binding_entries(attrset, &scope);
                 } else {
-                    env.clone()
-                };
-                self.walk_binding_entries(attrset, &scope);
+                    self.walk_binding_entries(attrset, env);
+                }
             },
             _ => self.walk(value.syntax(), env),
         }
@@ -1400,93 +1483,188 @@ impl<'a> Walker<'a> {
 /// never resolve stay opaque (which is what makes `let catalogs = …;` shadow
 /// a root).
 fn recursive_scope_env(scope: &impl HasEntry, outer: &Env) -> Env {
-    let mut env = outer.clone();
+    let mut lookup = outer;
+    outer.extend(resolve_recursive_scope(scope, &mut lookup))
+}
 
-    let mut values: Vec<(String, ast::Expr)> = Vec::new();
+enum ScopeItem {
+    Value {
+        name: String,
+        expr: ast::Expr,
+    },
+    Inherit {
+        from_expr: ast::Expr,
+        names: Vec<String>,
+    },
+}
+
+/// Resolve all bindings of a recursive scope (`let … in` or `rec { }`) into a
+/// local frame without cloning `outer`, tracking per-binding local dependencies
+/// so later passes only re-evaluate bindings whose inputs changed.
+fn resolve_recursive_scope(
+    scope: &impl HasEntry,
+    outer: &mut dyn EnvLookup,
+) -> HashMap<String, Binding> {
+    let mut local: HashMap<String, Binding> = HashMap::new();
+    let mut items: Vec<ScopeItem> = Vec::new();
+    let mut value_count = 0;
+
     for entry in scope.attrpath_values() {
         let Some(attrpath) = entry.attrpath() else {
             continue;
         };
-        let attrs: Vec<ast::Attr> = attrpath.attrs().collect();
-        let Some(name) = attrs.first().and_then(attr_static_name) else {
+        let mut attrs = attrpath.attrs();
+        let Some(first_attr) = attrs.next() else {
             continue;
         };
-        env.insert(name.clone(), Binding::Opaque);
-        if attrs.len() == 1
-            && let Some(value) = entry.value()
-        {
-            values.push((name, value));
+        let Some(name) = attr_static_name(&first_attr) else {
+            continue;
+        };
+        let is_single = attrs.next().is_none();
+        local.insert(name.clone(), Binding::Opaque);
+        if is_single && let Some(value) = entry.value() {
+            value_count += 1;
+            items.push(ScopeItem::Value { name, expr: value });
         }
     }
+
+    let mut inherit_count = 0;
     for inherit in scope.inherits() {
+        let from_expr = inherit.from().and_then(|from| from.expr());
+        let mut inherit_names = Vec::new();
         for attr in inherit.attrs() {
+            inherit_count += 1;
             let Some(name) = attr_static_name(&attr) else {
                 continue;
             };
             // `inherit x;` (no source) rebinds the outer x under the same name.
-            let binding = match inherit.from() {
-                None => outer.get(&name).cloned().unwrap_or(Binding::Opaque),
+            let binding = match &from_expr {
+                None => outer.lookup(&name).unwrap_or(Binding::Opaque),
                 Some(_) => Binding::Opaque,
             };
-            env.insert(name, binding);
+            local.insert(name.clone(), binding);
+            if from_expr.is_some() {
+                inherit_names.push(name);
+            }
+        }
+        if let Some(from_expr) = from_expr
+            && !inherit_names.is_empty()
+        {
+            items.push(ScopeItem::Inherit {
+                from_expr,
+                names: inherit_names,
+            });
         }
     }
 
-    // Bindings are re-resolved every pass, including ones already resolved:
-    // a `Paths` or `Set` resolved early may reference names that only
-    // resolve on a later pass. A self-referential binding
-    // (`a = if c then a.sub else catalogs.x`) could otherwise grow its path
-    // set forever, so passes are capped at the number of bindings — enough
-    // for any acyclic reference chain to settle.
-    let inherit_count: usize = scope
-        .inherits()
-        .map(|inherit| inherit.attrs().count())
-        .sum();
-    let max_passes = values.len() + inherit_count + 1;
+    // Re-evaluate only bindings whose local dependencies changed on a prior
+    // pass (pass 0 evaluates every binding to discover its dependencies). A
+    // self-referential binding (`a = if c then a.sub else catalogs.x`) could
+    // otherwise grow its path set forever, so passes remain capped at the
+    // number of bindings — enough for any acyclic reference chain to settle.
+    let max_passes = value_count + inherit_count + 1;
+    let mut dependents: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut registered_deps: Vec<HashSet<String>> = vec![HashSet::new(); items.len()];
+    let mut current_dirty: Vec<usize> = (0..items.len()).collect();
+    let mut in_current_dirty: Vec<bool> = vec![true; items.len()];
+    let mut next_dirty: Vec<usize> = Vec::new();
+    let mut next_dirty_flags: Vec<bool> = vec![false; items.len()];
+    let mut item_deps: Vec<String> = Vec::new();
+    let mut inherit_updates: Vec<(String, Binding)> = Vec::new();
+
     for _ in 0..max_passes {
-        let mut changed = false;
-        for (name, value) in &values {
-            let Some(binding) = resolve_binding(value, &env) else {
-                continue;
-            };
-            if env.get(name) != Some(&binding) {
-                env.insert(name.clone(), binding);
-                changed = true;
-            }
-        }
-        for inherit in scope.inherits() {
-            let Some(from_expr) = inherit.from().and_then(|from| from.expr()) else {
-                continue;
-            };
-            let Some(source) = resolve_expr_binding(&from_expr, &env) else {
-                continue;
-            };
-            for attr in inherit.attrs() {
-                let Some(name) = attr_static_name(&attr) else {
-                    continue;
-                };
-                let Some(binding) = member_binding(&source, &name) else {
-                    continue;
-                };
-                if env.get(&name) != Some(&binding) {
-                    env.insert(name, binding);
-                    changed = true;
-                }
-            }
-        }
-        if !changed {
+        if current_dirty.is_empty() {
             break;
         }
+        for &idx in &current_dirty {
+            item_deps.clear();
+            let value_update = {
+                let mut lookup = ResolvingScope {
+                    local: &local,
+                    outer,
+                    deps: &mut item_deps,
+                };
+                match &items[idx] {
+                    ScopeItem::Value { name, expr } => resolve_binding_with(expr, &mut lookup)
+                        .filter(|binding| local.get(name) != Some(binding))
+                        .map(|binding| (name.clone(), binding)),
+                    ScopeItem::Inherit { from_expr, names } => {
+                        if let Some(source) = resolve_expr_binding_with(from_expr, &mut lookup) {
+                            for name in names {
+                                if let Some(binding) = member_binding(&source, name)
+                                    && local.get(name) != Some(&binding)
+                                {
+                                    inherit_updates.push((name.clone(), binding));
+                                }
+                            }
+                        }
+                        None
+                    },
+                }
+            };
+
+            for dep in item_deps.drain(..) {
+                if registered_deps[idx].insert(dep.clone()) {
+                    dependents.entry(dep).or_default().push(idx);
+                }
+            }
+
+            let mut apply_update = |name: String, binding: Binding| {
+                if let Some(deps) = dependents.get(&name) {
+                    for &dep_idx in deps {
+                        // A dependent strictly later in `current_dirty` will
+                        // observe this update within the same pass.
+                        if dep_idx > idx && in_current_dirty[dep_idx] {
+                            continue;
+                        }
+                        if !next_dirty_flags[dep_idx] {
+                            next_dirty_flags[dep_idx] = true;
+                            next_dirty.push(dep_idx);
+                        }
+                    }
+                }
+                local.insert(name, binding);
+            };
+
+            if let Some((name, binding)) = value_update {
+                apply_update(name, binding);
+            }
+            for (name, binding) in inherit_updates.drain(..) {
+                apply_update(name, binding);
+            }
+        }
+
+        for &idx in &current_dirty {
+            in_current_dirty[idx] = false;
+        }
+        current_dirty.clear();
+        if next_dirty.is_empty() {
+            break;
+        }
+        next_dirty.sort_unstable();
+        for &idx in &next_dirty {
+            next_dirty_flags[idx] = false;
+            in_current_dirty[idx] = true;
+        }
+        std::mem::swap(&mut current_dirty, &mut next_dirty);
     }
-    env
+
+    local
+}
+
+/// Whether `expr` can be modeled as a binding without materializing nested
+/// attrset structures unnecessarily during AST walking.
+fn can_resolve_binding(expr: &ast::Expr, env: &Env) -> bool {
+    matches!(expr, ast::Expr::AttrSet(_) | ast::Expr::Lambda(_))
+        || resolve_expr_binding(expr, env).is_some()
 }
 
 /// Resolve a binding's right-hand side to what the bound name will mean.
-fn resolve_binding(expr: &ast::Expr, env: &Env) -> Option<Binding> {
+fn resolve_binding_with(expr: &ast::Expr, env: &mut dyn EnvLookup) -> Option<Binding> {
     match expr {
         ast::Expr::AttrSet(attrset) => Some(attr_set_binding(attrset, env)),
         ast::Expr::Lambda(lambda) => Some(Binding::Lambda(lambda_param_names(lambda))),
-        _ => resolve_expr_binding(expr, env),
+        _ => resolve_expr_binding_with(expr, env),
     }
 }
 
@@ -1510,33 +1688,37 @@ fn lambda_param_names(lambda: &ast::Lambda) -> HashSet<String> {
 
 /// Model an attrset literal as a [Binding::Set] of its statically-known
 /// members. A `rec { }` literal resolves its members in its own scope.
-fn attr_set_binding(attrset: &ast::AttrSet, env: &Env) -> Binding {
-    let scope = if attrset.rec_token().is_some() {
-        recursive_scope_env(attrset, env)
-    } else {
-        env.clone()
-    };
+fn attr_set_binding(attrset: &ast::AttrSet, env: &mut dyn EnvLookup) -> Binding {
+    if attrset.rec_token().is_some() {
+        let mut members = resolve_recursive_scope(attrset, env);
+        members.retain(|_, binding| !matches!(binding, Binding::Opaque));
+        return Binding::Set(Rc::new(members));
+    }
+
     let mut members: HashMap<String, Binding> = HashMap::new();
     for entry in attrset.attrpath_values() {
         let Some(attrpath) = entry.attrpath() else {
             continue;
         };
-        let attrs: Vec<ast::Attr> = attrpath.attrs().collect();
-        if attrs.len() != 1 {
+        let mut attrs = attrpath.attrs();
+        let Some(first_attr) = attrs.next() else {
+            continue;
+        };
+        if attrs.next().is_some() {
             continue;
         }
-        let Some(name) = attrs.first().and_then(attr_static_name) else {
+        let Some(name) = attr_static_name(&first_attr) else {
             continue;
         };
         let Some(value) = entry.value() else { continue };
-        if let Some(binding) = resolve_binding(&value, &scope) {
+        if let Some(binding) = resolve_binding_with(&value, env) {
             members.insert(name, binding);
         }
     }
     for inherit in attrset.inherits() {
         match inherit.from().and_then(|from| from.expr()) {
             Some(from_expr) => {
-                if let Some(source) = resolve_expr_binding(&from_expr, &scope) {
+                if let Some(source) = resolve_expr_binding_with(&from_expr, env) {
                     for attr in inherit.attrs() {
                         if let Some(name) = attr_static_name(&attr)
                             && let Some(binding) = member_binding(&source, &name)
@@ -1549,28 +1731,33 @@ fn attr_set_binding(attrset: &ast::AttrSet, env: &Env) -> Binding {
             None => {
                 for attr in inherit.attrs() {
                     if let Some(name) = attr_static_name(&attr)
-                        && let Some(binding) = scope.get(&name)
+                        && let Some(binding) = env.lookup(&name)
                     {
-                        members.insert(name, binding.clone());
+                        members.insert(name, binding);
                     }
                 }
             },
         }
     }
-    Binding::Set(members)
+    Binding::Set(Rc::new(members))
 }
 
 /// Resolve an expression to its binding, following the environment for idents
 /// and stepping through attrset members for selects. `None` when the
 /// expression does not reach anything the scanner can model.
 fn resolve_expr_binding(expr: &ast::Expr, env: &Env) -> Option<Binding> {
+    let mut lookup = env;
+    resolve_expr_binding_with(expr, &mut lookup)
+}
+
+fn resolve_expr_binding_with(expr: &ast::Expr, env: &mut dyn EnvLookup) -> Option<Binding> {
     match expr {
-        ast::Expr::Ident(ident) => match env.get(&ident_name(ident)?)? {
+        ast::Expr::Ident(ident) => match env.lookup(&ident_name(ident)?)? {
             Binding::Opaque => None,
-            binding => Some(binding.clone()),
+            binding => Some(binding),
         },
         ast::Expr::Select(select) => {
-            let mut current = resolve_expr_binding(&select.expr()?, env)?;
+            let mut current = resolve_expr_binding_with(&select.expr()?, env)?;
             for attr in select.attrpath()?.attrs() {
                 current = match (current, attr_static_name(&attr)) {
                     (Binding::Path(path), Some(name)) => Binding::Path(path.append_attribute(name)),
@@ -1617,7 +1804,7 @@ fn resolve_expr_binding(expr: &ast::Expr, env: &Env) -> Option<Binding> {
         ast::Expr::IfElse(if_else) => {
             let mut paths: BTreeSet<AttrPath> = BTreeSet::new();
             for branch in [if_else.body(), if_else.else_body()].into_iter().flatten() {
-                match resolve_expr_binding(&branch, env) {
+                match resolve_expr_binding_with(&branch, env) {
                     Some(Binding::Path(path)) => {
                         paths.insert(path);
                     },
@@ -1627,7 +1814,7 @@ fn resolve_expr_binding(expr: &ast::Expr, env: &Env) -> Option<Binding> {
             }
             (!paths.is_empty()).then_some(Binding::Paths(paths))
         },
-        ast::Expr::Paren(paren) => resolve_expr_binding(&paren.expr()?, env),
+        ast::Expr::Paren(paren) => resolve_expr_binding_with(&paren.expr()?, env),
         _ => None,
     }
 }
@@ -3292,5 +3479,101 @@ mod tests {
                 position,
             } if root == "catalogs" && file == *path && position == Some((6, 35))
         );
+    }
+
+    #[test]
+    fn nested_scope_shadowing_preserves_outer_bindings() {
+        let got = refs(
+            indoc::indoc! {r#"
+                { catalogs }:
+                let
+                  x = catalogs.myorg;
+                  nonrec = { x = 1; y = x; };
+                  recset = rec { x = 1; y = x; };
+                in
+                [
+                  nonrec.y.pkgA
+                  recset.y.pkgB
+                  (let inherit x; y = x; in y.pkgC)
+                  (let x = 2; in x.pkgD)
+                  x.pkgE
+                ]
+            "#},
+            &root_attributes(&["catalogs"]),
+        );
+        assert_eq!(
+            got,
+            set(&[
+                "catalogs.myorg.pkgA",
+                "catalogs.myorg.pkgC",
+                "catalogs.myorg.pkgE",
+            ])
+        );
+    }
+
+    #[test]
+    fn recursive_scope_resolves_multi_hop_and_nested_rec_dependencies() {
+        let got = refs(
+            indoc::indoc! {r#"
+                { catalogs, cond }:
+                let
+                  a = b.l1;
+                  b = c.l2;
+                  c = nested.inner;
+                  nested = rec {
+                    inner = hop;
+                    hop = late;
+                  };
+                  inherit (nested) inner;
+                  branch = if cond then inner else late2;
+                  late = catalogs.myorg;
+                  late2 = catalogs.other;
+                in
+                [ a.pkg1 branch.pkg2 ]
+            "#},
+            &root_attributes(&["catalogs"]),
+        );
+        assert_eq!(
+            got,
+            set(&[
+                "catalogs.myorg.l2",
+                "catalogs.myorg.l2.l1",
+                "catalogs.myorg.l2.l1.pkg1",
+                "catalogs.myorg.pkg2",
+                "catalogs.other.pkg2",
+            ])
+        );
+    }
+
+    #[test]
+    fn large_rec_and_nested_attrset_scope_resolves_accurately() {
+        use std::fmt::Write as _;
+
+        let mut nix = String::from("{ catalogs }:\nrec {\n");
+        for i in (1..=80).rev() {
+            let _ = writeln!(nix, "  c{i} = c{}.sub;", i - 1);
+        }
+        nix.push_str("  c0 = catalogs.myorg;\n");
+        for i in 0..150 {
+            let _ = writeln!(
+                nix,
+                "  s{i} = {{ a = {{ b = {{ pkg = catalogs.myorg.p{i}; }}; }}; }};"
+            );
+        }
+        nix.push_str("  out = c80.leaf;\n}\n");
+
+        let mut expected = BTreeSet::new();
+        for i in 0..150 {
+            expected.insert(format!("catalogs.myorg.p{i}"));
+        }
+        expected.insert("catalogs.myorg.*".to_string());
+        let mut chain_path = "catalogs.myorg".to_string();
+        for _ in 0..80 {
+            chain_path.push_str(".sub");
+            expected.insert(chain_path.clone());
+        }
+        expected.insert(format!("{chain_path}.leaf"));
+
+        assert_eq!(refs(&nix, &root_attributes(&["catalogs"])), expected);
     }
 }
