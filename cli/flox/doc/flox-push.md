@@ -48,9 +48,10 @@ and [`flox-uninstall(1)`](./flox-uninstall.md) for editing the environment.
 
 When using the `--reference` flag, commands will operate on a
 **central persistent local copy** of the environment.
-Any changes made to an environment using the `--reference` flag,
-affect only the local copy and must be explicitly updated on FloxHub
-using `flox push --reference`
+By default, changes stay in that copy until you run `flox push -r <owner>/<name>`.
+With [`remote_sync`](./flox-config.md) enabled, remote edits, installs,
+uninstalls and upgrades pull first and push successful changes automatically.
+Use `--local` to keep a change in the cache for testing.
 
 ## Conflict resolution
 

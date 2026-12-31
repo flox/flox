@@ -13,7 +13,7 @@ flox-edit - edit the declarative environment configuration
 # SYNOPSIS
 
 ```text
-flox [<general options>] edit
+flox [<general options>] edit [--local]
      [-d=<path> | -r=<owner/name>]
      [[-f=<file>] | -n=<name> | --sync | --reset]
 ```
@@ -58,6 +58,10 @@ will block the use of the environment commands
 ```
 
 # OPTIONS
+
+`--local`
+:   With `-r`, skip automatic pull and push for this command.
+    To publish local changes later, run `flox push -r <owner>/<name>`.
 
 ## Edit Options
 

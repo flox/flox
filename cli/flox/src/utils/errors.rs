@@ -444,7 +444,9 @@ pub fn format_managed_error(err: &ManagedEnvironmentError) -> String {
             user,
         } => format_upstream_not_found(env_ref, user),
         ManagedEnvironmentError::UpstreamAlreadyExists { .. } => display_chain(err),
-        ManagedEnvironmentError::PushSyncFailed(_)
+        ManagedEnvironmentError::RemoteChanged
+        | ManagedEnvironmentError::Unpublished(_)
+        | ManagedEnvironmentError::PushSyncFailed(_)
         | ManagedEnvironmentError::PushUnreachable
         | ManagedEnvironmentError::PushUnconfirmed
         | ManagedEnvironmentError::ChangedDuringPush => err.to_string(),
