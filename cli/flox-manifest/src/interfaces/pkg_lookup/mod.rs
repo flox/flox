@@ -157,7 +157,11 @@ macro_rules! impl_pkg_lookup {
                 &self,
                 id: impl AsRef<str>,
             ) -> Option<ManifestPackageDescriptor> {
-                self.install.0.get(id.as_ref()).cloned()
+                self.install
+                    .0
+                    .get(id.as_ref())
+                    .filter(|desc| desc.as_flake_descriptor_ref().is_some())
+                    .cloned()
             }
 
             /// Get the package descriptors in the "toplevel" group.
@@ -326,3 +330,37 @@ macro_rules! impl_pkg_lookup {
     };
 }
 pub(crate) use impl_pkg_lookup;
+
+#[cfg(test)]
+mod tests {
+    use indoc::indoc;
+
+    use super::PackageLookup;
+    use crate::parsed::latest::{ManifestPackageDescriptor, PackageDescriptorFlake};
+    use crate::raw::test_helpers::mk_test_manifest_from_contents;
+    use crate::test_helpers::with_latest_schema;
+
+    #[test]
+    fn flake_pkg_descriptor_with_id_filters_non_flake_descriptors() {
+        let manifest = mk_test_manifest_from_contents(with_latest_schema(indoc! {r#"
+            [install]
+            hello.pkg-path = "hello"
+            my_store.store-path = "/nix/store/00000000000000000000000000000000-foo"
+            curl.flake = "github:nixos/nixpkgs#curl"
+        "#}));
+
+        assert_eq!(manifest.flake_pkg_descriptor_with_id("hello"), None);
+        assert_eq!(manifest.flake_pkg_descriptor_with_id("my_store"), None);
+        assert_eq!(
+            manifest.flake_pkg_descriptor_with_id("curl"),
+            Some(ManifestPackageDescriptor::FlakeRef(
+                PackageDescriptorFlake {
+                    flake: "github:nixos/nixpkgs#curl".to_string(),
+                    priority: None,
+                    systems: None,
+                    outputs: None,
+                }
+            ))
+        );
+    }
+}
