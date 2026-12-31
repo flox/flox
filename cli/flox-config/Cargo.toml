@@ -2,6 +2,7 @@
 name = "flox-config"
 version.workspace = true
 edition.workspace = true
+license = "MIT OR Apache-2.0"
 
 [dependencies]
 anyhow.workspace = true
