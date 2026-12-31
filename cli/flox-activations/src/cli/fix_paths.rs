@@ -2,11 +2,12 @@ use std::collections::{HashSet, VecDeque};
 use std::io::Write;
 use std::path::PathBuf;
 
-use anyhow::bail;
 use clap::Args;
+use shell_gen::{GenerateShell, SetVar, Shell};
 use tracing::debug;
 
 use super::{join_dir_list, separate_dir_list};
+use crate::attach_diff::{FLOX_ENV_DIRS_ADD_SBIN_VAR, FLOX_ENV_DIRS_VAR};
 
 #[derive(Debug, Args)]
 pub struct FixPathsArgs {
@@ -14,16 +15,28 @@ pub struct FixPathsArgs {
     #[arg(short, long, value_name = "SHELL")]
     pub shell: String,
     #[arg(help = "The contents of FLOX_ENV_DIRS.")]
-    #[arg(short, long, value_name = "STRING")]
+    #[arg(short, long, value_name = "STRING", env = FLOX_ENV_DIRS_VAR, hide_env_values = true)]
     pub env_dirs: String,
     #[arg(help = "The contents of _FLOX_ENV_DIRS_ADD_SBIN (which may be unset or empty).")]
-    #[arg(long, value_name = "STRING", default_value = "")]
+    #[arg(long, value_name = "STRING", env = FLOX_ENV_DIRS_ADD_SBIN_VAR, hide_env_values = true, default_value = "")]
     pub sbin_dirs: String,
     #[arg(help = "The contents of PATH.")]
-    #[arg(short, long, value_name = "STRING")]
+    #[arg(
+        short,
+        long,
+        value_name = "STRING",
+        env = "PATH",
+        hide_env_values = true
+    )]
     pub path: String,
     #[arg(help = "The contents of MANPATH.")]
-    #[arg(short, long, value_name = "STRING")]
+    #[arg(
+        short,
+        long,
+        value_name = "STRING",
+        env = "MANPATH",
+        hide_env_values = true
+    )]
     pub manpath: String,
 }
 
@@ -35,32 +48,10 @@ impl FixPathsArgs {
         );
         let new_path = fix_path_var(&self.env_dirs, &self.sbin_dirs, &self.path);
         let new_manpath = fix_manpath_var(&self.env_dirs, &self.manpath);
-        let sourceable_commands = match self.shell.as_ref() {
-            "bash" => {
-                let path_export = format!("export PATH=\"{new_path}\"");
-                let manpath_export = format!("export MANPATH=\"{new_manpath}\"");
-                format!("{path_export};\n{manpath_export};\n")
-            },
-            "zsh" => {
-                let path_export = format!("export PATH=\"{new_path}\"");
-                let manpath_export = format!("export MANPATH=\"{new_manpath}\"");
-                format!("{path_export};\n{manpath_export};\n")
-            },
-            "fish" => {
-                let path_export = format!("set -gx PATH \"{new_path}\"");
-                let manpath_export = format!("set -gx MANPATH \"{new_manpath}\"");
-                format!("{path_export};\n{manpath_export};\n")
-            },
-            "tcsh" => {
-                let path_export = format!("setenv PATH \"{new_path}\"");
-                let manpath_export = format!("setenv MANPATH \"{new_manpath}\"");
-                format!("{path_export};\n{manpath_export};\n")
-            },
-            other => {
-                bail!("invalid shell: {other}")
-            },
-        };
-        output.write_all(sourceable_commands.as_bytes())?;
+        let shell: Shell = self.shell.parse()?;
+        SetVar::exported_no_expansion("PATH", &new_path).generate_with_newline(shell, output)?;
+        SetVar::exported_no_expansion("MANPATH", &new_manpath)
+            .generate_with_newline(shell, output)?;
         Ok(())
     }
 
@@ -272,6 +263,25 @@ mod test {
         let manpath = ":/baz:/qux";
         let new_manpath = fix_manpath_var(env_dirs, manpath);
         assert_eq!("/foo/share/man:/bar/share/man::/baz:/qux", new_manpath);
+    }
+
+    // The output is evaluated by the shell, and the env dirs contain the
+    // project's directory name.
+    #[test]
+    fn output_does_not_expand_paths() {
+        let args = FixPathsArgs {
+            shell: "bash".to_string(),
+            env_dirs: "/x$(touch pwned)".to_string(),
+            sbin_dirs: String::new(),
+            path: "/bin".to_string(),
+            manpath: "/man:".to_string(),
+        };
+        let mut buf = Vec::new();
+        args.handle_inner(&mut buf).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&buf),
+            "export PATH='/x$(touch pwned)/bin:/bin';\nexport MANPATH='/x$(touch pwned)/share/man:/man:';\n"
+        );
     }
 
     #[test]

@@ -293,8 +293,7 @@ print_hook_unusable_environment_setup() {
   assert_success
 }
 
-# Leaving the only active project empties _FLOX_SOURCED_PROFILE_SCRIPTS,
-# which tcsh passes on as a bare --already-sourced-env-dirs.
+# Leaving the only active project empties _FLOX_SOURCED_PROFILE_SCRIPTS.
 # bats test_tags=print-hook:auto-activate:tcsh
 @test "print-hook: tcsh runs profiles each time a project is entered and left" {
   print_hook_project_setup

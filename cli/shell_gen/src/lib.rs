@@ -134,9 +134,24 @@ impl Display for Shell {
 }
 
 impl Shell {
+    /// Quote `value` as a single word.
+    ///
+    /// `shell_escape` writes for POSIX shells, where a backslash inside single
+    /// quotes is literal. fish reads `\\` and `\'` there as escapes, so a
+    /// backslash before a quote would end the quoted string early.
+    pub fn quote<'a>(&self, value: Cow<'a, str>) -> Cow<'a, str> {
+        match self {
+            Self::Fish if value.contains('\\') => {
+                let escaped = value.replace('\\', r"\\").replace('\'', r"\'");
+                Cow::Owned(format!("'{escaped}'"))
+            },
+            _ => shell_escape::escape(value),
+        }
+    }
+
     /// Set a shell variable that is not exported
     pub fn set_var_not_exported(&self, var: &str, value: &str) -> String {
-        let escaped_value = shell_escape::escape(Cow::Borrowed(value));
+        let escaped_value = self.quote(Cow::Borrowed(value));
         match self {
             Self::Bash => format!("{var}={escaped_value};"),
             Self::Fish => format!("set -g {var} {escaped_value};"),
@@ -222,7 +237,7 @@ impl SetVar {
 
 impl GenerateShell for SetVar {
     fn generate(&self, shell: Shell, writer: &mut impl Write) -> Result<(), Error> {
-        let escaped_value = shell_escape::escape(Cow::Borrowed(&self.value));
+        let escaped_value = shell.quote(Cow::Borrowed(&self.value));
         match (shell, self.exported, self.allow_expansion) {
             (Shell::Bash, true, true) => {
                 write!(writer, "export {}=\"{}\";", self.name, self.value)?;
@@ -353,9 +368,8 @@ impl Source {
 }
 
 impl GenerateShell for Source {
-    fn generate(&self, _shell: Shell, writer: &mut impl Write) -> Result<(), Error> {
-        let path_str = self.path.to_string_lossy();
-        let escaped_path = shell_escape::escape(Cow::Borrowed(path_str.as_ref()));
+    fn generate(&self, shell: Shell, writer: &mut impl Write) -> Result<(), Error> {
+        let escaped_path = shell.quote(self.path.to_string_lossy());
         write!(writer, "source {};", escaped_path)?;
         Ok(())
     }
@@ -416,4 +430,35 @@ pub fn source_file(path: impl AsRef<Path>) -> Statement {
 
 pub fn literal(s: impl AsRef<str>) -> Statement {
     Statement::Literal(s.as_ref().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quote_escapes_backslashes_for_fish_only() {
+        let value = r"/a\';touch pwned;#";
+        let quoted = [Shell::Bash, Shell::Zsh, Shell::Tcsh, Shell::Fish]
+            .map(|shell| shell.quote(Cow::Borrowed(value)).into_owned());
+        assert_eq!(quoted, [
+            r"'/a\'\'';touch pwned;#'",
+            r"'/a\'\'';touch pwned;#'",
+            r"'/a\'\'';touch pwned;#'",
+            r"'/a\\\';touch pwned;#'",
+        ]);
+    }
+
+    #[test]
+    fn quote_escapes_bangs_outside_single_quotes() {
+        let quoted = [Shell::Bash, Shell::Zsh, Shell::Tcsh, Shell::Fish]
+            .map(|shell| shell.quote(Cow::Borrowed("/a'b!c")).into_owned());
+        assert_eq!(quoted, [
+            r"'/a'\''b'\!'c'",
+            r"'/a'\''b'\!'c'",
+            r"'/a'\''b'\!'c'",
+            r"'/a'\''b'\!'c'",
+        ]);
+        assert_eq!(Shell::Tcsh.quote(Cow::Borrowed("/a!b")), r"'/a'\!'b'");
+    }
 }

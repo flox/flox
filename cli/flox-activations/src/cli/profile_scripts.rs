@@ -2,10 +2,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
+use flox_core::activate::vars::{FLOX_ENV_WIRE_VAR, FLOX_SOURCED_PROFILE_SCRIPTS_WIRE_VAR};
 use shell_gen::Shell;
 use tracing::debug;
 
 use super::{join_dir_list, separate_dir_list};
+use crate::attach_diff::FLOX_ENV_DIRS_VAR;
 
 /// Name of the runtime variable that tracks which env dirs have already
 /// had their profile scripts sourced. Read by the activate/deactivate
@@ -17,6 +19,8 @@ pub struct ProfileScriptsArgs {
     #[arg(
         short,
         long,
+        env = FLOX_ENV_DIRS_VAR,
+        hide_env_values = true,
         help = "The contents of the FLOX_ENV_DIRS variable (which may be unset or empty)."
     )]
     pub env_dirs: String,
@@ -24,14 +28,11 @@ pub struct ProfileScriptsArgs {
     pub shell: Shell,
     #[arg(
         long,
+        env = FLOX_SOURCED_PROFILE_SCRIPTS_WIRE_VAR,
+        hide_env_values = true,
+        default_value = "",
         help = "A list of FLOX_ENV directories that have already been sourced"
     )]
-    // Omitted or given without a value, it means no env dirs have been
-    // sourced. The tcsh generator builds this flag in a word list from an
-    // unquoted `$var:q`, which drops an empty value, so it omits the flag when
-    // the variable is unset and passes it bare when the variable is empty, as
-    // it is after the last deactivation.
-    #[clap(default_value = "", num_args = 0..=1, default_missing_value = "")]
     pub already_sourced_env_dirs: String,
 }
 
@@ -58,6 +59,8 @@ pub struct ProfileScriptsDeactivateArgs {
     #[arg(
         short,
         long,
+        env = FLOX_ENV_WIRE_VAR,
+        hide_env_values = true,
         help = "Single env directory being deactivated (typically $FLOX_ENV)."
     )]
     pub env: PathBuf,
@@ -65,11 +68,11 @@ pub struct ProfileScriptsDeactivateArgs {
     pub shell: Shell,
     #[arg(
         long,
+        env = FLOX_SOURCED_PROFILE_SCRIPTS_WIRE_VAR,
+        hide_env_values = true,
+        default_value = "",
         help = "Current value of _FLOX_SOURCED_PROFILE_SCRIPTS; --env will be removed from it"
     )]
-    // Accepts the same omitted or bare forms as
-    // `ProfileScriptsArgs::already_sourced_env_dirs`.
-    #[clap(default_value = "", num_args = 0..=1, default_missing_value = "")]
     pub already_sourced_env_dirs: String,
 }
 
@@ -117,7 +120,7 @@ fn source_profile_scripts_cmds_activate(
                 dir.join(format!("activate.d/profile-{shell}")),
             ] {
                 if path_predicate(&path) {
-                    cmds.push(format!("source '{}';", path.display()));
+                    cmds.push(format!("source {};", shell.quote(path.to_string_lossy())));
                 } else {
                     debug!(path = %path.display(), "script did not exist");
                 }
@@ -154,7 +157,7 @@ fn source_profile_scripts_cmds_deactivate(
         env.join("activate.d/deactivate-profile-common"),
     ] {
         if path_predicate(&path) {
-            cmds.push(format!("source '{}';", path.display()));
+            cmds.push(format!("source {};", shell.quote(path.to_string_lossy())));
         } else {
             debug!(path = %path.display(), "script did not exist");
         }
@@ -179,10 +182,10 @@ mod test {
         let dirs = "newer:older";
         let cmds = source_profile_scripts_cmds_activate(dirs, "", &Shell::Bash, |_| true);
         let expected = vec![
-            "source 'older/activate.d/profile-common';".to_string(),
-            "source 'older/activate.d/profile-bash';".to_string(),
-            "source 'newer/activate.d/profile-common';".to_string(),
-            "source 'newer/activate.d/profile-bash';".to_string(),
+            "source older/activate.d/profile-common;".to_string(),
+            "source older/activate.d/profile-bash;".to_string(),
+            "source newer/activate.d/profile-common;".to_string(),
+            "source newer/activate.d/profile-bash;".to_string(),
             "_FLOX_SOURCED_PROFILE_SCRIPTS='newer:older';".to_string(),
         ];
         assert_eq!(expected, cmds);
@@ -193,10 +196,10 @@ mod test {
         let dirs = "newer:older";
         let cmds = source_profile_scripts_cmds_activate(dirs, "", &Shell::Zsh, |_| true);
         let expected = vec![
-            "source 'older/activate.d/profile-common';".to_string(),
-            "source 'older/activate.d/profile-zsh';".to_string(),
-            "source 'newer/activate.d/profile-common';".to_string(),
-            "source 'newer/activate.d/profile-zsh';".to_string(),
+            "source older/activate.d/profile-common;".to_string(),
+            "source older/activate.d/profile-zsh;".to_string(),
+            "source newer/activate.d/profile-common;".to_string(),
+            "source newer/activate.d/profile-zsh;".to_string(),
             "typeset -g _FLOX_SOURCED_PROFILE_SCRIPTS='newer:older';".to_string(),
         ];
         assert_eq!(expected, cmds);
@@ -207,10 +210,10 @@ mod test {
         let dirs = "newer:older";
         let cmds = source_profile_scripts_cmds_activate(dirs, "", &Shell::Tcsh, |_| true);
         let expected = vec![
-            "source 'older/activate.d/profile-common';".to_string(),
-            "source 'older/activate.d/profile-tcsh';".to_string(),
-            "source 'newer/activate.d/profile-common';".to_string(),
-            "source 'newer/activate.d/profile-tcsh';".to_string(),
+            "source older/activate.d/profile-common;".to_string(),
+            "source older/activate.d/profile-tcsh;".to_string(),
+            "source newer/activate.d/profile-common;".to_string(),
+            "source newer/activate.d/profile-tcsh;".to_string(),
             "set _FLOX_SOURCED_PROFILE_SCRIPTS = 'newer:older';".to_string(),
         ];
         assert_eq!(expected, cmds);
@@ -221,10 +224,10 @@ mod test {
         let dirs = "newer:older";
         let cmds = source_profile_scripts_cmds_activate(dirs, "", &Shell::Fish, |_| true);
         let expected = vec![
-            "source 'older/activate.d/profile-common';".to_string(),
-            "source 'older/activate.d/profile-fish';".to_string(),
-            "source 'newer/activate.d/profile-common';".to_string(),
-            "source 'newer/activate.d/profile-fish';".to_string(),
+            "source older/activate.d/profile-common;".to_string(),
+            "source older/activate.d/profile-fish;".to_string(),
+            "source newer/activate.d/profile-common;".to_string(),
+            "source newer/activate.d/profile-fish;".to_string(),
             "set -g _FLOX_SOURCED_PROFILE_SCRIPTS 'newer:older';".to_string(),
         ];
         assert_eq!(expected, cmds);
@@ -237,9 +240,9 @@ mod test {
             p != Path::new("newer/activate.d/profile-common")
         });
         let expected = vec![
-            "source 'older/activate.d/profile-common';".to_string(),
-            "source 'older/activate.d/profile-bash';".to_string(),
-            "source 'newer/activate.d/profile-bash';".to_string(),
+            "source older/activate.d/profile-common;".to_string(),
+            "source older/activate.d/profile-bash;".to_string(),
+            "source newer/activate.d/profile-bash;".to_string(),
             "_FLOX_SOURCED_PROFILE_SCRIPTS='newer:older';".to_string(),
         ];
         assert_eq!(expected, cmds);
@@ -252,9 +255,9 @@ mod test {
             p != Path::new("newer/activate.d/profile-common")
         });
         let expected = vec![
-            "source 'older/activate.d/profile-common';".to_string(),
-            "source 'older/activate.d/profile-zsh';".to_string(),
-            "source 'newer/activate.d/profile-zsh';".to_string(),
+            "source older/activate.d/profile-common;".to_string(),
+            "source older/activate.d/profile-zsh;".to_string(),
+            "source newer/activate.d/profile-zsh;".to_string(),
             "typeset -g _FLOX_SOURCED_PROFILE_SCRIPTS='newer:older';".to_string(),
         ];
         assert_eq!(expected, cmds);
@@ -267,9 +270,9 @@ mod test {
             p != Path::new("newer/activate.d/profile-common")
         });
         let expected = vec![
-            "source 'older/activate.d/profile-common';".to_string(),
-            "source 'older/activate.d/profile-tcsh';".to_string(),
-            "source 'newer/activate.d/profile-tcsh';".to_string(),
+            "source older/activate.d/profile-common;".to_string(),
+            "source older/activate.d/profile-tcsh;".to_string(),
+            "source newer/activate.d/profile-tcsh;".to_string(),
             "set _FLOX_SOURCED_PROFILE_SCRIPTS = 'newer:older';".to_string(),
         ];
         assert_eq!(expected, cmds);
@@ -282,9 +285,9 @@ mod test {
             p != Path::new("newer/activate.d/profile-common")
         });
         let expected = vec![
-            "source 'older/activate.d/profile-common';".to_string(),
-            "source 'older/activate.d/profile-fish';".to_string(),
-            "source 'newer/activate.d/profile-fish';".to_string(),
+            "source older/activate.d/profile-common;".to_string(),
+            "source older/activate.d/profile-fish;".to_string(),
+            "source newer/activate.d/profile-fish;".to_string(),
             "set -g _FLOX_SOURCED_PROFILE_SCRIPTS 'newer:older';".to_string(),
         ];
         assert_eq!(expected, cmds);
@@ -297,8 +300,8 @@ mod test {
         let cmds =
             source_profile_scripts_cmds_activate(dirs, already_sourced, &Shell::Bash, |_| true);
         let expected = vec![
-            "source 'newer/activate.d/profile-common';".to_string(),
-            "source 'newer/activate.d/profile-bash';".to_string(),
+            "source newer/activate.d/profile-common;".to_string(),
+            "source newer/activate.d/profile-bash;".to_string(),
             "_FLOX_SOURCED_PROFILE_SCRIPTS='newer:older';".to_string(),
         ];
         assert_eq!(expected, cmds);
@@ -321,8 +324,8 @@ mod test {
         let cmds =
             source_profile_scripts_cmds_activate(dirs, already_sourced, &Shell::Bash, |_| true);
         let expected = vec![
-            "source 'standalone/activate.d/profile-common';".to_string(),
-            "source 'standalone/activate.d/profile-bash';".to_string(),
+            "source standalone/activate.d/profile-common;".to_string(),
+            "source standalone/activate.d/profile-bash;".to_string(),
             "_FLOX_SOURCED_PROFILE_SCRIPTS='standalone:already:existing';".to_string(),
         ];
         assert_eq!(expected, cmds);
@@ -338,8 +341,8 @@ mod test {
         let cmds =
             source_profile_scripts_cmds_deactivate(env, already_sourced, &Shell::Bash, |_| true);
         let expected = vec![
-            "source '/envs/myenv/activate.d/deactivate-profile-bash';".to_string(),
-            "source '/envs/myenv/activate.d/deactivate-profile-common';".to_string(),
+            "source /envs/myenv/activate.d/deactivate-profile-bash;".to_string(),
+            "source /envs/myenv/activate.d/deactivate-profile-common;".to_string(),
             "_FLOX_SOURCED_PROFILE_SCRIPTS=/envs/sibling;".to_string(),
         ];
         assert_eq!(expected, cmds);
@@ -352,8 +355,8 @@ mod test {
         let cmds =
             source_profile_scripts_cmds_deactivate(env, already_sourced, &Shell::Zsh, |_| true);
         let expected = vec![
-            "source '/envs/myenv/activate.d/deactivate-profile-zsh';".to_string(),
-            "source '/envs/myenv/activate.d/deactivate-profile-common';".to_string(),
+            "source /envs/myenv/activate.d/deactivate-profile-zsh;".to_string(),
+            "source /envs/myenv/activate.d/deactivate-profile-common;".to_string(),
             "typeset -g _FLOX_SOURCED_PROFILE_SCRIPTS=/envs/sibling;".to_string(),
         ];
         assert_eq!(expected, cmds);
@@ -366,8 +369,8 @@ mod test {
         let cmds =
             source_profile_scripts_cmds_deactivate(env, already_sourced, &Shell::Fish, |_| true);
         let expected = vec![
-            "source '/envs/myenv/activate.d/deactivate-profile-fish';".to_string(),
-            "source '/envs/myenv/activate.d/deactivate-profile-common';".to_string(),
+            "source /envs/myenv/activate.d/deactivate-profile-fish;".to_string(),
+            "source /envs/myenv/activate.d/deactivate-profile-common;".to_string(),
             "set -g _FLOX_SOURCED_PROFILE_SCRIPTS /envs/sibling;".to_string(),
         ];
         assert_eq!(expected, cmds);
@@ -380,8 +383,8 @@ mod test {
         let cmds =
             source_profile_scripts_cmds_deactivate(env, already_sourced, &Shell::Tcsh, |_| true);
         let expected = vec![
-            "source '/envs/myenv/activate.d/deactivate-profile-tcsh';".to_string(),
-            "source '/envs/myenv/activate.d/deactivate-profile-common';".to_string(),
+            "source /envs/myenv/activate.d/deactivate-profile-tcsh;".to_string(),
+            "source /envs/myenv/activate.d/deactivate-profile-common;".to_string(),
             "set _FLOX_SOURCED_PROFILE_SCRIPTS = /envs/sibling;".to_string(),
         ];
         assert_eq!(expected, cmds);
@@ -395,7 +398,7 @@ mod test {
             p != Path::new("/envs/myenv/activate.d/deactivate-profile-bash")
         });
         let expected = vec![
-            "source '/envs/myenv/activate.d/deactivate-profile-common';".to_string(),
+            "source /envs/myenv/activate.d/deactivate-profile-common;".to_string(),
             "_FLOX_SOURCED_PROFILE_SCRIPTS='';".to_string(),
         ];
         assert_eq!(expected, cmds);
@@ -409,7 +412,7 @@ mod test {
             p != Path::new("/envs/myenv/activate.d/deactivate-profile-common")
         });
         let expected = vec![
-            "source '/envs/myenv/activate.d/deactivate-profile-bash';".to_string(),
+            "source /envs/myenv/activate.d/deactivate-profile-bash;".to_string(),
             "_FLOX_SOURCED_PROFILE_SCRIPTS='';".to_string(),
         ];
         assert_eq!(expected, cmds);
@@ -438,8 +441,8 @@ mod test {
         // No quotes around `/envs/outer`: shell_escape's whitelist
         // accepts plain paths, only escapes when special chars appear (e.g. `:`).
         let expected = vec![
-            "source '/envs/inner/activate.d/deactivate-profile-bash';".to_string(),
-            "source '/envs/inner/activate.d/deactivate-profile-common';".to_string(),
+            "source /envs/inner/activate.d/deactivate-profile-bash;".to_string(),
+            "source /envs/inner/activate.d/deactivate-profile-common;".to_string(),
             "_FLOX_SOURCED_PROFILE_SCRIPTS=/envs/outer;".to_string(),
         ];
         assert_eq!(expected, cmds);
@@ -453,8 +456,8 @@ mod test {
         let cmds =
             source_profile_scripts_cmds_deactivate(env, already_sourced, &Shell::Bash, |_| true);
         let expected = vec![
-            "source '/envs/myenv/activate.d/deactivate-profile-bash';".to_string(),
-            "source '/envs/myenv/activate.d/deactivate-profile-common';".to_string(),
+            "source /envs/myenv/activate.d/deactivate-profile-bash;".to_string(),
+            "source /envs/myenv/activate.d/deactivate-profile-common;".to_string(),
             "_FLOX_SOURCED_PROFILE_SCRIPTS='/envs/a:/envs/b';".to_string(),
         ];
         assert_eq!(expected, cmds);

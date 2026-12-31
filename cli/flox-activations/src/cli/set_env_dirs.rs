@@ -1,23 +1,35 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::bail;
 use clap::Args;
+use flox_core::activate::vars::FLOX_ENV_WIRE_VAR;
+use shell_gen::{GenerateShell, SetVar, Shell};
 use tracing::debug;
 
 use super::{join_dir_list, separate_dir_list};
+use crate::attach_diff::{FLOX_ENV_DIRS_ADD_SBIN_VAR, FLOX_ENV_DIRS_VAR};
 
 #[derive(Debug, Args)]
 pub struct SetEnvDirsArgs {
-    #[arg(short, long, help = "The contents of the FLOX_ENV variable")]
+    #[arg(
+        short,
+        long,
+        env = FLOX_ENV_WIRE_VAR,
+        hide_env_values = true,
+        help = "The contents of the FLOX_ENV variable"
+    )]
     pub flox_env: PathBuf,
     #[arg(
         short,
         long,
+        env = FLOX_ENV_DIRS_VAR,
+        hide_env_values = true,
         help = "The contents of the FLOX_ENV_DIRS variable (which may be unset or empty)."
     )]
     pub env_dirs: String,
     #[arg(
         long,
+        env = FLOX_ENV_DIRS_ADD_SBIN_VAR,
+        hide_env_values = true,
         default_value = "",
         help = "The contents of the _FLOX_ENV_DIRS_ADD_SBIN variable (which may be unset or empty)."
     )]
@@ -45,27 +57,11 @@ impl SetEnvDirsArgs {
         );
         let new_env_dirs = fix_env_dirs_var(&self.flox_env, &self.env_dirs);
         let new_sbin_dirs = fix_sbin_dirs_var(&self.flox_env, self.add_sbin, &self.sbin_dirs);
-        let sourceable_commands = match self.shell.as_ref() {
-            "bash" | "zsh" => {
-                format!(
-                    "export FLOX_ENV_DIRS=\"{new_env_dirs}\";\nexport _FLOX_ENV_DIRS_ADD_SBIN=\"{new_sbin_dirs}\";"
-                )
-            },
-            "fish" => {
-                format!(
-                    "set -gx FLOX_ENV_DIRS \"{new_env_dirs}\";\nset -gx _FLOX_ENV_DIRS_ADD_SBIN \"{new_sbin_dirs}\";"
-                )
-            },
-            "tcsh" => {
-                format!(
-                    "setenv FLOX_ENV_DIRS \"{new_env_dirs}\";\nsetenv _FLOX_ENV_DIRS_ADD_SBIN \"{new_sbin_dirs}\";"
-                )
-            },
-            other => {
-                bail!("invalid shell: {other}")
-            },
-        };
-        output.write_all(sourceable_commands.as_bytes())?;
+        let shell: Shell = self.shell.parse()?;
+        SetVar::exported_no_expansion(FLOX_ENV_DIRS_VAR, &new_env_dirs)
+            .generate_with_newline(shell, output)?;
+        SetVar::exported_no_expansion(FLOX_ENV_DIRS_ADD_SBIN_VAR, &new_sbin_dirs)
+            .generate_with_newline(shell, output)?;
         debug!(
             "Set FLOX_ENV_DIRS, FLOX_ENV_DIRS={}, _FLOX_ENV_DIRS_ADD_SBIN={}",
             new_env_dirs, new_sbin_dirs
@@ -154,7 +150,7 @@ mod test {
         args.handle_inner(&mut buf).unwrap();
         let buf = String::from_utf8_lossy(&buf);
         let expected = format!(
-            "export FLOX_ENV_DIRS=\"{flox_env}:{env_dirs}\";\nexport _FLOX_ENV_DIRS_ADD_SBIN=\"empty\";"
+            "export FLOX_ENV_DIRS='{flox_env}:{env_dirs}';\nexport _FLOX_ENV_DIRS_ADD_SBIN=empty;\n"
         );
         assert_eq!(buf, expected);
     }
@@ -172,8 +168,27 @@ mod test {
         args.handle_inner(&mut buf).unwrap();
         let buf = String::from_utf8_lossy(&buf);
         let expected =
-            "export FLOX_ENV_DIRS=\"/foo:/bar\";\nexport _FLOX_ENV_DIRS_ADD_SBIN=\"/foo:/bar\";";
+            "export FLOX_ENV_DIRS='/foo:/bar';\nexport _FLOX_ENV_DIRS_ADD_SBIN='/foo:/bar';\n";
         assert_eq!(buf, expected);
+    }
+
+    // The output is evaluated by the shell, and the path contains the
+    // project's directory name.
+    #[test]
+    fn output_does_not_expand_paths() {
+        let args = SetEnvDirsArgs {
+            flox_env: PathBuf::from("/x$(touch pwned)"),
+            env_dirs: String::new(),
+            sbin_dirs: String::new(),
+            add_sbin: false,
+            shell: "bash".to_string(),
+        };
+        let mut buf = Vec::new();
+        args.handle_inner(&mut buf).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&buf),
+            "export FLOX_ENV_DIRS='/x$(touch pwned)';\nexport _FLOX_ENV_DIRS_ADD_SBIN=empty;\n"
+        );
     }
 
     #[test]

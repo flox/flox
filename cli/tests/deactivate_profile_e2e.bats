@@ -166,8 +166,7 @@ EOF
   assert_line "after:unset"
 }
 
-# The last deactivation leaves _FLOX_SOURCED_PROFILE_SCRIPTS set but empty,
-# which tcsh passes on as a bare --already-sourced-env-dirs.
+# The last deactivation leaves _FLOX_SOURCED_PROFILE_SCRIPTS set but empty.
 # bats test_tags=deactivate-profile-e2e,deactivate-profile-e2e:tcsh
 @test "tcsh: profiles run on every activation and deactivation in one shell" {
   project_setup
@@ -211,8 +210,7 @@ EOF
   done
 }
 
-# A deactivation that finds _FLOX_SOURCED_PROFILE_SCRIPTS set but empty also
-# gets a bare --already-sourced-env-dirs from tcsh.
+# A deactivation can also find _FLOX_SOURCED_PROFILE_SCRIPTS set but empty.
 # bats test_tags=deactivate-profile-e2e,deactivate-profile-e2e:tcsh
 @test "tcsh: profile.deactivate runs when no sourced profiles are tracked" {
   project_setup

@@ -158,8 +158,7 @@ _EXPECTED_LEAKS_FISH=''
 # tcsh (csh has aliases, not functions):
 #   precmd / cwdcmd       — activate.tcsh registers these aliases to re-run
 #                           `flox hook-env`; not removed by deactivate.
-#   _already_sourced_args — activate-local helper var, not cleaned up.
-_EXPECTED_LEAKS_TCSH='_already_sourced_args cwdcmd precmd'
+_EXPECTED_LEAKS_TCSH='cwdcmd precmd'
 
 # Conditional (environment-dependent) leaks: allowed when present, but NOT
 # stale-checked. Their absence reflects the environment rather than a fix, so

@@ -1,4 +1,7 @@
+use std::borrow::Cow;
+
 use clap::Args;
+use shell_gen::Shell;
 
 use super::fix_paths::prepend_dirs_to_pathlike_var;
 use super::separate_dir_list;
@@ -35,7 +38,7 @@ impl FixFpathArgs {
 fn format_fpath_array(dir_list: &[impl AsRef<str>]) -> String {
     let quoted_dirs = dir_list
         .iter()
-        .map(|s| format!("\"{}\"", s.as_ref()))
+        .map(|s| Shell::Zsh.quote(Cow::Borrowed(s.as_ref())))
         .collect::<Vec<_>>();
     let space_separated = quoted_dirs.join(" ");
     format!("fpath=({space_separated})")
@@ -54,7 +57,7 @@ mod tests {
         let env_dirs = "foo:bar";
         let fpath = "dir1:dir2";
         let output = FixFpathArgs::handle_inner(env_dirs, fpath);
-        let expected = r#"fpath=("foo/share/zsh/site-functions" "foo/share/zsh/vendor-completions" "bar/share/zsh/site-functions" "bar/share/zsh/vendor-completions" "dir1" "dir2")"#;
+        let expected = "fpath=(foo/share/zsh/site-functions foo/share/zsh/vendor-completions bar/share/zsh/site-functions bar/share/zsh/vendor-completions dir1 dir2)";
         assert_eq!(output.as_str(), expected);
     }
 }

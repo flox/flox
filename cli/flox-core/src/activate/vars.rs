@@ -58,6 +58,17 @@ pub const FLOX_INVOCATION_TYPES_WIRE_VAR: &str = "_FLOX_INVOCATION_TYPES_WIRE";
 /// setenv/unsetenv lifetime as [`FLOX_INVOCATION_TYPES_WIRE_VAR`]).
 pub const FLOX_INVOCATION_TYPES_PUSH_ENV_VAR: &str = "_FLOX_INVOCATION_TYPES_PUSH_ENV";
 
+/// Short-lived exported variable through which tcsh passes the `FLOX_ENV` path
+/// of the environment being activated or deactivated to `flox-activations`
+/// (same tcsh constraint and setenv/unsetenv lifetime as
+/// [`FLOX_INVOCATION_TYPES_WIRE_VAR`]).
+pub const FLOX_ENV_WIRE_VAR: &str = "_FLOX_ENV_WIRE";
+
+/// Short-lived exported variable through which tcsh passes its unexported
+/// `_FLOX_SOURCED_PROFILE_SCRIPTS` to `flox-activations` (same tcsh constraint
+/// and setenv/unsetenv lifetime as [`FLOX_INVOCATION_TYPES_WIRE_VAR`]).
+pub const FLOX_SOURCED_PROFILE_SCRIPTS_WIRE_VAR: &str = "_FLOX_SOURCED_PROFILE_SCRIPTS_WIRE";
+
 /// Project directories the prompt hook must not auto-(re)activate while the
 /// shell remains inside them, as a JSON array of absolute paths. An entry is
 /// added when an environment is deactivated while the shell is still inside
