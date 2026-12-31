@@ -1,6 +1,6 @@
 use std::cmp::max;
 use std::fmt::{self, Display};
-use std::io::Write;
+use std::io::{self, Write};
 
 use anyhow::{Result, anyhow};
 use bpaf::Bpaf;
@@ -101,15 +101,27 @@ impl Status {
             Err(err) => Err(anyhow!(err)),
         }?;
 
-        if self.json {
-            let json_array = serde_json::to_string_pretty(&process_states_display)?;
-            println!("{json_array}");
-        } else {
-            println!("{process_states_display}");
-        }
+        write_status_output(&process_states_display, self.json, io::stdout().lock())?;
 
         Ok(())
     }
+}
+
+/// Write formatted service status output to `writer`, propagating I/O errors
+/// instead of panicking like `println!` on stdout failures (e.g. `EIO`).
+fn write_status_output(
+    process_states_display: &ProcessStatesDisplay,
+    json: bool,
+    mut writer: impl Write,
+) -> Result<()> {
+    if json {
+        let json_array = serde_json::to_string_pretty(process_states_display)?;
+        writeln!(writer, "{json_array}")?;
+    } else {
+        writeln!(writer, "{process_states_display}")?;
+    }
+    writer.flush()?;
+    Ok(())
 }
 
 /// Simplified version of ProcessState for display in the CLI.
@@ -359,5 +371,92 @@ mod tests {
                 "exit_code": 0
               }
             ]"#});
+    }
+
+    #[test]
+    fn write_status_output_writes_table_and_json() {
+        let states = ProcessStates::from(vec![generate_process_state("aaa", "Running", 123, true)]);
+        let display: ProcessStatesDisplay = states.into();
+
+        let mut text_out = Vec::new();
+        write_status_output(&display, false, &mut text_out).unwrap();
+        assert_eq!(String::from_utf8(text_out).unwrap(), indoc! {"
+            NAME  STATUS   PID
+            aaa   Running  123
+
+        "});
+
+        let mut json_out = Vec::new();
+        write_status_output(&display, true, &mut json_out).unwrap();
+        assert_eq!(
+            String::from_utf8(json_out).unwrap(),
+            indoc! {r#"[
+              {
+                "name": "aaa",
+                "status": "Running",
+                "pid": 123,
+                "exit_code": null
+              }
+            ]
+            "#}
+        );
+    }
+
+    #[test]
+    fn write_status_output_propagates_io_errors_without_panicking() {
+        struct EioWriter {
+            fail_on_write: bool,
+            fail_on_flush: bool,
+        }
+
+        impl Write for EioWriter {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                if self.fail_on_write {
+                    return Err(io::Error::from_raw_os_error(nix::libc::EIO));
+                }
+                Ok(buf.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                if self.fail_on_flush {
+                    return Err(io::Error::from_raw_os_error(nix::libc::EIO));
+                }
+                Ok(())
+            }
+        }
+
+        let states = ProcessStates::from(vec![generate_process_state("aaa", "Running", 123, true)]);
+        let display: ProcessStatesDisplay = states.into();
+
+        for json in [false, true] {
+            let err = write_status_output(&display, json, EioWriter {
+                fail_on_write: true,
+                fail_on_flush: false,
+            })
+            .unwrap_err();
+            assert_eq!(
+                err.downcast_ref::<io::Error>().unwrap().raw_os_error(),
+                Some(nix::libc::EIO)
+            );
+
+            let err = write_status_output(&display, json, EioWriter {
+                fail_on_write: false,
+                fail_on_flush: true,
+            })
+            .unwrap_err();
+            assert_eq!(
+                err.downcast_ref::<io::Error>().unwrap().raw_os_error(),
+                Some(nix::libc::EIO)
+            );
+        }
+
+        let (read_end, write_end) = nix::unistd::pipe().unwrap();
+        drop(read_end);
+        let mut closed_pipe = std::fs::File::from(write_end);
+        let err = write_status_output(&display, false, &mut closed_pipe).unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<io::Error>().unwrap().kind(),
+            io::ErrorKind::BrokenPipe
+        );
     }
 }
