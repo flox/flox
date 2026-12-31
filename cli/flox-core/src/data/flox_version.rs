@@ -33,7 +33,7 @@ impl Ord for PreReleaseName {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreReleaseNameParseError {
     InvalidPreRelease,
 }
@@ -74,15 +74,22 @@ pub struct FloxVersion {
     is_dirty: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VersionParseError {
     InvalidFormat,
     InvalidNumber(ParseIntError),
+    InvalidPreRelease(PreReleaseNameParseError),
 }
 
 impl From<ParseIntError> for VersionParseError {
     fn from(err: ParseIntError) -> Self {
         VersionParseError::InvalidNumber(err)
+    }
+}
+
+impl From<PreReleaseNameParseError> for VersionParseError {
+    fn from(err: PreReleaseNameParseError) -> Self {
+        VersionParseError::InvalidPreRelease(err)
     }
 }
 
@@ -113,47 +120,50 @@ impl FromStr for FloxVersion {
         $").unwrap(); // Unwrap is safe here because the regex is a constant
 
         // Apply the regex to the version string
-        if let Some(captures) = re.captures(version_str) {
-            let pre_name = captures
-                .name("pre_name")
-                .map(|s| s.as_str().parse().unwrap());
-            let pre_number = captures
-                .name("pre_number")
-                .map(|s| s.as_str().parse().unwrap());
-            let num_of_commits = captures
-                .name("num_of_commits")
-                .map(|s| s.as_str().parse().unwrap());
-            let commit_vcs = captures
-                .name("commit_vcs")
-                .map(|s| s.as_str().chars().next().unwrap());
-            let commit_sha = captures.name("commit_sha").map(|s| s.as_str().to_string());
+        let Some(captures) = re.captures(version_str) else {
+            return Err(VersionParseError::InvalidFormat);
+        };
 
-            // When there is pre release commit fields shouldn't be there
-            if (pre_name.is_some() || pre_number.is_some())
-                && (num_of_commits.is_some() || commit_vcs.is_some() || commit_sha.is_some())
-            {
-                return Err(VersionParseError::InvalidFormat);
-            }
+        let pre_name: Option<PreReleaseName> = captures
+            .name("pre_name")
+            .map(|s| s.as_str().parse())
+            .transpose()?;
+        let pre_number: Option<u32> = captures
+            .name("pre_number")
+            .map(|s| s.as_str().parse())
+            .transpose()?;
+        let num_of_commits: Option<u32> = captures
+            .name("num_of_commits")
+            .map(|s| s.as_str().parse())
+            .transpose()?;
+        let commit_vcs = captures
+            .name("commit_vcs")
+            .and_then(|s| s.as_str().chars().next());
+        let commit_sha = captures.name("commit_sha").map(|s| s.as_str().to_string());
 
-            // There can never by number of commits without the commit sha
-            if num_of_commits.is_some() && (commit_vcs.is_none() || commit_sha.is_none()) {
-                return Err(VersionParseError::InvalidFormat);
-            }
-
-            Ok(FloxVersion {
-                major: captures["major"].parse()?,
-                minor: captures["minor"].parse()?,
-                patch: captures["patch"].parse()?,
-                pre_name,
-                pre_number,
-                num_of_commits,
-                commit_vcs,
-                commit_sha,
-                is_dirty: captures.name("dirty").is_some(),
-            })
-        } else {
-            Err(VersionParseError::InvalidFormat)
+        // When there is pre release commit fields shouldn't be there
+        if (pre_name.is_some() || pre_number.is_some())
+            && (num_of_commits.is_some() || commit_vcs.is_some() || commit_sha.is_some())
+        {
+            return Err(VersionParseError::InvalidFormat);
         }
+
+        // There can never by number of commits without the commit sha
+        if num_of_commits.is_some() && (commit_vcs.is_none() || commit_sha.is_none()) {
+            return Err(VersionParseError::InvalidFormat);
+        }
+
+        Ok(FloxVersion {
+            major: captures["major"].parse()?,
+            minor: captures["minor"].parse()?,
+            patch: captures["patch"].parse()?,
+            pre_name,
+            pre_number,
+            num_of_commits,
+            commit_vcs,
+            commit_sha,
+            is_dirty: captures.name("dirty").is_some(),
+        })
     }
 }
 
@@ -487,5 +497,35 @@ mod tests {
         assert_eq!(v4.partial_cmp(&v2), None);
         assert_eq!(v4.partial_cmp(&v3), None);
         assert_eq!(v4.partial_cmp(&v4), None);
+    }
+
+    #[test]
+    fn parse_unknown_prerelease_returns_error() {
+        for version_str in ["1.2.3-dev.1", "1.2.3-RC.1"] {
+            assert_eq!(
+                version_str.parse::<FloxVersion>(),
+                Err(VersionParseError::InvalidPreRelease(
+                    PreReleaseNameParseError::InvalidPreRelease
+                )),
+                "expected InvalidPreRelease for {version_str}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_u32_overflow_returns_error() {
+        for version_str in [
+            "99999999999.2.3",
+            "1.99999999999.3",
+            "1.2.99999999999",
+            "1.2.3-rc.99999999999",
+            "1.2.3-99999999999-gabcdef",
+        ] {
+            let err = version_str.parse::<FloxVersion>().unwrap_err();
+            assert!(
+                matches!(err, VersionParseError::InvalidNumber(_)),
+                "expected InvalidNumber for {version_str}, got {err:?}"
+            );
+        }
     }
 }
