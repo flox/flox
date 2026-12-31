@@ -265,6 +265,11 @@ For new beta commands, use
     continuations. The output the user sees matters more than
     source line length. Quote suggested commands with single
     quotes (e.g., `'git push'`).
+  - **Avoid `expect`/`unwrap`:** Do not reach for `expect` or
+    `unwrap` when the code can be structured so that only valid
+    states are reachable. Prefer types, return types, and logic flow
+    that make the invalid state unrepresentable, so the panic path
+    cannot exist rather than being asserted away at runtime.
   - **Type safety at function boundaries:** Parse strings
     at entry points (CLI arg parsing, API response
     deserialization), not deep in business logic. Before
