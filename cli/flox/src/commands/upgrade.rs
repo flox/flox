@@ -1378,7 +1378,7 @@ mod tests {
             diff.insert("terraform-docs".to_string(), (before, after));
             assert_eq!(
                 render_diff(&diff),
-                "- terraform-docs: 0.21.0 (rebuild, rev 2025-01-15 -> 2025-02-10)"
+                "- terraform-docs: 0.21.0 (rev aaa1111 -> bbb2222)"
             );
         }
 
@@ -1391,10 +1391,7 @@ mod tests {
                 make_catalog_package("jq", "1.7.1", "/nix/store/new", "fff9999aaa000", date);
             let mut diff = SingleSystemUpgradeDiff::new();
             diff.insert("jq".to_string(), (before, after));
-            assert_eq!(
-                render_diff(&diff),
-                "- jq: 1.7.1 (rebuild, rev abc1234 -> fff9999)"
-            );
+            assert_eq!(render_diff(&diff), "- jq: 1.7.1 (rev abc1234 -> fff9999)");
         }
 
         /// Rebuilds whose locks both name their build show the build change,

@@ -63,10 +63,10 @@ pub(crate) fn version_changed(before: &LockedPackage, after: &LockedPackage) -> 
 ///   without its build when its lock records none, and followed by
 ///   `! older build, DATE -> DATE` when the new lock's revision is on an
 ///   earlier day.
-/// - `1.0 (build OLD -> NEW)` for a new build of the same version.
-/// - `1.0 (rebuild, rev OLD -> NEW)` when the locks record no build, with
-///   revision dates or short hashes.
-/// - `1.0 (rebuild)` when neither tells what changed, as for a flake package.
+/// - `1.0 (CHANGE)` for a new build of the same version, where CHANGE is
+///   [build_change].
+/// - `1.0 (rebuild)` when neither lock tells what changed, as for a flake
+///   package.
 pub(crate) fn change_label(before: &LockedPackage, after: &LockedPackage) -> String {
     let version = before.version().unwrap_or("unknown");
     if version_changed(before, after) {
@@ -79,13 +79,10 @@ pub(crate) fn change_label(before: &LockedPackage, after: &LockedPackage) -> Str
             version_and_build(after)
         );
     }
-    if let Some((old, new)) = build_change(before, after) {
-        return format!("{version} (build {old} -> {new})");
+    match build_change(before, after) {
+        Some(change) => format!("{version} ({change})"),
+        None => format!("{version} (rebuild)"),
     }
-    if let Some((old, new)) = source_revision_change(before, after) {
-        return format!("{version} (rebuild, rev {old} -> {new})");
-    }
-    format!("{version} (rebuild)")
 }
 
 /// The `OLD -> NEW` revision dates when `after` is locked from a catalog
@@ -474,48 +471,38 @@ fn version_and_build(package: &LockedPackage) -> String {
     }
 }
 
-/// The labels of the old and new build, when both locks record a coordinate
-/// and the coordinates differ.
-fn build_change<'a>(
-    before: &'a LockedPackage,
-    after: &'a LockedPackage,
-) -> Option<(BuildLabel<'a>, BuildLabel<'a>)> {
-    let (old, new) = (
-        before.as_catalog_package_ref()?,
-        after.as_catalog_package_ref()?,
-    );
-    let (old_build, new_build) = (
-        old.build_coordinate.as_ref()?,
-        new.build_coordinate.as_ref()?,
-    );
-    (old_build != new_build).then(|| {
-        (
-            old_build.label(old.source_is_base_catalog),
-            new_build.label(new.source_is_base_catalog),
-        )
+/// How a lock names a catalog package's build.
+#[derive(PartialEq)]
+enum BuildName<'a> {
+    /// The build's label.
+    Build(BuildLabel<'a>),
+    /// The short revision hash, for a lock that records no build, as locks
+    /// written by flox 1.21.1 and earlier.
+    Rev(&'a str),
+}
+
+fn build_name(package: &LockedPackage) -> Option<BuildName<'_>> {
+    let pkg = package.as_catalog_package_ref()?;
+    Some(match &pkg.build_coordinate {
+        Some(coordinate) => BuildName::Build(coordinate.label(pkg.source_is_base_catalog)),
+        None => BuildName::Rev(&pkg.rev[..7.min(pkg.rev.len())]),
     })
 }
 
-/// The old and new source revision, as dates (YYYY-MM-DD), or as short
-/// hashes when the dates fall on the same day.
-///
-/// Locks written by flox 1.21.1 and earlier don't record a coordinate, so
-/// this is the only build detail they give.
-fn source_revision_change(
-    before: &LockedPackage,
-    after: &LockedPackage,
-) -> Option<(String, String)> {
-    let (old, new) = (
-        before.as_catalog_package_ref()?,
-        after.as_catalog_package_ref()?,
-    );
-    let (old_date, new_date) = (old.rev_date.date_naive(), new.rev_date.date_naive());
-    if old_date != new_date {
-        return Some((old_date.to_string(), new_date.to_string()));
+/// `build A -> B`, `rev a -> b`, `build A -> rev b` or `rev a -> build B`,
+/// each side named by its build when its lock records one, when the two
+/// locks name different builds.
+fn build_change(before: &LockedPackage, after: &LockedPackage) -> Option<String> {
+    let (old, new) = (build_name(before)?, build_name(after)?);
+    if old == new {
+        return None;
     }
-    let short = |rev: &str| rev[..7.min(rev.len())].to_string();
-    let (old_rev, new_rev) = (short(&old.rev), short(&new.rev));
-    (old_rev != new_rev).then_some((old_rev, new_rev))
+    Some(match (old, new) {
+        (BuildName::Build(old), BuildName::Build(new)) => format!("build {old} -> {new}"),
+        (BuildName::Rev(old), BuildName::Rev(new)) => format!("rev {old} -> {new}"),
+        (BuildName::Build(old), BuildName::Rev(new)) => format!("build {old} -> rev {new}"),
+        (BuildName::Rev(old), BuildName::Build(new)) => format!("rev {old} -> build {new}"),
+    })
 }
 
 #[cfg(test)]
@@ -2225,7 +2212,8 @@ mod tests {
         use super::super::{SingleSystemUpgradeDiff, render_diff};
 
         /// A lock of `pkg` 1.0 at `build`, from a base-catalog source when
-        /// `base_catalog` is set, with its revision on 2026-10-02 or later.
+        /// `base_catalog` is set, with its revision on day `rev_day` of
+        /// 2026-10 and a hash made of that day's digit, such as `2222222`.
         fn lock(
             build: Option<(i64, i64, i64)>,
             base_catalog: Option<bool>,
@@ -2233,6 +2221,7 @@ mod tests {
         ) -> LockedPackage {
             let (_, _, mut pkg) = fake_catalog_package_lock("pkg", None);
             pkg.version = "1.0".to_string();
+            pkg.rev = rev_day.to_string().repeat(40);
             pkg.rev_date = chrono::Utc
                 .with_ymd_and_hms(2026, 10, rev_day, 0, 0, 0)
                 .unwrap();
@@ -2244,7 +2233,6 @@ mod tests {
 
         #[test]
         fn detail_for_each_kind_of_rebuild() {
-            let rev_change = "- pkg_install_id: 1.0 (rebuild, rev 2026-10-02 -> 2026-10-09)";
             let cases = [
                 (
                     "catalog inputs changed",
@@ -2268,13 +2256,25 @@ mod tests {
                     "equal coordinates",
                     lock(Some((42, 2, 1078696)), Some(false), 2),
                     lock(Some((42, 2, 1078696)), Some(false), 9),
-                    rev_change,
+                    "- pkg_install_id: 1.0 (rebuild)",
                 ),
                 (
-                    "old lock without a coordinate",
+                    "neither lock records a build",
+                    lock(None, None, 2),
+                    lock(None, None, 9),
+                    "- pkg_install_id: 1.0 (rev 2222222 -> 9999999)",
+                ),
+                (
+                    "old lock without a build",
                     lock(None, None, 2),
                     lock(Some((42, 2, 1078696)), Some(false), 9),
-                    rev_change,
+                    "- pkg_install_id: 1.0 (rev 2222222 -> build 42.2.1078696)",
+                ),
+                (
+                    "new lock without a build",
+                    lock(Some((42, 2, 1078696)), Some(false), 2),
+                    lock(None, None, 9),
+                    "- pkg_install_id: 1.0 (build 42.2.1078696 -> rev 9999999)",
                 ),
                 (
                     "nothing recorded changed",
