@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::iter;
 
+use flox_core::data::BuildLabel;
 use flox_manifest::interfaces::{AsLatestSchema, PackageLookup};
 use flox_manifest::lockfile::{LockedPackage, Lockfile};
 use flox_manifest::parsed::Inner;
@@ -13,9 +14,7 @@ use tracing::debug;
 /// Count version changes vs rebuilds in a diff.
 pub(crate) fn count_upgrade_categories(diff: &SingleSystemUpgradeDiff) -> (usize, usize) {
     diff.values().fold((0, 0), |(vc, rb), (before, after)| {
-        let old_version = before.version().unwrap_or("unknown");
-        let new_version = after.version().unwrap_or("unknown");
-        if new_version != old_version {
+        if version_changed(before, after) {
             (vc + 1, rb)
         } else {
             (vc, rb + 1)
@@ -43,44 +42,48 @@ pub(crate) fn format_upgrade_summary(version_changes: usize, rebuilds: usize) ->
     }
 }
 
-/// Render a diff of locked packages before and after an upgrade.
-///
-/// Version changes show: `- pkg: 1.0 -> 2.0`
-/// Rebuilds show: `- pkg: 1.0 (rebuild, rev DATE -> DATE)` with fallback to
-/// rev hash or bare `(rebuild)` when rev info is unavailable.
+/// Render a diff of locked packages, one `- pkg: CHANGE` line per package,
+/// where CHANGE is [change_label].
 pub(crate) fn render_diff(diff: &SingleSystemUpgradeDiff) -> String {
-    render_diff_with(diff, false)
-}
-
-/// Like [render_diff], but a version change to a package locked from an older
-/// revision shows: `- pkg: 2.0 -> 1.0 (older rev, DATE -> DATE)`
-pub(crate) fn render_diff_flagging_older_revisions(diff: &SingleSystemUpgradeDiff) -> String {
-    render_diff_with(diff, true)
-}
-
-fn render_diff_with(diff: &SingleSystemUpgradeDiff, flag_older_revisions: bool) -> String {
-    use itertools::Itertools as _;
     diff.iter()
         .map(|(_, (before, after))| {
-            let install_id = before.install_id();
-            let old_version = before.version().unwrap_or("unknown");
-            let new_version = after.version().unwrap_or("unknown");
-
-            if new_version != old_version {
-                let marker = flag_older_revisions
-                    .then(|| older_revision_detail(before, after))
-                    .flatten()
-                    .map(|detail| format!(" (older rev, {detail})"))
-                    .unwrap_or_default();
-                return format!("- {install_id}: {old_version} -> {new_version}{marker}");
-            }
-
-            match rebuild_detail(before, after) {
-                Some(detail) => format!("- {install_id}: {old_version} (rebuild, {detail})"),
-                None => format!("- {install_id}: {old_version} (rebuild)"),
-            }
+            format!("- {}: {}", before.install_id(), change_label(before, after))
         })
         .join("\n")
+}
+
+/// Whether the package's version differs between the two locks.
+pub(crate) fn version_changed(before: &LockedPackage, after: &LockedPackage) -> bool {
+    before.version() != after.version()
+}
+
+/// How a package changed between two locks:
+///
+/// - `1.0 (build OLD) -> 2.0 (build NEW)` for a version change, each side
+///   without its build when its lock records none, and followed by
+///   `! older build, DATE -> DATE` when the new lock's revision is on an
+///   earlier day.
+/// - `1.0 (CHANGE)` for a new build of the same version, where CHANGE is
+///   [build_change].
+/// - `1.0 (rebuild)` when both locks name the same build, as for a custom
+///   package rebuilt from the same source revision by a lock that records
+///   no build.
+pub(crate) fn change_label(before: &LockedPackage, after: &LockedPackage) -> String {
+    let version = before.version().unwrap_or("unknown");
+    if version_changed(before, after) {
+        let marker = older_revision_detail(before, after)
+            .map(|detail| format!(" ! older build, {detail}"))
+            .unwrap_or_default();
+        return format!(
+            "{} -> {}{marker}",
+            version_and_build(before),
+            version_and_build(after)
+        );
+    }
+    match build_change(before, after) {
+        Some(change) => format!("{version} ({change})"),
+        None => format!("{version} (rebuild)"),
+    }
 }
 
 /// The `OLD -> NEW` revision dates when `after` is locked from a catalog
@@ -455,29 +458,76 @@ fn join_and(items: &[String]) -> String {
     }
 }
 
-/// Extract a human-readable detail string for build-only changes.
-///
-/// Tries rev_date first (formatted as YYYY-MM-DD), then rev hash (7 chars).
-/// Returns `None` if no rev info is available (e.g. flake packages).
-pub(crate) fn rebuild_detail(before: &LockedPackage, after: &LockedPackage) -> Option<String> {
-    let (old, new) = (
-        before.as_catalog_package_ref()?,
-        after.as_catalog_package_ref()?,
-    );
+/// The package's version followed by its build, as `1.0 (build 42.2.1078696)`,
+/// or the version alone when the lock records no build.
+fn version_and_build(package: &LockedPackage) -> String {
+    let version = package.version().unwrap_or("unknown");
+    let build = package.as_catalog_package_ref().and_then(|pkg| {
+        let coordinate = pkg.build_coordinate.as_ref()?;
+        Some(coordinate.label(pkg.source_is_base_catalog))
+    });
+    match build {
+        Some(build) => format!("{version} (build {build})"),
+        None => version.to_string(),
+    }
+}
 
-    let old_date = old.rev_date.format("%Y-%m-%d");
-    let new_date = new.rev_date.format("%Y-%m-%d");
-    if old_date.to_string() != new_date.to_string() {
-        return Some(format!("rev {old_date} -> {new_date}"));
+/// How a lock names a package's build.
+#[derive(PartialEq)]
+enum BuildName<'a> {
+    /// A catalog build's label.
+    Build(BuildLabel<'a>),
+    /// The short revision hash, for a catalog lock that records no build,
+    /// as locks written by flox 1.21.1 and earlier.
+    Rev(&'a str),
+    /// A flake's locked URL.
+    Url(&'a str),
+}
+
+impl BuildName<'_> {
+    fn kind(&self) -> &'static str {
+        match self {
+            BuildName::Build(_) => "build",
+            BuildName::Rev(_) => "rev",
+            BuildName::Url(_) => "url",
+        }
     }
 
-    let old_rev = &old.rev[..7.min(old.rev.len())];
-    let new_rev = &new.rev[..7.min(new.rev.len())];
-    if old_rev != new_rev {
-        return Some(format!("rev {old_rev} -> {new_rev}"));
+    fn value(&self) -> String {
+        match self {
+            BuildName::Build(label) => label.to_string(),
+            BuildName::Rev(rev) | BuildName::Url(rev) => rev.to_string(),
+        }
     }
+}
 
-    None
+/// Store paths have no build to name.
+fn build_name(package: &LockedPackage) -> Option<BuildName<'_>> {
+    match package {
+        LockedPackage::Catalog(pkg) => Some(match &pkg.build_coordinate {
+            Some(coordinate) => BuildName::Build(coordinate.label(pkg.source_is_base_catalog)),
+            None => BuildName::Rev(&pkg.rev[..7.min(pkg.rev.len())]),
+        }),
+        LockedPackage::Flake(pkg) => Some(BuildName::Url(&pkg.locked_installable.locked_url)),
+        LockedPackage::StorePath(_) => None,
+    }
+}
+
+/// The old and new build when the two locks name different ones, with the
+/// kind of name written once when both sides share it: `build A -> B`,
+/// `rev a -> b`, `url a -> b`, or `build A -> rev b` across kinds.
+fn build_change(before: &LockedPackage, after: &LockedPackage) -> Option<String> {
+    let (old, new) = (build_name(before)?, build_name(after)?);
+    if old == new {
+        return None;
+    }
+    let (old_kind, new_kind) = (old.kind(), new.kind());
+    let (old, new) = (old.value(), new.value());
+    Some(if old_kind == new_kind {
+        format!("{old_kind} {old} -> {new}")
+    } else {
+        format!("{old_kind} {old} -> {new_kind} {new}")
+    })
 }
 
 #[cfg(test)]
@@ -543,7 +593,7 @@ mod tests {
         };
         use flox_manifest::lockfile::{LockedPackage, LockedPackageFlake};
 
-        use super::{SingleSystemUpgradeDiff, render_diff_flagging_older_revisions};
+        use super::{SingleSystemUpgradeDiff, render_diff};
 
         fn catalog(version: &str, derivation: &str, (y, m, d): (i32, u32, u32)) -> LockedPackage {
             let (_, _, mut pkg) = fake_catalog_package_lock("pkg", None);
@@ -565,7 +615,7 @@ mod tests {
         fn rendered(before: LockedPackage, after: LockedPackage) -> String {
             let mut diff = SingleSystemUpgradeDiff::new();
             diff.insert("pkg".to_string(), (before, after));
-            render_diff_flagging_older_revisions(&diff)
+            render_diff(&diff)
         }
 
         #[test]
@@ -575,7 +625,7 @@ mod tests {
                     catalog("6.0.422", "a", (2025, 3, 1)),
                     catalog("6.0.202", "b", (2024, 11, 2)),
                 ),
-                "- pkg: 6.0.422 -> 6.0.202 (older rev, 2025-03-01 -> 2024-11-02)"
+                "- pkg: 6.0.422 -> 6.0.202 ! older build, 2025-03-01 -> 2024-11-02"
             );
         }
 
@@ -610,7 +660,7 @@ mod tests {
                     catalog("unstable-2020-04-06", "a", (2025, 3, 1)),
                     catalog("unstable-2019-01-01", "b", (2024, 11, 2)),
                 ),
-                "- pkg: unstable-2020-04-06 -> unstable-2019-01-01 (older rev, 2025-03-01 -> 2024-11-02)"
+                "- pkg: unstable-2020-04-06 -> unstable-2019-01-01 ! older build, 2025-03-01 -> 2024-11-02"
             );
         }
 
@@ -2175,5 +2225,149 @@ mod tests {
             Run 'flox edit' and set 'install.curl.systems' to
             ["aarch64-linux", "x86_64-linux"].
             Then run 'flox upgrade'."#});
+    }
+
+    mod rebuild_details {
+        use chrono::TimeZone as _;
+        use flox_core::data::BuildCoordinate;
+        use flox_manifest::lockfile::LockedPackage;
+        use flox_manifest::lockfile::test_helpers::{
+            fake_catalog_package_lock,
+            fake_flake_installable_lock,
+        };
+        use pretty_assertions::assert_eq;
+
+        use super::super::{SingleSystemUpgradeDiff, render_diff};
+
+        /// A lock of `pkg` 1.0 at `build`, from a base-catalog source when
+        /// `base_catalog` is set, with its revision on day `rev_day` of
+        /// 2026-10 and a hash made of that day's digit, such as `2222222`.
+        fn lock(
+            build: Option<(i64, i64, i64)>,
+            base_catalog: Option<bool>,
+            rev_day: u32,
+        ) -> LockedPackage {
+            let (_, _, mut pkg) = fake_catalog_package_lock("pkg", None);
+            pkg.version = "1.0".to_string();
+            pkg.rev = rev_day.to_string().repeat(40);
+            pkg.rev_date = chrono::Utc
+                .with_ymd_and_hms(2026, 10, rev_day, 0, 0, 0)
+                .unwrap();
+            pkg.build_coordinate =
+                build.map(|(src, index, base)| BuildCoordinate::new(src, index, base));
+            pkg.source_is_base_catalog = base_catalog;
+            pkg.into()
+        }
+
+        #[test]
+        fn detail_for_each_kind_of_rebuild() {
+            let cases = [
+                (
+                    "catalog inputs changed",
+                    lock(Some((42, 2, 1078696)), Some(false), 2),
+                    lock(Some((42, 3, 1078696)), Some(false), 9),
+                    "- pkg_install_id: 1.0 (build 42.2.1078696 -> 42.3.1078696)",
+                ),
+                (
+                    "source changed",
+                    lock(Some((41, 1, 1078696)), Some(false), 2),
+                    lock(Some((42, 1, 1078696)), Some(false), 9),
+                    "- pkg_install_id: 1.0 (build 41.1.1078696 -> 42.1.1078696)",
+                ),
+                (
+                    "base-catalog build",
+                    lock(Some((1072351, 0, 1072351)), Some(true), 2),
+                    lock(Some((1078696, 0, 1078696)), Some(true), 9),
+                    "- pkg_install_id: 1.0 (build 1072351 -> 1078696)",
+                ),
+                (
+                    "equal coordinates",
+                    lock(Some((42, 2, 1078696)), Some(false), 2),
+                    lock(Some((42, 2, 1078696)), Some(false), 9),
+                    "- pkg_install_id: 1.0 (rebuild)",
+                ),
+                (
+                    "neither lock records a build",
+                    lock(None, None, 2),
+                    lock(None, None, 9),
+                    "- pkg_install_id: 1.0 (rev 2222222 -> 9999999)",
+                ),
+                (
+                    "old lock without a build",
+                    lock(None, None, 2),
+                    lock(Some((42, 2, 1078696)), Some(false), 9),
+                    "- pkg_install_id: 1.0 (rev 2222222 -> build 42.2.1078696)",
+                ),
+                (
+                    "new lock without a build",
+                    lock(Some((42, 2, 1078696)), Some(false), 2),
+                    lock(None, None, 9),
+                    "- pkg_install_id: 1.0 (build 42.2.1078696 -> rev 9999999)",
+                ),
+                (
+                    "nothing recorded changed",
+                    lock(None, None, 2),
+                    lock(None, None, 2),
+                    "- pkg_install_id: 1.0 (rebuild)",
+                ),
+            ];
+
+            for (case, before, after, expected) in cases {
+                let diff = SingleSystemUpgradeDiff::from([("pkg".to_string(), (before, after))]);
+                assert_eq!(render_diff(&diff), expected, "{case}");
+            }
+        }
+
+        /// A flake rebuilt at the same version names each side by its
+        /// locked URL.
+        #[test]
+        fn flake_rebuild_names_the_locked_urls() {
+            let flake = |locked_url: &str| {
+                let (_, _, mut pkg) = fake_flake_installable_lock("pkg");
+                pkg.locked_installable.version = Some("1.0".to_string());
+                pkg.locked_installable.locked_url = locked_url.to_string();
+                LockedPackage::Flake(pkg)
+            };
+            let diff = SingleSystemUpgradeDiff::from([(
+                "pkg".to_string(),
+                (
+                    flake("github:nowhere/exciting/aaa1111"),
+                    flake("github:nowhere/exciting/bbb2222"),
+                ),
+            )]);
+            assert_eq!(
+                render_diff(&diff),
+                "- pkg_install_id: 1.0 (url github:nowhere/exciting/aaa1111 -> github:nowhere/exciting/bbb2222)"
+            );
+        }
+
+        /// A version change names each side's build, and leaves it out for a
+        /// lock that records none.
+        #[test]
+        fn version_change_names_each_build() {
+            let with_version = |version: &str, package: LockedPackage| {
+                let LockedPackage::Catalog(mut package) = package else {
+                    unreachable!("lock returns a catalog package")
+                };
+                package.version = version.to_string();
+                LockedPackage::Catalog(package)
+            };
+            let cases = [
+                (
+                    lock(Some((41, 1, 1078696)), Some(false), 2),
+                    "- pkg_install_id: 1.0 (build 41.1.1078696) -> 1.1 (build 42.1.1078696)",
+                ),
+                (
+                    lock(None, None, 2),
+                    "- pkg_install_id: 1.0 -> 1.1 (build 42.1.1078696)",
+                ),
+            ];
+
+            for (before, expected) in cases {
+                let after = with_version("1.1", lock(Some((42, 1, 1078696)), Some(false), 9));
+                let diff = SingleSystemUpgradeDiff::from([("pkg".to_string(), (before, after))]);
+                assert_eq!(render_diff(&diff), expected);
+            }
+        }
     }
 }

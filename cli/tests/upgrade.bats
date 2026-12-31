@@ -63,14 +63,11 @@ function old_hello_response_derivation() {
     jq -r '.items[].page.packages[0].derivation'
 }
 
-function hello_response_version() {
-  yq -r '.then.body' "$GENERATED_DATA/resolve/hello.yaml" | \
-    jq -r '.items[].page.packages[0].version'
-}
-
-function old_hello_response_version() {
-  yq -r '.then.body' "$GENERATED_DATA/resolve/old_hello.yaml" | \
-    jq -r '.items[].page.packages[0].version'
+# The version and build of hello in the resolve recording `$1`. hello is a
+# base-catalog package, so its build reads as the base revision.
+function hello_version_and_build() {
+  yq -r '.then.body' "$GENERATED_DATA/resolve/$1.yaml" | \
+    jq -r '.items[].page.packages[0] | "\(.version) (build \(.build_coordinate.base_rev_count))"'
 }
 
 @test "upgrade warns when implicit default systems change on re-lock" {
@@ -101,7 +98,7 @@ function old_hello_response_version() {
   assert_success
   assert_output --partial \
 "✔ Upgraded 1 version change in 'test':
-- hello: $(old_hello_response_version) -> $(hello_response_version)"
+- hello: $(hello_version_and_build old_hello) -> $(hello_version_and_build hello)"
 
   hello_locked_drv=$(jq -r '.packages.[0].derivation' "$LOCK_PATH")
   assert_equal "$hello_locked_drv" "$(hello_response_derivation)"
@@ -122,7 +119,7 @@ function old_hello_response_version() {
   assert_success
   assert_output --partial \
 "✔ Upgraded 1 version change in 'test':
-- hello: $(old_hello_response_version) -> $(hello_response_version)"
+- hello: $(hello_version_and_build old_hello) -> $(hello_version_and_build hello)"
 
   hello_locked_drv=$(jq -r '.packages.[0].derivation' "$LOCK_PATH")
   assert_equal "$hello_locked_drv" "$(hello_response_derivation)"
@@ -143,7 +140,7 @@ function old_hello_response_version() {
   assert_success
   assert_output --partial \
 "✔ Upgraded 1 version change in 'test':
-- hello: $(old_hello_response_version) -> $(hello_response_version)"
+- hello: $(hello_version_and_build old_hello) -> $(hello_version_and_build hello)"
 
   hello_locked_drv=$(jq -r '.packages.[0].derivation' "$LOCK_PATH")
   assert_equal "$hello_locked_drv" "$(hello_response_derivation)"
@@ -196,7 +193,7 @@ function old_hello_response_version() {
   assert_success
   assert_output --partial \
 "Dry run: 1 version change in 'test':
-- hello: $(old_hello_response_version) -> $(hello_response_version)
+- hello: $(hello_version_and_build old_hello) -> $(hello_version_and_build hello)
 
 To apply these changes, run upgrade without the '--dry-run' flag."
 

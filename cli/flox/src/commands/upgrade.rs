@@ -894,7 +894,7 @@ mod tests {
         both_groups.assert_calls(1);
         assert_eq!(writer.to_string(), indoc! {r#"
             Dry run: 1 version change in 'name':
-            - hello: 2.10 -> 2.12.3
+            - hello: 2.10 (build 348581) -> 2.12.3 (build 1142255)
 
             To apply these changes, run upgrade without the '--dry-run' flag.
             Use 'flox show <PKG_PATH>' to see a package's builds.
@@ -1056,7 +1056,7 @@ mod tests {
         both_groups.assert_calls(1);
         assert_eq!(writer.to_string(), indoc! {r#"
             Dry run: 1 version change in 'name':
-            - hello: 2.10 -> 2.12.3
+            - hello: 2.10 (build 348581) -> 2.12.3 (build 1142255)
 
             To apply these changes, run upgrade without the '--dry-run' flag.
             Use 'flox show <PKG_PATH>' to see a package's builds.
@@ -1189,8 +1189,8 @@ mod tests {
         without_candidate_pages.assert_calls(1);
         assert_eq!(writer.to_string(), indoc! {"
             Dry run: 1 version change and 1 rebuild in 'name':
-            - curl: 8.23.0 -> 8.20.0
-            - hello: 2.12.3 (rebuild, rev 2026-12-13 -> 2026-07-05)
+            - curl: 8.23.0 (build 1142255) -> 8.20.0 (build 1027867) ! older build, 2026-12-13 -> 2026-07-05
+            - hello: 2.12.3 (build 1142255 -> 1027867)
 
             To apply these changes, run upgrade without the '--dry-run' flag.
             Use 'flox show <PKG_PATH>' to see a package's builds.
@@ -1299,6 +1299,7 @@ mod tests {
 
         use chrono::TimeZone;
         use flox_manifest::lockfile::{LockedPackage, LockedPackageCatalog};
+        use indoc::indoc;
 
         use super::super::*;
 
@@ -1377,7 +1378,7 @@ mod tests {
             diff.insert("terraform-docs".to_string(), (before, after));
             assert_eq!(
                 render_diff(&diff),
-                "- terraform-docs: 0.21.0 (rebuild, rev 2025-01-15 -> 2025-02-10)"
+                "- terraform-docs: 0.21.0 (rev aaa1111 -> bbb2222)"
             );
         }
 
@@ -1390,10 +1391,64 @@ mod tests {
                 make_catalog_package("jq", "1.7.1", "/nix/store/new", "fff9999aaa000", date);
             let mut diff = SingleSystemUpgradeDiff::new();
             diff.insert("jq".to_string(), (before, after));
-            assert_eq!(
-                render_diff(&diff),
-                "- jq: 1.7.1 (rebuild, rev abc1234 -> fff9999)"
+            assert_eq!(render_diff(&diff), "- jq: 1.7.1 (rev abc1234 -> fff9999)");
+        }
+
+        /// Rebuilds whose locks both name their build show the build change,
+        /// without the date and without "rebuild".
+        #[test]
+        fn rebuild_with_builds_shows_the_build_change() {
+            fn with_build(
+                package: LockedPackage,
+                (src, index, base): (i64, i64, i64),
+                source_is_base_catalog: bool,
+            ) -> LockedPackage {
+                let LockedPackage::Catalog(mut package) = package else {
+                    unreachable!("make_catalog_package returns a catalog package")
+                };
+                package.build_coordinate =
+                    Some(flox_core::data::BuildCoordinate::new(src, index, base));
+                package.source_is_base_catalog = Some(source_is_base_catalog);
+                LockedPackage::Catalog(package)
+            }
+
+            let old_date = chrono::Utc.with_ymd_and_hms(2026, 10, 2, 0, 0, 0).unwrap();
+            let new_date = chrono::Utc.with_ymd_and_hms(2026, 11, 9, 0, 0, 0).unwrap();
+            let mut diff = SingleSystemUpgradeDiff::new();
+            diff.insert(
+                "jq".to_string(),
+                (
+                    with_build(
+                        make_catalog_package("jq", "1.7.1", "/nix/store/old", "aaa", old_date),
+                        (1072351, 0, 1072351),
+                        true,
+                    ),
+                    with_build(
+                        make_catalog_package("jq", "1.7.1", "/nix/store/new", "bbb", new_date),
+                        (1078696, 0, 1078696),
+                        true,
+                    ),
+                ),
             );
+            diff.insert(
+                "libfoo".to_string(),
+                (
+                    with_build(
+                        make_catalog_package("libfoo", "2.4.0", "/nix/store/old", "ccc", old_date),
+                        (42, 2, 1078696),
+                        false,
+                    ),
+                    with_build(
+                        make_catalog_package("libfoo", "2.4.0", "/nix/store/new", "ccc", old_date),
+                        (42, 3, 1078696),
+                        false,
+                    ),
+                ),
+            );
+
+            assert_eq!(render_diff(&diff), indoc! {"
+                - jq: 1.7.1 (build 1072351 -> 1078696)
+                - libfoo: 2.4.0 (build 42.2.1078696 -> 42.3.1078696)"});
         }
 
         #[test]
@@ -1519,7 +1574,7 @@ mod tests {
     async fn upgrade_shows_changes_and_the_show_tip() {
         assert_str_eq!(run_upgrade_with_version_change(false).await, indoc! {"
             ✔ Upgraded 1 version change in 'name':
-            - hello: 2.10.1 -> 2.12.3
+            - hello: 2.10.1 (build 1142255) -> 2.12.3 (build 1142255)
 
             Use 'flox show <PKG_PATH>' to see a package's builds.
 
@@ -1535,7 +1590,7 @@ mod tests {
     async fn dry_run_shows_version_change_summary() {
         assert_str_eq!(run_upgrade_with_version_change(true).await, indoc! {"
             Dry run: 1 version change in 'name':
-            - hello: 2.10.1 -> 2.12.3
+            - hello: 2.10.1 (build 1142255) -> 2.12.3 (build 1142255)
 
             To apply these changes, run upgrade without the '--dry-run' flag.
             Use 'flox show <PKG_PATH>' to see a package's builds.
