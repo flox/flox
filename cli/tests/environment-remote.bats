@@ -592,3 +592,33 @@ EOF
   cmp original .flox/env/manifest.toml
   cmp original.lock .flox/env/manifest.lock
 }
+
+@test "generation changes confirm success before suggesting a push" {
+  make_empty_remote_env
+  "$FLOX_BIN" pull owner/test
+  printf 'version = 1\n# second generation\n' | "$FLOX_BIN" edit -f -
+
+  run "$FLOX_BIN" generations switch 1
+  assert_success
+  assert_output --regexp "Switched to generation 1.*Changes to owner/test are local.*Run 'flox push'"
+
+  run "$FLOX_BIN" generations rollback
+  assert_success
+  assert_output --regexp "Switched to generation 2.*Changes to owner/test are local.*Run 'flox push'"
+}
+
+@test "only a linked directory edit names its local copy and suggests push" {
+  make_empty_remote_env
+  "$FLOX_BIN" pull owner/test
+  printf 'version = 1\n# local\n' >draft.toml
+  run "$FLOX_BIN" edit -f draft.toml
+  assert_success
+  assert_output --partial "Changes to owner/test are local to '$(pwd -P)'."
+  assert_output --partial "Run 'flox push'"
+  run "$FLOX_BIN" edit -f draft.toml
+  assert_success
+  refute_output --partial "are local to"
+  run "$FLOX_BIN" edit -r owner/test -f draft.toml
+  assert_success
+  refute_output --partial "are local to"
+}

@@ -294,6 +294,8 @@ impl Edit {
                     message::info("Run 'flox list -c' to see merged manifest.");
                 }
 
+                message::local_change(environment);
+
                 // breadcrumb metric to estimate use of composition
                 let old_includes = old_lockfile
                     .as_ref()

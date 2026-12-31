@@ -61,6 +61,9 @@ impl Rollback {
         message::updated(format!(
             "Switched to generation {previously_active_generation_id}"
         ));
+        if let GenerationsEnvironment::Managed(env) = &env {
+            message::linked_directory_change(env);
+        }
 
         Ok(())
     }
