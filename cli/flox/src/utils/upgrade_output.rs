@@ -65,8 +65,9 @@ pub(crate) fn version_changed(before: &LockedPackage, after: &LockedPackage) -> 
 ///   earlier day.
 /// - `1.0 (CHANGE)` for a new build of the same version, where CHANGE is
 ///   [build_change].
-/// - `1.0 (rebuild)` when neither lock tells what changed, as for a flake
-///   package.
+/// - `1.0 (rebuild)` when both locks name the same build, as for a custom
+///   package rebuilt from the same source revision by a lock that records
+///   no build.
 pub(crate) fn change_label(before: &LockedPackage, after: &LockedPackage) -> String {
     let version = before.version().unwrap_or("unknown");
     if version_changed(before, after) {
@@ -471,37 +472,61 @@ fn version_and_build(package: &LockedPackage) -> String {
     }
 }
 
-/// How a lock names a catalog package's build.
+/// How a lock names a package's build.
 #[derive(PartialEq)]
 enum BuildName<'a> {
-    /// The build's label.
+    /// A catalog build's label.
     Build(BuildLabel<'a>),
-    /// The short revision hash, for a lock that records no build, as locks
-    /// written by flox 1.21.1 and earlier.
+    /// The short revision hash, for a catalog lock that records no build,
+    /// as locks written by flox 1.21.1 and earlier.
     Rev(&'a str),
+    /// A flake's locked URL.
+    Url(&'a str),
 }
 
+impl BuildName<'_> {
+    fn kind(&self) -> &'static str {
+        match self {
+            BuildName::Build(_) => "build",
+            BuildName::Rev(_) => "rev",
+            BuildName::Url(_) => "url",
+        }
+    }
+
+    fn value(&self) -> String {
+        match self {
+            BuildName::Build(label) => label.to_string(),
+            BuildName::Rev(rev) | BuildName::Url(rev) => rev.to_string(),
+        }
+    }
+}
+
+/// Store paths have no build to name.
 fn build_name(package: &LockedPackage) -> Option<BuildName<'_>> {
-    let pkg = package.as_catalog_package_ref()?;
-    Some(match &pkg.build_coordinate {
-        Some(coordinate) => BuildName::Build(coordinate.label(pkg.source_is_base_catalog)),
-        None => BuildName::Rev(&pkg.rev[..7.min(pkg.rev.len())]),
-    })
+    match package {
+        LockedPackage::Catalog(pkg) => Some(match &pkg.build_coordinate {
+            Some(coordinate) => BuildName::Build(coordinate.label(pkg.source_is_base_catalog)),
+            None => BuildName::Rev(&pkg.rev[..7.min(pkg.rev.len())]),
+        }),
+        LockedPackage::Flake(pkg) => Some(BuildName::Url(&pkg.locked_installable.locked_url)),
+        LockedPackage::StorePath(_) => None,
+    }
 }
 
-/// `build A -> B`, `rev a -> b`, `build A -> rev b` or `rev a -> build B`,
-/// each side named by its build when its lock records one, when the two
-/// locks name different builds.
+/// The old and new build when the two locks name different ones, with the
+/// kind of name written once when both sides share it: `build A -> B`,
+/// `rev a -> b`, `url a -> b`, or `build A -> rev b` across kinds.
 fn build_change(before: &LockedPackage, after: &LockedPackage) -> Option<String> {
     let (old, new) = (build_name(before)?, build_name(after)?);
     if old == new {
         return None;
     }
-    Some(match (old, new) {
-        (BuildName::Build(old), BuildName::Build(new)) => format!("build {old} -> {new}"),
-        (BuildName::Rev(old), BuildName::Rev(new)) => format!("rev {old} -> {new}"),
-        (BuildName::Build(old), BuildName::Rev(new)) => format!("build {old} -> rev {new}"),
-        (BuildName::Rev(old), BuildName::Build(new)) => format!("rev {old} -> build {new}"),
+    let (old_kind, new_kind) = (old.kind(), new.kind());
+    let (old, new) = (old.value(), new.value());
+    Some(if old_kind == new_kind {
+        format!("{old_kind} {old} -> {new}")
+    } else {
+        format!("{old_kind} {old} -> {new_kind} {new}")
     })
 }
 
@@ -2206,7 +2231,10 @@ mod tests {
         use chrono::TimeZone as _;
         use flox_core::data::BuildCoordinate;
         use flox_manifest::lockfile::LockedPackage;
-        use flox_manifest::lockfile::test_helpers::fake_catalog_package_lock;
+        use flox_manifest::lockfile::test_helpers::{
+            fake_catalog_package_lock,
+            fake_flake_installable_lock,
+        };
         use pretty_assertions::assert_eq;
 
         use super::super::{SingleSystemUpgradeDiff, render_diff};
@@ -2288,6 +2316,29 @@ mod tests {
                 let diff = SingleSystemUpgradeDiff::from([("pkg".to_string(), (before, after))]);
                 assert_eq!(render_diff(&diff), expected, "{case}");
             }
+        }
+
+        /// A flake rebuilt at the same version names each side by its
+        /// locked URL.
+        #[test]
+        fn flake_rebuild_names_the_locked_urls() {
+            let flake = |locked_url: &str| {
+                let (_, _, mut pkg) = fake_flake_installable_lock("pkg");
+                pkg.locked_installable.version = Some("1.0".to_string());
+                pkg.locked_installable.locked_url = locked_url.to_string();
+                LockedPackage::Flake(pkg)
+            };
+            let diff = SingleSystemUpgradeDiff::from([(
+                "pkg".to_string(),
+                (
+                    flake("github:nowhere/exciting/aaa1111"),
+                    flake("github:nowhere/exciting/bbb2222"),
+                ),
+            )]);
+            assert_eq!(
+                render_diff(&diff),
+                "- pkg_install_id: 1.0 (url github:nowhere/exciting/aaa1111 -> github:nowhere/exciting/bbb2222)"
+            );
         }
 
         /// A version change names each side's build, and leaves it out for a
