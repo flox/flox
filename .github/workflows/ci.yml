@@ -204,9 +204,8 @@ jobs:
           # store behind for everyone else.
           commit: "${{ github.ref == 'refs/heads/main' }}"
 
-      - name: "Verify Nix store"
-        if: ${{ runner.os == 'Linux' && needs.scope.outputs.heavy != 'false' }}
-        run: ".github/scripts/verify-nix-store.sh"
+      # No "Verify Nix store" here: this job never runs on main, so it never
+      # saves this disk. `cli-unit` saves it on main and verifies it there.
 
       - name: "Setup upterm session"
         if: ${{ (true == inputs.enableUpterm) && (inputs.breakOnJob == github.job) }}
@@ -277,9 +276,8 @@ jobs:
           # store behind for everyone else.
           commit: "${{ github.ref == 'refs/heads/main' }}"
 
-      - name: "Verify Nix store"
-        if: ${{ runner.os == 'Linux' }}
-        run: ".github/scripts/verify-nix-store.sh"
+      # No "Verify Nix store" here: this job never runs on main, so it never
+      # saves this disk. `cli-unit` saves it on main and verifies it there.
 
       - name: "Setup upterm session"
         if: ${{ (true == inputs.enableUpterm) && (inputs.breakOnJob == github.job) }}
@@ -363,8 +361,12 @@ jobs:
           # store behind for everyone else.
           commit: "${{ github.ref == 'refs/heads/main' }}"
 
+      # Only on main, the one run that saves this disk, which `nix-plugins-dev`
+      # and `nef-dev` share: checking every path takes about 3 minutes, which
+      # a PR run would pay for a store it never saves. See `nix-build` for
+      # how to repair a broken snapshot.
       - name: "Verify Nix store"
-        if: ${{ runner.os == 'Linux' && needs.scope.outputs.heavy != 'false' }}
+        if: ${{ runner.os == 'Linux' && github.ref == 'refs/heads/main' && needs.scope.outputs.heavy != 'false' }}
         run: ".github/scripts/verify-nix-store.sh"
 
       - name: "Setup upterm session"
