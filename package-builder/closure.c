@@ -19,6 +19,7 @@
 #include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,37 +28,30 @@
 // Declare version bindings to work with minimum supported GLIBC versions.
 #ifdef linux
 #include "glibc-bindings.h"
-// closure.c calls fopen, so its reference must be bound to the minimum GLIBC
-// version like the other symbols in glibc-bindings.h. It lives here rather than
-// in that shared header because the header is also included by sandbox.c, which
-// *defines* its own fopen (the LD_PRELOAD interceptor). GNU as reads `.symver`
-// differently in each case: where fopen is only referenced (here) it versions
-// the reference, which is what we want; where fopen is defined (sandbox.c) it
-// would instead version the definition, emitting a versioned alias of the
-// interceptor — which defeats the interposition and needs a linker version
-// script we don't use. Keeping it in this reference-only file avoids that.
+// closure.c calls fopen, calloc, and free, so their references must be bound
+// to the minimum GLIBC version like the other symbols in glibc-bindings.h.
+// Keeping fopen here (rather than in that shared header) avoids versioning
+// sandbox.c's own fopen interceptor; keeping calloc/free here avoids
+// modifying glibc-bindings.h outside this module.
 __asm__(".symver fopen,fopen@" GLIBC_MIN_VERSION);
+__asm__(".symver calloc,calloc@" GLIBC_MIN_VERSION);
+__asm__(".symver free,free@" GLIBC_MIN_VERSION);
 #endif
 
 #define HASH_MULTIPLIER 31
-#define INITIAL_CAPACITY FLOX_ENV_CLOSURE_MAXENTRIES
+#define INITIAL_CAPACITY 1024
 
-// Define the maximum number of paths to be tracked in the FLOX_ENV closure.
-// This is somewhat arbitrary but should be more than enough for most cases.
-#define FLOX_ENV_CLOSURE_MAXENTRIES 4096
-
-// Define the maximum length of a directory path in the FLOX_ENV_DIRS
-// environment variable. This is also somewhat arbitrary, but it should
-// be more than enough for most cases.
-#define FLOX_ENV_REQUISITE_MAXLEN PATH_MAX
+#define NIX_STORE_PREFIX "/nix/store/"
+#define NIX_STORE_PREFIX_LEN 11
+// "/nix/store/" (11) + 32-char hash + "-" (1) = 44
+#define NIX_STORE_OBJECT_PREFIX_LEN 44
 
 typedef struct {
-  char key[FLOX_ENV_REQUISITE_MAXLEN];
-  bool is_filled;
+  char *key; // NULL when empty; heap-allocated NUL-terminated string otherwise
 } hash_entry_t;
 
-typedef struct {
-  hash_entry_t entries[FLOX_ENV_CLOSURE_MAXENTRIES];
+typedef struct hash_table {
+  hash_entry_t *entries;
   size_t size;
   size_t capacity;
 } hash_table_t;
@@ -65,6 +59,7 @@ typedef struct {
 hash_table_t *hash_table_init(size_t capacity);
 int hash_table_store(hash_table_t *table, const char *key);
 bool hash_table_lookup(hash_table_t *table, const char *key);
+void hash_table_free(hash_table_t *table);
 
 // Whether to emit verbose debug tracing, controlled by FLOX_DEBUG_CLOSURE.
 // Written exactly once (under closure_table_once, below) and only read
@@ -84,83 +79,175 @@ static int debug_closure = 0;
               __VA_ARGS__);                                                    \
   } while (0)
 
-static size_t hash(const char *key, size_t capacity) {
+static size_t hash_n(const char *key, size_t len, size_t capacity) {
   size_t hash_value = 0;
-  while (*key) {
-    hash_value = hash_value * HASH_MULTIPLIER + (unsigned char)(*key);
-    key++;
+  for (size_t i = 0; i < len; i++) {
+    hash_value = hash_value * HASH_MULTIPLIER + (unsigned char)key[i];
   }
   return hash_value % capacity;
 }
 
-hash_table_t *hash_table_init(size_t capacity) {
-  static hash_table_t table;
-  table.size = 0;
-  table.capacity = capacity;
-  for (size_t i = 0; i < capacity; i++) {
-    table.entries[i].is_filled = false;
-  }
-  return &table;
+static bool key_equals_n(const char *entry, const char *key, size_t len) {
+  return strncmp(entry, key, len) == 0 && entry[len] == '\0';
 }
 
-int hash_table_store(hash_table_t *table, const char *key) {
-  if (table->size >= table->capacity) {
-    return -1; // Table is full
+hash_table_t *hash_table_init(size_t capacity) {
+  if (capacity == 0)
+    capacity = INITIAL_CAPACITY;
+  else if (capacity < 2)
+    capacity = 2;
+
+  if (capacity > SIZE_MAX / sizeof(hash_entry_t))
+    return NULL;
+
+  hash_table_t *table = calloc(1, sizeof(hash_table_t));
+  if (table == NULL)
+    return NULL;
+
+  table->entries = calloc(capacity, sizeof(hash_entry_t));
+  if (table->entries == NULL) {
+    free(table);
+    return NULL;
   }
 
-  size_t index = hash(key, table->capacity);
-  while (table->entries[index].is_filled &&
-         strcmp(table->entries[index].key, key) != 0) {
-    index = (index + 1) % table->capacity;
+  table->size = 0;
+  table->capacity = capacity;
+  return table;
+}
+
+void hash_table_free(hash_table_t *table) {
+  if (table == NULL)
+    return;
+  if (table->entries != NULL) {
+    for (size_t i = 0; i < table->capacity; i++) {
+      free(table->entries[i].key);
+    }
+    free(table->entries);
+  }
+  free(table);
+}
+
+static size_t find_empty_slot(const hash_entry_t *entries, size_t capacity,
+                              const char *key, size_t key_len) {
+  size_t index = hash_n(key, key_len, capacity);
+  while (entries[index].key != NULL) {
+    index = (index + 1) % capacity;
+  }
+  return index;
+}
+
+static int hash_table_resize(hash_table_t *table) {
+  if (table->capacity > SIZE_MAX / 2)
+    return -1;
+  size_t new_capacity = table->capacity * 2;
+  if (new_capacity > SIZE_MAX / sizeof(hash_entry_t))
+    return -1;
+
+  hash_entry_t *new_entries = calloc(new_capacity, sizeof(hash_entry_t));
+  if (new_entries == NULL)
+    return -1;
+
+  for (size_t i = 0; i < table->capacity; i++) {
+    char *key = table->entries[i].key;
+    if (key == NULL)
+      continue;
+    size_t index = find_empty_slot(new_entries, new_capacity, key, strlen(key));
+    new_entries[index].key = key;
   }
 
-  if (!table->entries[index].is_filled) {
-    strncpy(table->entries[index].key, key, FLOX_ENV_REQUISITE_MAXLEN - 1);
-    table->entries[index].key[FLOX_ENV_REQUISITE_MAXLEN - 1] =
-        '\0'; // Ensure null termination
-    table->entries[index].is_filled = true;
-    table->size++;
-  }
+  free(table->entries);
+  table->entries = new_entries;
+  table->capacity = new_capacity;
   return 0;
 }
 
+static int hash_table_store_n(hash_table_t *table, const char *key,
+                              size_t key_len) {
+  if (table == NULL || table->entries == NULL || table->capacity == 0 ||
+      key == NULL || key_len >= (size_t)INT_MAX) {
+    return -1;
+  }
+
+  size_t index = hash_n(key, key_len, table->capacity);
+  for (size_t probed = 0;
+       probed < table->capacity && table->entries[index].key != NULL;
+       probed++) {
+    if (key_equals_n(table->entries[index].key, key, key_len))
+      return 0;
+    index = (index + 1) % table->capacity;
+  }
+
+  // Keep load factor <= 50% so open-addressing probe chains stay short and
+  // always terminate on an empty slot.
+  if (table->size + 1 > table->capacity / 2) {
+    if (hash_table_resize(table) != 0)
+      return -1;
+    index = find_empty_slot(table->entries, table->capacity, key, key_len);
+  }
+
+  char *copy = calloc(key_len + 1, 1);
+  if (copy == NULL)
+    return -1;
+  snprintf(copy, key_len + 1, "%s", key);
+
+  table->entries[index].key = copy;
+  table->size++;
+  return 0;
+}
+
+int hash_table_store(hash_table_t *table, const char *key) {
+  if (key == NULL)
+    return -1;
+  return hash_table_store_n(table, key, strlen(key));
+}
+
 bool hash_table_lookup(hash_table_t *table, const char *key) {
-  // We key on the Nix store-object prefix: "/nix/store/" + 32-char hash + '-',
-  // which is exactly 44 characters. Anything shorter than that cannot be a
-  // store path, so reject it up front. This also guards the `key + 44`
-  // arithmetic below from running off the end of a short string.
-  //   /nix/store/12345678901234567890123456789012-foobar-1.2.3/bin/foo
-  //   ^^^^^^^^^^ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ ^
-  //     (11)                 (32)               (1) = 44
-  if (strlen(key) < 44)
+  if (table == NULL || table->entries == NULL || table->capacity == 0 ||
+      key == NULL || key[0] == '\0') {
     return false;
+  }
 
-  // Locate the first '/' *after* the store-object prefix; the substring up to
-  // it (e.g. "/nix/store/<hash>-foobar-1.2.3") is the store object we look up.
-  // A key with no such '/' is a bare store path with no component beneath it
-  // and never matches a requisite.
-  const char *pkgend = strchr(key + 44, '/');
-  if (pkgend == NULL)
-    return false;
+  size_t key_len = strlen(key);
+  size_t lookup_len;
 
-  // Copy just the store-object portion into a thread-local stack buffer.
-  // NOTE: this MUST be a local (not a shared `static`) buffer — concurrent
-  // lookups from multiple threads would otherwise clobber each other's value
-  // in the window between writing it here and reading it in the loop below.
-  char pkgbuf[PATH_MAX];
-  (void)snprintf(pkgbuf, (pkgend - key) + 1, "%s", key);
+  if (strncmp(key, NIX_STORE_PREFIX, NIX_STORE_PREFIX_LEN) == 0) {
+    // We key on the Nix store-object prefix: "/nix/store/" + 32-char hash +
+    // '-', which is exactly 44 characters, followed by a non-empty store-object
+    // name. Anything <= 44 characters cannot name a store object, so reject it
+    // up front (which also guards the `key + 44` pointer arithmetic below).
+    //   /nix/store/12345678901234567890123456789012-foobar-1.2.3/bin/foo
+    //   ^^^^^^^^^^ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ ^
+    //     (11)                 (32)               (1) = 44
+    if (key_len <= NIX_STORE_OBJECT_PREFIX_LEN)
+      return false;
 
-  debug("hash_table_lookup(%s), looking for %s in hashtable", key, pkgbuf);
+    // Locate the first '/' after the store-object prefix. If present, the
+    // substring up to it is the store-object root; if absent, `key` itself is
+    // a bare store object (e.g. pkgs.writeText, fetchurl, or bare $out).
+    const char *pkgend = strchr(key + NIX_STORE_OBJECT_PREFIX_LEN, '/');
+    if (pkgend != NULL) {
+      if (pkgend == key + NIX_STORE_OBJECT_PREFIX_LEN)
+        return false;
+      lookup_len = (size_t)(pkgend - key);
+    } else {
+      lookup_len = key_len;
+    }
+  } else {
+    // Non-store entries (e.g. "@@out@@" or a non-store FLOX_MANIFEST_BUILD_OUT
+    // in tests) require an exact entry match.
+    lookup_len = key_len;
+  }
 
-  size_t index = hash(pkgbuf, table->capacity);
-  while (table->entries[index].is_filled) {
-    // With Nix we only have to look at the first 44
-    // characters to know that we have a match. e.g.
-    // "/nix/store/12345678901234567890123456789012-foobar-1.2.3":
-    //  ^^^^^^^^^^ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    //      10    1              32                1
-    debug("comparing %s to %s", table->entries[index].key, pkgbuf);
-    if (strncmp(table->entries[index].key, pkgbuf, 44) == 0) {
+  int print_len = lookup_len > (size_t)INT_MAX ? INT_MAX : (int)lookup_len;
+  debug("hash_table_lookup(%s), looking for %.*s in hashtable", key, print_len,
+        key);
+
+  size_t index = hash_n(key, lookup_len, table->capacity);
+  for (size_t probed = 0;
+       probed < table->capacity && table->entries[index].key != NULL;
+       probed++) {
+    debug("comparing %s to %.*s", table->entries[index].key, print_len, key);
+    if (key_equals_n(table->entries[index].key, key, lookup_len)) {
       debug("%s is in the closure", key);
       return true;
     }
@@ -183,6 +270,22 @@ bool hash_table_lookup(hash_table_t *table, const char *key) {
 static pthread_once_t closure_table_once = PTHREAD_ONCE_INIT;
 static hash_table_t *closure_table = NULL; // stays NULL if init fails
 
+// Strip any trailing slash(es) so stored paths match the slash-free roots
+// queried by hash_table_lookup(). Empty or slash-only inputs are ignored.
+static int store_normalized_path(hash_table_t *table, const char *path) {
+  if (path == NULL)
+    return 0;
+
+  size_t len = strlen(path);
+  while (len > 0 && path[len - 1] == '/') {
+    len--;
+  }
+  if (len == 0)
+    return 0;
+
+  return hash_table_store_n(table, path, len);
+}
+
 // One-time initializer, invoked via pthread_once() from in_closure().
 //
 // On any failure it leaves closure_table == NULL and prints a diagnostic;
@@ -199,8 +302,12 @@ static void closure_table_init(void) {
   }
 
   char requisites_path[PATH_MAX];
-  snprintf(requisites_path, sizeof(requisites_path), "%s/requisites.txt",
-           env_path);
+  int written = snprintf(requisites_path, sizeof(requisites_path),
+                         "%s/requisites.txt", env_path);
+  if (written < 0 || (size_t)written >= sizeof(requisites_path)) {
+    fprintf(stderr, "Error: FLOX_ENV path exceeds PATH_MAX\n");
+    return;
+  }
 
   FILE *file = fopen(requisites_path, "r");
   if (!file) {
@@ -209,47 +316,69 @@ static void closure_table_init(void) {
   }
 
   hash_table_t *table = hash_table_init(INITIAL_CAPACITY);
+  if (table == NULL) {
+    fprintf(stderr, "Error: Failed to allocate closure hash table\n");
+    fclose(file);
+    return;
+  }
 
-  int count = 0;
-  char line[FLOX_ENV_REQUISITE_MAXLEN];
+  char line[PATH_MAX + 2];
   while (fgets(line, sizeof(line), file)) {
-    line[strcspn(line, "\n")] = '\0'; // strip the trailing newline
-
-    // Strip any trailing slash(es). hash_table_lookup() keys on the slash-free
-    // store-object prefix, and the table is hashed by the *whole* stored
-    // string, so a requisite written as ".../store-object/" would hash into a
-    // different bucket and silently never match — making an in-closure access
-    // look out-of-closure. Normalizing here keeps store and lookup symmetric.
-    size_t len = strlen(line);
-    while (len > 0 && line[len - 1] == '/')
-      line[--len] = '\0';
-
-    if (hash_table_store(table, line) != 0) {
-      fprintf(stderr, "Error: Hash table is full, cannot store more paths\n");
-      break;
+    size_t raw_len = strlen(line);
+    if (raw_len == sizeof(line) - 1 && line[raw_len - 1] != '\n') {
+      char drain[PATH_MAX];
+      if (fgets(drain, sizeof(drain), file) != NULL) {
+        size_t dlen = strlen(drain);
+        while (dlen > 0 && drain[dlen - 1] != '\n' &&
+               fgets(drain, sizeof(drain), file) != NULL) {
+          dlen = strlen(drain);
+        }
+        fprintf(stderr,
+                "Error: Requisite path exceeds maximum length, skipping\n");
+        continue;
+      }
     }
-    count++;
+
+    line[strcspn(line, "\r\n")] = '\0';
+    if (store_normalized_path(table, line) != 0) {
+      fprintf(stderr,
+              "Error: Failed to store requisite path in closure table\n");
+      fclose(file);
+      hash_table_free(table);
+      return;
+    }
   }
   fclose(file);
 
   // Because this library is itself loaded via LD_PRELOAD /
   // DYLD_INSERT_LIBRARIES, bless a sentinel so we never flag our own output.
-  if (hash_table_store(table, "@@out@@") != 0)
-    fprintf(stderr, "Error: Hash table is full, cannot store more paths\n");
-  else
-    count++;
-
-  // The manifest-built package's own output path is also blessed; it reaches
-  // us via FLOX_MANIFEST_BUILD_OUT.
-  const char *additional_path = getenv("FLOX_MANIFEST_BUILD_OUT");
-  if (additional_path) {
-    if (hash_table_store(table, additional_path) != 0)
-      fprintf(stderr, "Error: Hash table is full, cannot store more paths\n");
-    else
-      count++;
+  if (hash_table_store(table, "@@out@@") != 0) {
+    fprintf(stderr, "Error: Failed to store @@out@@ in closure table\n");
+    hash_table_free(table);
+    return;
   }
 
-  debug("loaded %d entries from requisites.txt", count);
+  // The manifest-built package's own output path is also blessed; it reaches
+  // us via FLOX_MANIFEST_BUILD_OUT. Canonicalize it when possible so symlinked
+  // prefixes match in_closure()'s realpath() lookups, falling back to the raw
+  // path if it does not exist yet.
+  const char *additional_path = getenv("FLOX_MANIFEST_BUILD_OUT");
+  if (additional_path != NULL && additional_path[0] != '\0') {
+    char resolved_additional[PATH_MAX];
+    const char *to_store = additional_path;
+    if (realpath(additional_path, resolved_additional) != NULL)
+      to_store = resolved_additional;
+
+    if (store_normalized_path(table, to_store) != 0) {
+      fprintf(
+          stderr,
+          "Error: Failed to store FLOX_MANIFEST_BUILD_OUT in closure table\n");
+      hash_table_free(table);
+      return;
+    }
+  }
+
+  debug("loaded %zu entries from requisites.txt", table->size);
 
   // Publish the fully built table last. Until this store completes, concurrent
   // callers observe NULL (via pthread_once ordering) and decline to match.
