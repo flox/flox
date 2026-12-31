@@ -281,14 +281,31 @@ fn activate_exec_command(exec_command: Vec<String>, startup_ctx: StartupCtx) -> 
 
 /// Used for `flox activate -c shell_command`
 fn activate_shell_command(shell_command: String, startup_ctx: StartupCtx) -> Result<()> {
+    let mut command = build_shell_command(
+        &shell_command,
+        &startup_ctx,
+        std::io::stdout().is_terminal(),
+    )?;
+
+    debug!("running activation command: {:?}", command);
+
+    // exec should never return
+    Err(command.exec().into())
+}
+
+fn build_shell_command(
+    shell_command: &str,
+    startup_ctx: &StartupCtx,
+    stdout_is_terminal: bool,
+) -> Result<Command> {
     let mut command = Command::new(startup_ctx.act_ctx.shell.exe_path());
     startup_ctx.attach_diff.apply_to_command(&mut command);
 
     let rcfile = startup_ctx
         .rc_path
-        .clone()
+        .as_ref()
         .expect("rc_path should be some for command invocation");
-    write_to_path(&startup_ctx, &rcfile)?;
+    write_to_path(startup_ctx, rcfile)?;
     let rcfile = rcfile.to_string_lossy();
 
     match startup_ctx.act_ctx.shell {
@@ -309,31 +326,18 @@ fn activate_shell_command(shell_command: String, startup_ctx: StartupCtx) -> Res
             // > FLOX_SHELL=bash flox activate -- true
             // > FLOX_SHELL=bash flox activate -- true | cat
             // hello profile.bash
-            if std::io::stdout().is_terminal() {
-                command.args(["--noprofile", "--rcfile", &rcfile, "-c", &shell_command]);
+            if stdout_is_terminal {
+                command.args(["--noprofile", "--rcfile", &rcfile, "-c", shell_command]);
             } else {
-                // Non-interactive: source via stdin
-                // The bash --rcfile option only works for interactive shells
-                // so we need to cobble together our own means of sourcing our
-                // startup script for non-interactive shells.
-                // Equivalent to: exec bash --noprofile --norc -s <<< "source '$RCFILE' && $*"
-
-                command.arg("--noprofile").arg("--norc").arg("-s");
-
-                let source_script = format!("source '{}' && {shell_command}\n", rcfile);
-
-                // - create a pipe
-                // - dup2 the read end to stdin, so that after exec'ing reading from stdin reads from the pipe
-                // - close the read end of the pipe since it's now dup2'd to stdin
-                // - write the source line to the write end of the pipe
-                // - close the write end of the pipe since we've written all we need to
-                let (read_fd, write_fd) = pipe()?;
-
-                dup2_stdin(&read_fd)?;
-                close(read_fd)?;
-
-                write(&write_fd, source_script.as_bytes())?;
-                close(write_fd)?;
+                // Non-interactive: bash ignores `--rcfile` unless interactive, so pass
+                // `--noprofile --norc -c` and source the startup script before the
+                // command. Passing via `-c` rather than `-s` + `dup2_stdin` preserves the
+                // caller's stdin and avoids OS pipe buffer deadlocks. Putting
+                // `source ... || exit` on its own line prevents `&&` precedence from
+                // swallowing `&` / `$!` background jobs or `||` chains in `shell_command`.
+                let escaped_rcfile = shell_escape::escape(rcfile);
+                let script = format!("source {escaped_rcfile} || exit\n{shell_command}");
+                command.args(["--noprofile", "--norc", "-c", &script]);
             }
         },
         ShellWithPath::Fish(_) => {
@@ -341,7 +345,7 @@ fn activate_shell_command(shell_command: String, startup_ctx: StartupCtx) -> Res
                 "--init-command",
                 &format!("source '{}'", rcfile),
                 "-c",
-                &shell_command,
+                shell_command,
             ]);
         },
         ShellWithPath::Tcsh(_) => {
@@ -359,7 +363,7 @@ fn activate_shell_command(shell_command: String, startup_ctx: StartupCtx) -> Res
 
             // The -m option is required for tcsh to source a .tcshrc file that
             // the effective user does not own.
-            command.args(["-m", "-c", &shell_command]);
+            command.args(["-m", "-c", shell_command]);
         },
         ShellWithPath::Zsh(_) => {
             // Save original ZDOTDIR if it exists
@@ -378,14 +382,11 @@ fn activate_shell_command(shell_command: String, startup_ctx: StartupCtx) -> Res
 
             // The "NO_GLOBAL_RCS" option is necessary to prevent zsh from
             // automatically sourcing /etc/zshrc et al.
-            command.args(["-o", "NO_GLOBAL_RCS", "-c", &shell_command]);
+            command.args(["-o", "NO_GLOBAL_RCS", "-c", shell_command]);
         },
     }
 
-    debug!("running activation command: {:?}", command);
-
-    // exec should never return
-    Err(command.exec().into())
+    Ok(command)
 }
 
 /// Activate the environment interactively by spawning a new shell
@@ -570,7 +571,147 @@ pub fn quote_run_args(run_args: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Output, Stdio};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use flox_core::activate::context::{AttachCtx, InvocationType};
+    use flox_core::activate::mode::ActivateMode;
+    use tempfile::TempDir;
+
     use super::*;
+
+    fn test_bash_path() -> PathBuf {
+        let x_bash = Path::new(env!("X_BASH_BIN"));
+        if x_bash.exists() {
+            return x_bash.to_path_buf();
+        }
+        if let Some(paths) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&paths) {
+                let candidate = dir.join("bash");
+                if candidate.is_file() {
+                    return candidate;
+                }
+            }
+        }
+        PathBuf::from("/bin/bash")
+    }
+
+    fn test_bash_startup_ctx(tmp: &Path, rc_path: PathBuf, shell_command: &str) -> StartupCtx {
+        let stub_bin = tmp.join("flox-activations-stub");
+        std::fs::write(
+            &stub_bin,
+            "#!/bin/sh\nif [ \"${1:-}\" = \"profile-scripts\" ]; then\n  echo 'export FLOX_PROFILE_RAN=1;'\nfi\n",
+        )
+        .expect("should write stub binary");
+        std::fs::set_permissions(&stub_bin, std::fs::Permissions::from_mode(0o755))
+            .expect("should chmod stub binary");
+
+        let act_ctx = ActivateCtx {
+            flox_activate_store_path: "/store_path".to_string(),
+            attach_ctx: AttachCtx {
+                env: tmp.join("flox_env").to_string_lossy().to_string(),
+                env_cache: tmp.join("env_cache"),
+                env_description: "test".to_string(),
+                flox_active_environments: "[]".to_string(),
+                prompt_color_1: "1".to_string(),
+                prompt_color_2: "2".to_string(),
+                flox_prompt_environments: "test".to_string(),
+                set_prompt: false,
+                flox_env_cuda_detection: "0".to_string(),
+                add_sbin: false,
+                interpreter_path: tmp.join("interpreter"),
+            },
+            project_ctx: None,
+            activation_state_dir: tmp.join("state"),
+            mode: ActivateMode::Dev,
+            shell: ShellWithPath::Bash(test_bash_path()),
+            invocation_type: Some(InvocationType::ShellCommand(shell_command.to_string())),
+            env_pointer: String::new(),
+            remove_after_reading: false,
+            metrics_uuid: None,
+            disable_hook: true,
+            flox_bin: "flox".to_string(),
+            auto_activate_fish_mode: None,
+            announce_activation: false,
+        };
+
+        let path = std::env::var("PATH").ok();
+        let full_env = path
+            .iter()
+            .map(|p| ("PATH".to_string(), p.clone()))
+            .collect();
+        let vars_from_env = VarsFromEnvironment {
+            flox_env_dirs: None,
+            sbin_env_dirs: None,
+            path,
+            manpath: None,
+            full_env,
+        };
+
+        let mut ctx = startup_ctx(
+            act_ctx,
+            InvocationType::ShellCommand(shell_command.to_string()),
+            Some(rc_path),
+            EnvTrace::from_parts(HashMap::new(), Vec::new()),
+            "true",
+            0,
+            vars_from_env,
+            false,
+            true,
+            None,
+        )
+        .expect("test StartupCtx should build");
+
+        if let ShellStartupArgs::Bash(ref mut bash_args) = ctx.args {
+            bash_args.flox_activations = stub_bin;
+        }
+
+        ctx
+    }
+
+    fn run_command_with_stdin(mut command: Command, stdin_data: Option<&[u8]>) -> Output {
+        command
+            .stdin(if stdin_data.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let mut child = command.spawn().expect("failed to spawn bash command");
+        if let Some(input) = stdin_data {
+            let mut child_stdin = child.stdin.take().expect("stdin should be piped");
+            child_stdin
+                .write_all(input)
+                .expect("failed to write caller stdin");
+        }
+
+        let pid = child.id();
+        let (tx, rx) = mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let _ = tx.send(child.wait_with_output());
+        });
+
+        match rx.recv_timeout(Duration::from_secs(10)) {
+            Ok(output) => {
+                handle.join().expect("wait thread panicked");
+                output.expect("failed to collect child output")
+            },
+            Err(_) => {
+                let _ = nix::sys::signal::kill(
+                    nix::unistd::Pid::from_raw(pid as i32),
+                    nix::sys::signal::Signal::SIGKILL,
+                );
+                let _ = handle.join();
+                panic!("command timed out (possible pipe deadlock)");
+            },
+        }
+    }
 
     #[test]
     fn test_quote_run_args() {
@@ -578,5 +719,126 @@ mod tests {
             quote_run_args(&["a b".to_string(), '"'.to_string()]),
             r#""a b" "\"""#
         )
+    }
+
+    #[test]
+    fn non_tty_bash_command_preserves_caller_stdin() {
+        let tmp = TempDir::new().unwrap();
+        let rc_path = tmp.path().join("flox_rc_bash_stdin");
+        let cmd = r#"printf '%s:' "$FLOX_PROFILE_RAN"; cat"#;
+        let ctx = test_bash_startup_ctx(tmp.path(), rc_path.clone(), cmd);
+
+        let fake_home = tmp.path().join("home");
+        std::fs::create_dir_all(&fake_home).unwrap();
+        std::fs::write(fake_home.join(".bashrc"), "echo SHOULD_NOT_RUN\n").unwrap();
+        std::fs::write(fake_home.join(".bash_profile"), "echo SHOULD_NOT_RUN\n").unwrap();
+
+        let mut command = build_shell_command(cmd, &ctx, false).unwrap();
+        let args: Vec<_> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(&args[..3], &["--noprofile", "--norc", "-c"]);
+
+        command.env("HOME", &fake_home);
+        let output =
+            run_command_with_stdin(command, Some(b"hello from caller stdin\nsecond line\n"));
+
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "1:hello from caller stdin\nsecond line\n"
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+        assert!(!rc_path.exists(), "rcfile should clean itself up");
+    }
+
+    #[test]
+    fn non_tty_bash_command_large_payload_does_not_deadlock() {
+        let tmp = TempDir::new().unwrap();
+        let rc_path = tmp.path().join("flox_rc_bash_large");
+        // Exceed the 64 KiB OS pipe buffer on macOS and Linux while staying
+        // below Linux's 128 KiB MAX_ARG_STRLEN single-argument limit.
+        let padding = "x".repeat(100 * 1024);
+        let cmd = format!("# {padding}\nprintf '%s:%s' \"$FLOX_PROFILE_RAN\" \"large-ok\"");
+        let ctx = test_bash_startup_ctx(tmp.path(), rc_path.clone(), &cmd);
+
+        let command = build_shell_command(&cmd, &ctx, false).unwrap();
+        let output = run_command_with_stdin(command, None);
+
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "1:large-ok");
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+        assert!(!rc_path.exists(), "rcfile should clean itself up");
+    }
+
+    #[test]
+    fn non_tty_bash_command_quotes_rcfile_path_with_special_chars() {
+        let tmp = TempDir::new().unwrap();
+        let rc_dir = tmp.path().join("dir with 'quotes' and $! bang");
+        std::fs::create_dir_all(&rc_dir).unwrap();
+        let rc_path = rc_dir.join("flox_rc_bash_quoted");
+        let cmd = r#"printf '%s:%s' "$FLOX_PROFILE_RAN" "$?""#;
+        let ctx = test_bash_startup_ctx(tmp.path(), rc_path.clone(), cmd);
+
+        let command = build_shell_command(cmd, &ctx, false).unwrap();
+        let output = run_command_with_stdin(command, None);
+
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "1:0");
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+        assert!(!rc_path.exists(), "rcfile should clean itself up");
+    }
+
+    #[test]
+    fn non_tty_bash_command_preserves_exit_status_and_background_jobs() {
+        let tmp = TempDir::new().unwrap();
+
+        // Background job + $! + explicit exit code: sourcing rcfile must stay
+        // in the foreground shell rather than being pulled into `&`.
+        let rc_path = tmp.path().join("flox_rc_bash_bg");
+        let bg_cmd =
+            r#"true & pid=$!; wait "$pid"; printf '%s:%s\n' "$FLOX_PROFILE_RAN" "$?"; (exit 42)"#;
+        let ctx = test_bash_startup_ctx(tmp.path(), rc_path.clone(), bg_cmd);
+        let output =
+            run_command_with_stdin(build_shell_command(bg_cmd, &ctx, false).unwrap(), None);
+        assert_eq!(output.status.code(), Some(42));
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "1:0\n");
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+        assert!(!rc_path.exists(), "rcfile should clean itself up");
+
+        // Comment-only command must succeed rather than hitting `&&` syntax errors.
+        let comment_rc = tmp.path().join("flox_rc_bash_comment");
+        let comment_cmd = "# comment only";
+        let comment_ctx = test_bash_startup_ctx(tmp.path(), comment_rc.clone(), comment_cmd);
+        let comment_output = run_command_with_stdin(
+            build_shell_command(comment_cmd, &comment_ctx, false).unwrap(),
+            None,
+        );
+        assert!(comment_output.status.success());
+        assert_eq!(String::from_utf8_lossy(&comment_output.stdout), "");
+        assert!(!comment_rc.exists());
+
+        // Missing/failing rcfile must abort before executing `||` branches in shell_command.
+        let missing_rc = tmp.path().join("flox_rc_bash_missing");
+        let fallback_cmd = "false || echo SHOULD_NOT_RUN";
+        let missing_ctx = test_bash_startup_ctx(tmp.path(), missing_rc.clone(), fallback_cmd);
+        let command = build_shell_command(fallback_cmd, &missing_ctx, false).unwrap();
+        std::fs::remove_file(&missing_rc).unwrap();
+        let missing_output = run_command_with_stdin(command, None);
+        assert!(!missing_output.status.success());
+        assert_eq!(String::from_utf8_lossy(&missing_output.stdout), "");
     }
 }
