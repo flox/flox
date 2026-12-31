@@ -533,7 +533,7 @@ EOF
   "$FLOX_BIN" generations switch 1
   run "$FLOX_BIN" pull --force
   assert_success
-  assert_output --partial "Discarded unpublished local changes."
+  assert_output --partial "Discarded unpushed local changes."
   grep -q 'published' .flox/env/manifest.toml
 
   run "$FLOX_BIN" pull --force
@@ -561,7 +561,7 @@ EOF
 
   run "$FLOX_BIN" pull --force
   assert_success
-  assert_output --partial "Discarded unpublished local changes."
+  assert_output --partial "Discarded unpushed local changes."
   cmp original .flox/env/manifest.toml
 }
 

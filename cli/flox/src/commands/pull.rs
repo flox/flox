@@ -42,7 +42,7 @@ use crate::{environment_subcommand_metric, subcommand_metric};
 fn report_discarded(discarded: Option<&[GenerationId]>) {
     match discarded {
         None => {},
-        Some([]) => message::warning("Discarded unpublished local changes."),
+        Some([]) => message::warning("Discarded unpushed local changes."),
         Some([id]) => message::warning(format!("Discarded local generation {id}.")),
         Some(ids) => {
             let ids = ids
