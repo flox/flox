@@ -524,3 +524,71 @@ EOF
   # the Inactive section as a second entry for the same environment.
   refute_output --partial "$FLOX_CACHE_DIR/remote/$OWNER/test"
 }
+
+@test "force pull warns when undoing a switch without discarding generation IDs" {
+  make_empty_remote_env
+  "$FLOX_BIN" pull owner/test
+  printf 'version = 1\n# published\n' | "$FLOX_BIN" edit -f -
+  "$FLOX_BIN" push
+  "$FLOX_BIN" generations switch 1
+  run "$FLOX_BIN" pull --force
+  assert_success
+  assert_output --partial "Discarded unpushed local changes."
+  grep -q 'published' .flox/env/manifest.toml
+
+  run "$FLOX_BIN" pull --force
+  assert_success
+  refute_output --partial "Discarded"
+}
+
+@test "force pull still resets when the common ancestor lookup fails" {
+  make_empty_remote_env
+  "$FLOX_BIN" pull owner/test
+  cp .flox/env/manifest.toml original
+  printf 'version = 1\n# draft\n' | "$FLOX_BIN" edit -f -
+
+  export REAL_GIT="$(command -v git)"
+  export GIT_PKG="$BATS_TEST_TMPDIR/git-wrapper"
+  mkdir -p "$GIT_PKG/bin"
+  cat >"$GIT_PKG/bin/git" <<'EOF'
+#!/usr/bin/env bash
+if [[ " $* " == *" merge-base "* && " $* " != *" --is-ancestor "* ]]; then
+  exit 128
+fi
+exec "$REAL_GIT" "$@"
+EOF
+  chmod +x "$GIT_PKG/bin/git"
+
+  run "$FLOX_BIN" pull --force
+  assert_success
+  assert_output --partial "Discarded unpushed local changes."
+  cmp original .flox/env/manifest.toml
+}
+
+@test "force pull resets unpublished remote generations" {
+  make_empty_remote_env
+  "$FLOX_BIN" pull owner/test
+  cp .flox/env/manifest.toml original
+  printf 'version = 1\n# draft\n' | "$FLOX_BIN" edit -r owner/test -f -
+  "$FLOX_BIN" pull -r owner/test
+  printf 'version = 1\n# another draft\n' | "$FLOX_BIN" edit -r owner/test -f -
+  run "$FLOX_BIN" pull -r owner/test --force
+  assert_success
+  assert_output --partial "Discarded local generations 2, 3."
+  run "$FLOX_BIN" edit -r owner/test -f original
+  assert_success
+  assert_output --partial "No changes made"
+}
+
+@test "force pull restores the linked directory manifest and lock" {
+  make_empty_remote_env
+  "$FLOX_BIN" pull owner/test
+  cp .flox/env/manifest.toml original
+  cp .flox/env/manifest.lock original.lock
+  printf 'version = 1\n# draft\n' | "$FLOX_BIN" edit -f -
+  run "$FLOX_BIN" pull --force
+  assert_success
+  assert_output --partial "Discarded local generation 2."
+  cmp original .flox/env/manifest.toml
+  cmp original.lock .flox/env/manifest.lock
+}

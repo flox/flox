@@ -39,6 +39,22 @@ use crate::utils::events::env_detail_from_concrete;
 use crate::utils::{local_environment_id, message};
 use crate::{environment_subcommand_metric, subcommand_metric};
 
+fn report_discarded(discarded: Option<&[GenerationId]>) {
+    match discarded {
+        None => {},
+        Some([]) => message::warning("Discarded unpushed local changes."),
+        Some([id]) => message::warning(format!("Discarded local generation {id}.")),
+        Some(ids) => {
+            let ids = ids
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            message::warning(format!("Discarded local generations {ids}."));
+        },
+    }
+}
+
 #[derive(Debug, Clone, Bpaf)]
 enum PullSelect {
     RemoteUpdate {
@@ -243,7 +259,8 @@ impl Pull {
         let state = env.pull(flox, force)?;
 
         match state {
-            PullResult::Updated => {
+            PullResult::Updated { discarded } => {
+                report_discarded(discarded.as_deref());
                 message::updated(formatdoc! {"
                     Pulled {env_ref} from {floxhub_host}{suffix}
 
@@ -280,7 +297,8 @@ impl Pull {
         let pull_result = env.pull(flox, force)?;
 
         match pull_result {
-            PullResult::Updated => {
+            PullResult::Updated { discarded } => {
+                report_discarded(discarded.as_deref());
                 // Note: RemoteEnvironment::pull() already updates the out links via update_out_link()
 
                 message::updated(formatdoc! {"
