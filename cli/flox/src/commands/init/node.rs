@@ -822,6 +822,26 @@ impl Node {
         }
     }
 
+    /// Look up the default `nodejs` package and format a detection message
+    /// explaining why the version requested in `source_file` couldn't be used.
+    async fn fallback_node_message_and_version(
+        flox: &Flox,
+        source_file: &str,
+        reason: &str,
+    ) -> Result<(String, Option<String>)> {
+        let result = find_compatible_package(flox, "nodejs", None).await?;
+        let article = Self::article_for_file(source_file);
+        let offered = result
+            .version
+            .as_ref()
+            .map(|version| format!("version {version}"))
+            .unwrap_or_else(|| "another version".to_string());
+        let message = format!(
+            "Flox detected {article} {source_file} {reason}, but Flox can provide {offered}"
+        );
+        Ok((message, result.version))
+    }
+
     /// Returns:
     /// 1. A message describing what version of nodejs Flox found requested to
     ///    include in the prompt.
@@ -846,11 +866,15 @@ impl Node {
                 mentions_package_json = true;
                 (message, result.version.clone())
             },
-            // Treat the version in package.json strictly; if we can't find it, don't suggest something else.
-            // get_action() returns NodeAction::Nothing for this case so it's unreachable
-            (Some(PackageJSONVersion::Unavailable), _) => unreachable!(
-                "shouldn't run setup hook when package.json node version is unavailable"
-            ),
+            (Some(PackageJSONVersion::Unavailable), _) => {
+                mentions_package_json = true;
+                Self::fallback_node_message_and_version(
+                    flox,
+                    "package.json",
+                    "with a version of nodejs not provided by Flox",
+                )
+                .await?
+            },
             (
                 _,
                 Some(VersionFileVersion::Found {
@@ -866,30 +890,20 @@ impl Node {
                 (message, package.version.clone())
             },
             (_, Some(VersionFileVersion::Unsure { source_file })) => {
-                let result = find_compatible_package(flox, "nodejs", None).await?;
-                let article = Self::article_for_file(source_file);
-                let message = format!(
-                    "Flox detected {article} {source_file} with a version specifier not understood by Flox, but Flox can provide {}",
-                    result
-                        .version
-                        .as_ref()
-                        .map(|version| format!("version {version}"))
-                        .unwrap_or("another version".to_string())
-                );
-                (message, result.version)
+                Self::fallback_node_message_and_version(
+                    flox,
+                    source_file,
+                    "with a version specifier not understood by Flox",
+                )
+                .await?
             },
             (_, Some(VersionFileVersion::Unavailable { source_file })) => {
-                let result = find_compatible_package(flox, "nodejs", None).await?;
-                let article = Self::article_for_file(source_file);
-                let message = format!(
-                    "Flox detected {article} {source_file} with a version of nodejs not provided by Flox, but Flox can provide {}",
-                    result
-                        .version
-                        .as_ref()
-                        .map(|version| format!("version {version}"))
-                        .unwrap_or("another version".to_string())
-                );
-                (message, result.version.clone())
+                Self::fallback_node_message_and_version(
+                    flox,
+                    source_file,
+                    "with a version of nodejs not provided by Flox",
+                )
+                .await?
             },
             (Some(PackageJSONVersion::Unspecified), None) => {
                 let result = find_compatible_package(flox, "nodejs", None).await?;
@@ -949,8 +963,8 @@ impl Node {
         Ok(choice == 0)
     }
 
-    /// Prompt whether to install nodejs (but not npm or yarn)
-    async fn prompt_with_node(&self, flox: &Flox, node_install: &NodeInstall) -> Result<bool> {
+    /// Format the detection summary and proposed additions for a node-only prompt.
+    async fn node_prompt_message(&self, flox: &Flox, node_install: &NodeInstall) -> Result<String> {
         let (nodejs_detected, nodejs_version, mentions_package_json) =
             self.nodejs_message_and_version(flox).await?;
         let mut detected = format!("{nodejs_detected}\n");
@@ -976,6 +990,12 @@ impl Node {
                 Self::format_version_or_empty(nodejs_version.as_ref()),
             });
         }
+        Ok(detected)
+    }
+
+    /// Prompt whether to install nodejs (but not npm or yarn)
+    async fn prompt_with_node(&self, flox: &Flox, node_install: &NodeInstall) -> Result<bool> {
+        let detected = self.node_prompt_message(flox, node_install).await?;
         message::plain(detected);
 
         self.single_option_prompt()
@@ -1018,9 +1038,10 @@ impl Node {
             .unwrap_or("".to_string())
     }
 
-    /// Returns the appropriate article ("a" or "an") for a version file name.
+    /// Returns the appropriate article ("a" or "an") for a file name.
     /// ".nvmrc" → "an" ("an nvmrc")
     /// ".node-version" → "a" ("a node-version")
+    /// "package.json" → "a" ("a package.json")
     fn article_for_file(file_name: &str) -> &'static str {
         match file_name {
             ".nvmrc" => "an",
@@ -1121,8 +1142,12 @@ mod tests {
         auto_recording_catalog_client,
         get_prod_package_version,
     };
+    use floxhub_client::FloxhubClient;
+    use floxhub_client::client::test_helpers::client_config;
+    use httpmock::MockServer;
     use pretty_assertions::assert_eq;
     use serde::Serialize;
+    use serde_json::json;
     use serde_with::skip_serializing_none;
 
     use super::*;
@@ -1552,6 +1577,285 @@ mod tests {
                 ..Default::default()
             }
         );
+    }
+
+    fn unavailable_package_json_node() -> Node {
+        Node {
+            action: NodeInstallAction::Node(NodeInstall {
+                node: None,
+                npm_hook: false,
+            }),
+            package_json_node_version: Some(PackageJSONVersion::Unavailable),
+            version_file_version: None,
+        }
+    }
+
+    fn mock_resolve_nodejs_response(version: &str) -> serde_json::Value {
+        json!({
+            "items": [{
+                "name": "nodejs",
+                "page": {
+                    "page": 1142255,
+                    "url": "",
+                    "packages": [{
+                        "catalog": "nixpkgs",
+                        "attr_path": "nodejs",
+                        "pkg_path": "nodejs",
+                        "derivation": "/nix/store/dummy-nodejs.drv",
+                        "name": format!("nodejs-{version}"),
+                        "pname": "nodejs",
+                        "version": version,
+                        "system": "aarch64-darwin",
+                        "outputs": [{"name": "out", "store_path": "/nix/store/dummy-nodejs"}],
+                        "outputs_to_install": ["out"],
+                        "description": "Event-driven I/O framework for the V8 JavaScript engine",
+                        "license": "MIT",
+                        "locked_url": "https://github.com/flox/nixpkgs?rev=dummy",
+                        "rev": "dummy",
+                        "rev_count": 1142255,
+                        "rev_date": "2026-12-13T19:11:57Z",
+                        "broken": false,
+                        "insecure": false,
+                        "unfree": false,
+                        "missing_builds": false,
+                        "stabilities": ["unstable"],
+                        "scrape_date": "2026-12-16T05:53:39.566461Z",
+                        "cache_uri": null,
+                        "build_coordinate": {
+                            "src_rev_count": 1142255,
+                            "catalog_inputs_index": 0,
+                            "base_rev_count": 1142255
+                        },
+                        "source_is_base_catalog": true,
+                        "install_id": "nodejs"
+                    }],
+                    "messages": [],
+                    "complete": true
+                },
+                "candidate_pages": null,
+                "messages": []
+            }]
+        })
+    }
+
+    #[test]
+    fn get_init_customization_package_json_unavailable() {
+        assert_eq!(
+            unavailable_package_json_node().get_init_customization(),
+            InitCustomization {
+                packages: Some(vec![CatalogPackage {
+                    id: "nodejs".to_string(),
+                    pkg_path: "nodejs".to_string(),
+                    version: None,
+                    systems: None,
+                    outputs: None,
+                }]),
+                hook_on_activate: None,
+                ..Default::default()
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn nodejs_message_and_version_package_json_unavailable_falls_back_to_default() {
+        let (mut flox, _temp_dir) = flox_instance();
+        let server = MockServer::start_async().await;
+        let resolve_mock = server.mock(|when, then| {
+            when.method("POST").path("/api/v1/catalog/resolve");
+            then.status(200)
+                .json_body(mock_resolve_nodejs_response("24.22.3"));
+        });
+        flox.floxhub_client = FloxhubClient::new(client_config(&server.base_url())).unwrap();
+
+        let node = unavailable_package_json_node();
+        let result = node.nodejs_message_and_version(&flox).await.unwrap();
+        assert_eq!(
+            result,
+            (
+                "Flox detected a package.json with a version of nodejs not provided by Flox, but Flox can provide version 24.22.3".to_string(),
+                Some("24.22.3".to_string()),
+                true,
+            )
+        );
+
+        let NodeInstallAction::Node(ref node_install) = node.action else {
+            panic!("expected Node action");
+        };
+        let prompt = node.node_prompt_message(&flox, node_install).await.unwrap();
+        assert_eq!(prompt, indoc! {"
+            Flox detected a package.json with a version of nodejs not provided by Flox, but Flox can provide version 24.22.3
+
+            Flox can add the following to your environment:
+            * nodejs 24.22.3
+        "});
+        resolve_mock.assert_calls(2);
+    }
+
+    #[tokio::test]
+    async fn nodejs_message_and_version_version_file_fallback_messages() {
+        let (mut flox, _temp_dir) = flox_instance();
+        let server = MockServer::start_async().await;
+        let resolve_mock = server.mock(|when, then| {
+            when.method("POST").path("/api/v1/catalog/resolve");
+            then.status(200)
+                .json_body(mock_resolve_nodejs_response("24.22.3"));
+        });
+        flox.floxhub_client = FloxhubClient::new(client_config(&server.base_url())).unwrap();
+
+        let unavailable_nvmrc = Node {
+            action: NodeInstallAction::Node(NodeInstall {
+                node: None,
+                npm_hook: false,
+            }),
+            package_json_node_version: None,
+            version_file_version: Some(VersionFileVersion::Unavailable {
+                source_file: ".nvmrc".to_string(),
+            }),
+        };
+        assert_eq!(
+            unavailable_nvmrc.nodejs_message_and_version(&flox).await.unwrap(),
+            (
+                "Flox detected an .nvmrc with a version of nodejs not provided by Flox, but Flox can provide version 24.22.3".to_string(),
+                Some("24.22.3".to_string()),
+                false,
+            )
+        );
+
+        let unsure_node_version = Node {
+            action: NodeInstallAction::Node(NodeInstall {
+                node: None,
+                npm_hook: false,
+            }),
+            package_json_node_version: None,
+            version_file_version: Some(VersionFileVersion::Unsure {
+                source_file: ".node-version".to_string(),
+            }),
+        };
+        assert_eq!(
+            unsure_node_version.nodejs_message_and_version(&flox).await.unwrap(),
+            (
+                "Flox detected a .node-version with a version specifier not understood by Flox, but Flox can provide version 24.22.3".to_string(),
+                Some("24.22.3".to_string()),
+                false,
+            )
+        );
+        resolve_mock.assert_calls(2);
+    }
+
+    #[tokio::test]
+    async fn nodejs_message_and_version_package_json_unavailable_propagates_catalog_error() {
+        let (mut flox, _temp_dir) = flox_instance();
+        let server = MockServer::start_async().await;
+        let resolve_mock = server.mock(|when, then| {
+            when.method("POST").path("/api/v1/catalog/resolve");
+            then.status(200).json_body(json!({
+                "items": [{
+                    "name": "nodejs",
+                    "page": null,
+                    "candidate_pages": null,
+                    "messages": []
+                }]
+            }));
+        });
+        flox.floxhub_client = FloxhubClient::new(client_config(&server.base_url())).unwrap();
+
+        let err = unavailable_package_json_node()
+            .nodejs_message_and_version(&flox)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Flox couldn't find any compatible versions of nodejs"
+        );
+        resolve_mock.assert_calls(1);
+    }
+
+    #[tokio::test]
+    async fn package_json_unavailable_falls_back_from_detection_to_customization() {
+        let (mut flox, temp_dir) = flox_instance();
+        fs::write(
+            temp_dir.path().join("package.json"),
+            r#"{"engines":{"node":"9.9.9"}}"#,
+        )
+        .unwrap();
+
+        let server = MockServer::start_async().await;
+        let search_mock = server.mock(|when, then| {
+            when.method("GET").path("/api/v1/catalog/search");
+            then.status(200).json_body(json!({
+                "items": [{
+                    "attr_path": "nodejs_22",
+                    "catalog": null,
+                    "pkg_path": "nodejs_22",
+                    "name": "nodejs-22.24.0",
+                    "pname": "nodejs_22",
+                    "version": "22.24.0",
+                    "description": "Event-driven I/O framework for the V8 JavaScript engine",
+                    "stabilities": [],
+                    "system": "aarch64-darwin",
+                    "deprecation": null
+                }],
+                "total_count": 1
+            }));
+        });
+        let unavailable_resolve_mock = server.mock(|when, then| {
+            when.method("POST")
+                .path("/api/v1/catalog/resolve")
+                .body_includes(r#""version":"9.9.9""#);
+            then.status(200).json_body(json!({
+                "items": [
+                    {
+                        "name": "nodejs_22",
+                        "page": null,
+                        "candidate_pages": null,
+                        "messages": []
+                    },
+                    {
+                        "name": "nodejs",
+                        "page": null,
+                        "candidate_pages": null,
+                        "messages": []
+                    }
+                ]
+            }));
+        });
+        let fallback_resolve_mock = server.mock(|when, then| {
+            when.method("POST").path("/api/v1/catalog/resolve");
+            then.status(200)
+                .json_body(mock_resolve_nodejs_response("24.22.3"));
+        });
+        flox.floxhub_client = FloxhubClient::new(client_config(&server.base_url())).unwrap();
+
+        let node = Node::new(&flox, temp_dir.path())
+            .await
+            .unwrap()
+            .expect("expected Node hook when engines.node is unavailable");
+        assert_eq!(node, unavailable_package_json_node());
+
+        assert_eq!(
+            node.nodejs_message_and_version(&flox).await.unwrap(),
+            (
+                "Flox detected a package.json with a version of nodejs not provided by Flox, but Flox can provide version 24.22.3".to_string(),
+                Some("24.22.3".to_string()),
+                true,
+            )
+        );
+
+        assert_eq!(node.get_init_customization(), InitCustomization {
+            packages: Some(vec![CatalogPackage {
+                id: "nodejs".to_string(),
+                pkg_path: "nodejs".to_string(),
+                version: None,
+                systems: None,
+                outputs: None,
+            }]),
+            hook_on_activate: None,
+            ..Default::default()
+        });
+
+        search_mock.assert_calls(1);
+        unavailable_resolve_mock.assert_calls(1);
+        fallback_resolve_mock.assert_calls(1);
     }
 
     ///////////////////////////////////////////////////////////////////////////
