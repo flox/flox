@@ -1,0 +1,13 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: flox
+  description: The flox CLI, and the Rust workspace it is built from.
+  labels:
+    # Installed and run on customer machines and in their CI.
+    flox.dev/classification: distribution
+    flox.dev/max-tier: assisted
+spec:
+  type: service
+  lifecycle: active
+  owner: group:linear/aor-29

@@ -1,0 +1,10 @@
+apiVersion: backstage.io/v1alpha1
+kind: Location
+metadata:
+  name: flox
+  description: The separately-owned parts of this repository.
+spec:
+  targets:
+    - ./flox-cli.yaml
+    - ./.github/flox-info.yaml
+    - ./test_data/input_data/init/flox-info.yaml

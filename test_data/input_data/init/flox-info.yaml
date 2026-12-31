@@ -1,0 +1,16 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: flox-init-fixtures
+  description: Fixture projects that `flox init`'s language detection is tested against.
+  labels:
+    # These manifests are test inputs. They are indexed by the dependency graph
+    # and can raise a finding, but the fix for one is never a version bump: the
+    # pinned versions are what the detection tests assert on. The ceiling keeps
+    # every such bump with a person.
+    flox.dev/classification: non-shipping
+    flox.dev/max-tier: manual
+spec:
+  type: library
+  lifecycle: active
+  owner: group:linear/aor-29
