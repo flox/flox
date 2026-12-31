@@ -279,7 +279,6 @@ impl Edit {
                 }
 
                 warn_manifest_changes_for_services(flox, environment);
-                message::local_change(environment);
 
                 message::print_default_systems_changed(
                     old_lockfile.as_ref().as_ref(),
@@ -294,6 +293,8 @@ impl Edit {
                     message::print_overridden_manifest_fields(new_lockfile);
                     message::info("Run 'flox list -c' to see merged manifest.");
                 }
+
+                message::local_change(environment);
 
                 // breadcrumb metric to estimate use of composition
                 let old_includes = old_lockfile
