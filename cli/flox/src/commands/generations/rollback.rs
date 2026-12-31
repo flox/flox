@@ -9,7 +9,6 @@ use flox_rust_sdk::models::environment::generations::{
     GenerationsExt,
     SingleGenerationMetadata,
 };
-use itertools::Itertools;
 use tracing::{debug, instrument};
 
 use crate::commands::{EnvironmentSelect, environment_select};
@@ -75,17 +74,14 @@ impl Rollback {
 fn determine_previous_generation(
     metadata: &AllGenerationsMetadata,
 ) -> Option<(GenerationId, SingleGenerationMetadata)> {
-    let generations = metadata.generations();
-    // Can't rollback if there's only 1 generation
-    if generations.len() < 2 {
-        return None;
-    }
-    // The current live generation has last_live = None, so it will be at the
-    // front
-    generations
+    // The live generation and generations that were never live
+    // (created with `switch: false`) have no `last_live`,
+    // so only generations that have been live and were replaced remain.
+    metadata
+        .generations()
         .into_iter()
-        .sorted_by_key(|(_id, meta)| meta.last_live)
-        .next_back()
+        .filter(|(_id, meta)| meta.last_live.is_some())
+        .max_by_key(|(_id, meta)| meta.last_live)
 }
 
 #[cfg(test)]
@@ -144,5 +140,61 @@ mod tests {
         let mut metadata = AllGenerationsMetadata::default();
         metadata.add_generation(default_add_generation_options());
         assert!(determine_previous_generation(&metadata).is_none());
+    }
+
+    fn history_entry(
+        kind: &str,
+        generation: usize,
+        previous: Option<usize>,
+        switch: Option<bool>,
+    ) -> serde_json::Value {
+        let mut entry = serde_json::json!({
+            "kind": kind,
+            "author": "author",
+            "hostname": "host",
+            "timestamp": 100 + generation,
+            "current_generation": generation.to_string(),
+        });
+        if let Some(previous) = previous {
+            entry["previous_generation"] = previous.to_string().into();
+        }
+        if let Some(switch) = switch {
+            entry["switch"] = switch.into();
+        }
+        entry
+    }
+
+    fn metadata_from(history: Vec<serde_json::Value>) -> AllGenerationsMetadata {
+        serde_json::from_value(serde_json::json!({
+            "version": 2,
+            "total_generations": history.len(),
+            "history": history,
+        }))
+        .unwrap()
+    }
+
+    /// A generation created with `switch: false` was never live,
+    /// so it is not something to roll back to.
+    #[test]
+    fn rollback_ignores_generations_that_were_never_live() {
+        let metadata = metadata_from(vec![
+            history_entry("initialize", 1, None, None),
+            history_entry("edit", 2, Some(1), Some(false)),
+        ]);
+        assert!(determine_previous_generation(&metadata).is_none());
+    }
+
+    /// Of 1 (replaced), 2 and 3 (never live) and 4 (live),
+    /// rollback goes to 1.
+    #[test]
+    fn rollback_goes_to_the_previously_live_generation_past_deferred_ones() {
+        let metadata = metadata_from(vec![
+            history_entry("initialize", 1, None, None),
+            history_entry("edit", 2, Some(1), Some(false)),
+            history_entry("edit", 3, Some(1), Some(false)),
+            history_entry("edit", 4, Some(1), None),
+        ]);
+        let (previous, _) = determine_previous_generation(&metadata).unwrap();
+        assert_eq!(previous, GenerationId::from(1));
     }
 }

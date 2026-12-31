@@ -759,8 +759,12 @@ fn generation_line_for_managed(
 
     // A newer generation exists — the user has rolled back to this one
     let all_gens = local_meta.generations();
-    let highest = all_gens.keys().next_back().copied()?;
-    if highest > current_live {
+    // Generations created with `switch: false` are not live yet,
+    // so only one that has been live implies a rollback.
+    if all_gens
+        .iter()
+        .any(|(id, meta)| *id > current_live && meta.last_live.is_some())
+    {
         return Some(format!(
             "{gen_num} (newer generation exists after rollback)"
         ));

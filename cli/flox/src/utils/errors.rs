@@ -785,13 +785,14 @@ pub fn format_diverged_metadata(diversion: &DivergedMetadata) -> String {
     fn format_entry(entry: &HistorySpec) -> String {
         formatdoc! {"
             {author} {summary} on {host}
-            Generation:  {generation}
+            Generation:  {generation}{not_live}
             Timestamp: {timestamp}",
             author = entry.author,
             summary = entry.summary(),
             host = entry.hostname,
             timestamp = entry.timestamp,
-            generation = entry.current_generation
+            generation = entry.current_generation,
+            not_live = if entry.switch == Some(false) { " (not made live)" } else { "" }
         }
     }
 

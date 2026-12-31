@@ -225,6 +225,13 @@
           ],
           "description": "Previous generation before a new generation was created,\nor the generation live before a generation switch."
         },
+        "switch": {
+          "description": "Only meaningful on generation creating entries.\n`false` records the created generation without making it live.\n`true`, `null` or an absent field make it live.\nA switch recorded later makes a deferred generation live.\nGeneration IDs are allocated from `total_generations`,\nwhich counts deferred creations like any other.\nThis CLI reads the field and does not write it.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "timestamp": {
           "description": "Timestamp associated with the change",
           "format": "uint",

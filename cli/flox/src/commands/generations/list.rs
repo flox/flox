@@ -1,7 +1,9 @@
+use std::collections::BTreeMap;
 use std::fmt::Display;
 
 use anyhow::Result;
 use bpaf::Bpaf;
+use chrono::{DateTime, Utc};
 use crossterm::style::Stylize;
 use flox_events::{CliEnvironmentGenerationsListPayload, EventKind, EventsHub};
 use flox_rust_sdk::flox::Flox;
@@ -14,6 +16,7 @@ use flox_rust_sdk::models::environment::generations::{
 };
 use indoc::formatdoc;
 use renderdag::{Ancestor, GraphRowRenderer, Renderer as _};
+use serde::Serialize;
 use tracing::{debug, instrument};
 
 use crate::commands::{EnvironmentSelect, environment_select};
@@ -83,8 +86,7 @@ impl List {
             }
             .to_string(),
             OutputMode::Tree => render_tree(&metadata),
-            OutputMode::Json => serde_json::to_string_pretty(&metadata.generations())
-                .expect("derived from valid json"),
+            OutputMode::Json => render_json(&metadata),
         };
 
         if self.no_pager {
@@ -96,20 +98,60 @@ impl List {
     }
 }
 
+/// A generation as printed by `--json`: the generation metadata,
+/// plus whether it is the live generation.
+///
+/// The top level of the output is keyed by generation ID,
+/// so the marker is a key of each generation rather than of the top level.
+/// `last_live` is `null` for the live generation and for generations
+/// that were never live, so it cannot identify the live generation alone.
+/// No generation has `live: true` while nothing is live yet.
+#[derive(Serialize)]
+struct JsonGeneration<'m> {
+    #[serde(flatten)]
+    generation: &'m SingleGenerationMetadata,
+    live: bool,
+}
+
+fn render_json(metadata: &AllGenerationsMetadata) -> String {
+    let current_gen = metadata.current_gen();
+    let generations = metadata.generations();
+    let output: BTreeMap<_, _> = generations
+        .iter()
+        .map(|(id, generation)| {
+            (*id, JsonGeneration {
+                generation,
+                live: Some(*id) == current_gen,
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&output).expect("derived from valid json")
+}
+
+/// A missing `last_live` means the generation is live now,
+/// or that it was created without being made live and never was.
+fn last_live_label(last_live: Option<DateTime<Utc>>, is_live: bool) -> String {
+    match (last_live, is_live) {
+        (Some(last_live), _) => last_live.to_string(),
+        (None, true) => "Now".to_string(),
+        (None, false) => "Never".to_string(),
+    }
+}
+
 /// Formatter container for [SingleGenerationMetadata].
 /// Implements CLI/command specific formatting.
 struct DisplayMetadata<'m> {
     metadata: &'m SingleGenerationMetadata,
+    /// Whether this is the live generation.
+    /// A missing `last_live` alone does not say so:
+    /// it is also missing for generations that were never live.
+    is_live: bool,
 }
 impl Display for DisplayMetadata<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let description = &self.metadata.description;
         let created = self.metadata.created;
-        let last_live = if let Some(last_live) = self.metadata.last_live {
-            last_live.to_string()
-        } else {
-            "Now".to_string()
-        };
+        let last_live = last_live_label(self.metadata.last_live, self.is_live);
 
         write!(f, "{}", formatdoc! {"
             Description: {description}
@@ -156,6 +198,7 @@ impl Display for DisplayAllMetadata<'_> {
 
             let next = DisplayMetadata {
                 metadata: &metadata,
+                is_live: Some(id) == self.metadata.current_gen(),
             };
             write!(f, "{}", next)?;
             if peek.is_some() {
@@ -223,11 +266,7 @@ fn render_tree(metadata: &AllGenerationsMetadata) -> String {
 
             let description = format!("{live_prefix}{}", generation.description.bold());
             let created = generation.created;
-            let last_live = if let Some(last_live) = generation.last_live {
-                last_live.to_string()
-            } else {
-                "Now".to_string()
-            };
+            let last_live = last_live_label(generation.last_live, Some(id) == current_gen);
 
             let message = formatdoc! {"
                 {description}
@@ -270,6 +309,7 @@ mod tests {
                 last_live: Some(DateTime::default()),
                 description: "Generation description".to_string(),
             },
+            is_live: false,
         }
         .to_string();
 
@@ -282,9 +322,8 @@ mod tests {
         assert_eq!(actual, expected);
     }
 
-    /// Currently prevented by the implementation
     #[test]
-    fn test_fmt_single_generation_never_active() {
+    fn test_fmt_single_generation_live_now() {
         let actual = DisplayMetadata {
             metadata: &SingleGenerationMetadata {
                 parent: None,
@@ -292,6 +331,7 @@ mod tests {
                 last_live: None,
                 description: "Generation description".to_string(),
             },
+            is_live: true,
         }
         .to_string();
 
@@ -299,6 +339,30 @@ mod tests {
             Description: Generation description
             Created:     1970-01-01 00:00:00 UTC
             Last Live:   Now"
+        };
+
+        assert_eq!(actual, expected);
+    }
+
+    /// A generation created with `switch: false` has no `last_live`
+    /// and is not live either.
+    #[test]
+    fn test_fmt_single_generation_never_live() {
+        let actual = DisplayMetadata {
+            metadata: &SingleGenerationMetadata {
+                parent: None,
+                created: DateTime::default(),
+                last_live: None,
+                description: "Generation description".to_string(),
+            },
+            is_live: false,
+        }
+        .to_string();
+
+        let expected = indoc! {"
+            Description: Generation description
+            Created:     1970-01-01 00:00:00 UTC
+            Last Live:   Never"
         };
 
         assert_eq!(actual, expected);
@@ -350,5 +414,106 @@ mod tests {
         };
 
         assert_eq!(actual, expected);
+    }
+
+    fn history_entry(
+        kind: &str,
+        generation: usize,
+        previous: Option<usize>,
+        switch: Option<bool>,
+    ) -> serde_json::Value {
+        let mut entry = serde_json::json!({
+            "kind": kind,
+            "author": "author",
+            "hostname": "host",
+            "timestamp": 100 + generation,
+            "current_generation": generation.to_string(),
+        });
+        if let Some(previous) = previous {
+            entry["previous_generation"] = previous.to_string().into();
+        }
+        if let Some(switch) = switch {
+            entry["switch"] = switch.into();
+        }
+        entry
+    }
+
+    fn metadata_from(history: Vec<serde_json::Value>) -> AllGenerationsMetadata {
+        serde_json::from_value(serde_json::json!({
+            "version": 2,
+            "total_generations": history.len(),
+            "history": history,
+        }))
+        .unwrap()
+    }
+
+    /// Which generations the JSON output marks as live.
+    fn live_ids(json: &str) -> Vec<String> {
+        let value: serde_json::Value = serde_json::from_str(json).unwrap();
+        value
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(_, generation)| generation["live"] == true)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// 10 is live and 11 to 13 are deferred: only 10 is marked,
+    /// although 10 to 13 all have `last_live: null`.
+    #[test]
+    fn json_marks_only_the_live_generation() {
+        let mut history = vec![history_entry("initialize", 1, None, None)];
+        for n in 2..=10 {
+            history.push(history_entry("edit", n, Some(n - 1), None));
+        }
+        for n in 11..=13 {
+            history.push(history_entry("edit", n, Some(10), Some(false)));
+        }
+        let mut metadata = metadata_from(history);
+
+        let json = render_json(&metadata);
+        assert_eq!(live_ids(&json), vec!["10"]);
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        for n in ["10", "11", "12", "13"] {
+            assert_eq!(value[n]["last_live"], serde_json::Value::Null);
+        }
+        assert_eq!(value.as_object().unwrap().len(), 13);
+
+        metadata
+            .switch_generation(default_switch_generation_options(13.into()))
+            .unwrap();
+        assert_eq!(live_ids(&render_json(&metadata)), vec!["13"]);
+    }
+
+    /// Existing keys keep their place and values; `live` is the only addition.
+    #[test]
+    fn json_without_deferred_generations_only_adds_live() {
+        let metadata = metadata_from(vec![
+            history_entry("initialize", 1, None, None),
+            history_entry("edit", 2, Some(1), None),
+        ]);
+        let actual: serde_json::Value = serde_json::from_str(&render_json(&metadata)).unwrap();
+        assert_eq!(
+            actual,
+            serde_json::json!({
+                "1": {"parent": null, "created": "1970-01-01T00:01:41Z",
+                      "last_live": "1970-01-01T00:01:42Z",
+                      "description": "initialized new environment", "live": false},
+                "2": {"parent": "1", "created": "1970-01-01T00:01:42Z", "last_live": null,
+                      "description": "manually edited the manifest", "live": true},
+            })
+        );
+    }
+
+    /// With only a deferred first generation nothing is live,
+    /// and the output says so with `live: false` on every generation.
+    #[test]
+    fn json_marks_no_generation_live_without_a_live_generation() {
+        let metadata = metadata_from(vec![history_entry("initialize", 1, None, Some(false))]);
+        let json = render_json(&metadata);
+        assert!(live_ids(&json).is_empty());
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["1"]["live"], false);
     }
 }

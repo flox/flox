@@ -3190,4 +3190,65 @@ mod compare_remote_tests {
         assert_eq!(env_b.pull(&flox, true).unwrap(), PullResult::Updated);
         assert_eq!(env_b.compare_remote().unwrap(), BranchOrd::Equal);
     }
+
+    /// `flox activate -r` reads the current generation from the cached FloxMeta,
+    /// which only a pull refreshes. The async fetch of an earlier activation
+    /// moves just the sync branch, which activation does not read.
+    /// Generations recorded with `switch: false` do not become current
+    /// until a switch is recorded.
+    #[test]
+    fn pull_resolves_current_generation_around_deferred_creations() {
+        let (flox, _temp_dir_handle, mut env_a, mut env_b) = setup_env_pair("deferred-env");
+
+        // Generation 1 is live, 2 to 4 are created with edits ...
+        for n in 2..=4 {
+            env_a
+                .edit(&flox, format!("version = 1\n\n# generation {n}"))
+                .unwrap();
+        }
+
+        // ... and then recorded as FloxHub would record `switch: false`.
+        let mut deferred = serde_json::to_value(env_a.generations().metadata().unwrap()).unwrap();
+        for entry in deferred["history"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .skip(1)
+        {
+            entry["previous_generation"] = "1".into();
+            entry["switch"] = false.into();
+        }
+        let deferred = serde_json::from_value(deferred).unwrap();
+        env_a
+            .generations()
+            .writable(&flox.temp_dir, "author", "host", &[])
+            .unwrap()
+            .commit_metadata_for_test(deferred, "record deferred generations")
+            .unwrap();
+        env_a.reset_local_env_to_current_generation(&flox).unwrap();
+        assert_eq!(env_a.push(&flox, false).unwrap(), PushResult::Updated);
+
+        assert_eq!(env_b.pull(&flox, false).unwrap(), PullResult::Updated);
+        let metadata = env_b.generations_metadata().unwrap();
+        assert_eq!(metadata.history().len(), 4);
+        assert_eq!(metadata.current_gen(), Some(GenerationId::from(1)));
+        assert_eq!(
+            env_b.generations().current_gen_manifest_contents().unwrap(),
+            env_b.generations().manifest_contents(1).unwrap(),
+        );
+
+        // A switch directly from 1 to 4 makes 4 current.
+        env_a
+            .switch_generation(&flox, GenerationId::from(4))
+            .unwrap();
+        assert_eq!(env_a.push(&flox, false).unwrap(), PushResult::Updated);
+
+        assert_eq!(env_b.pull(&flox, false).unwrap(), PullResult::Updated);
+        let metadata = env_b.generations_metadata().unwrap();
+        assert_eq!(metadata.current_gen(), Some(GenerationId::from(4)));
+        assert_eq!(
+            env_b.generations().current_gen_manifest_contents().unwrap(),
+            "version = 1\n\n# generation 4"
+        );
+    }
 }
