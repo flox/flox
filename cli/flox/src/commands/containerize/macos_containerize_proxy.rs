@@ -1,11 +1,12 @@
-use std::env;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
+use std::{env, fs};
 
 use flox_config::FLOX_CONFIG_FILE;
 use flox_core::activate::context::ActivateMode;
+use flox_core::util::NIXPKGS_CACERT_BUNDLE_CRT;
 use flox_core::vars::FLOX_DISABLE_METRICS_VAR;
 use flox_rust_sdk::flox::{FLOX_VERSION, Flox};
 use flox_rust_sdk::models::floxmeta::FLOXHUB_TOKEN_ENV_VAR;
@@ -30,6 +31,7 @@ static FLOX_CONTAINERIZE_FLAKE_REF_OR_REV: LazyLock<Option<String>> =
 const CONTAINER_NIX_CACHE_VOLUME: &str = "flox-nix";
 
 const MOUNT_ENV: &str = "/flox_env";
+const MOUNT_CA_BUNDLE: &str = "/flox_ca_bundle.crt";
 
 #[derive(Debug, Error)]
 pub enum ContainerizeProxyError {
@@ -214,6 +216,16 @@ impl ContainerizeProxy {
             },
         }
 
+        // Propagate the CA certificates that the user chose on the host, e.g.
+        // for a VPN that inspects TLS, so that downloads in the proxy container
+        // trust them too.
+        if let Some(ca_bundle) = user_ca_bundle(
+            env::var_os("NIX_SSL_CERT_FILE"),
+            env::var_os("SSL_CERT_FILE"),
+        ) {
+            add_ca_bundle(command, &ca_bundle, &flox.temp_dir);
+        }
+
         command.arg(self.container_image());
     }
 
@@ -302,11 +314,130 @@ fn add_floxhub_token_env(command: &mut Command, token_secret: &str) {
     command.args(["--env", FLOXHUB_TOKEN_ENV_VAR]);
 }
 
+/// The CA certificates that the user chose on the host, if any.
+///
+/// `NIX_SSL_CERT_FILE` takes precedence, as it does for Nix, unless it's the
+/// default that flox itself fills in.
+fn user_ca_bundle(
+    nix_ssl_cert_file: Option<OsString>,
+    ssl_cert_file: Option<OsString>,
+) -> Option<PathBuf> {
+    nix_ssl_cert_file
+        .filter(|path| path != NIXPKGS_CACERT_BUNDLE_CRT)
+        .into_iter()
+        .chain(ssl_cert_file)
+        .find(|path| !path.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Mount CA certificates into the proxy container and use them for Nix, Flox
+/// and Git.
+///
+/// All three variables have to be set because the `nixos/nix` image already
+/// points them at its own certificates.
+fn add_ca_bundle(command: &mut Command, ca_bundle: &Path, temp_dir: &Path) {
+    // Mount a copy because the original may be outside of the directories that
+    // the container runtime's VM shares with the host.
+    let shared_ca_bundle = temp_dir.join("flox_ca_bundle.crt");
+    if let Err(err) = fs::copy(ca_bundle, &shared_ca_bundle) {
+        tracing::warn!(%err, path = %ca_bundle.display(), "failed to copy CA certificates, continuing without them");
+        return;
+    }
+
+    let mut mount = OsString::from("type=bind,source=");
+    mount.push(shared_ca_bundle);
+    mount.push(format!(",target={MOUNT_CA_BUNDLE},readonly"));
+    command.arg("--mount");
+    command.arg(mount);
+
+    for name in ["NIX_SSL_CERT_FILE", "SSL_CERT_FILE", "GIT_SSL_CAINFO"] {
+        command.args(["--env", &format!("{name}={MOUNT_CA_BUNDLE}")]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use flox_rust_sdk::flox::test_helpers::flox_instance;
     use flox_rust_sdk::utils::CommandExt;
 
     use super::*;
+
+    /// Arguments of the proxy command that mention the user's CA certificates,
+    /// given the host's `NIX_SSL_CERT_FILE` and `SSL_CERT_FILE`.
+    fn ca_cert_args(
+        flox: &Flox,
+        nix_ssl_cert_file: Option<&str>,
+        ssl_cert_file: Option<&str>,
+    ) -> Vec<String> {
+        let proxy = ContainerizeProxy::new(PathBuf::from("/env"), Runtime::Docker, vec![], None);
+        let mut command = Command::new("docker");
+        temp_env::with_vars(
+            [
+                ("NIX_SSL_CERT_FILE", nix_ssl_cert_file),
+                ("SSL_CERT_FILE", ssl_cert_file),
+            ],
+            || proxy.add_runtime_args(&mut command, flox),
+        );
+        command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .filter(|arg| arg.contains("/flox_ca_bundle.crt"))
+            .collect()
+    }
+
+    #[test]
+    fn user_ca_certs_are_used_in_proxy_container() {
+        let (flox, tempdir) = flox_instance();
+        let user_certs = tempdir.path().join("corporate.pem");
+        fs::write(&user_certs, "corporate CA").unwrap();
+
+        let args = ca_cert_args(&flox, None, user_certs.to_str());
+
+        let copied_certs = flox.temp_dir.join("flox_ca_bundle.crt");
+        let expected = vec![
+            format!(
+                "type=bind,source={},target=/flox_ca_bundle.crt,readonly",
+                copied_certs.display()
+            ),
+            "NIX_SSL_CERT_FILE=/flox_ca_bundle.crt".to_string(),
+            "SSL_CERT_FILE=/flox_ca_bundle.crt".to_string(),
+            "GIT_SSL_CAINFO=/flox_ca_bundle.crt".to_string(),
+        ];
+        assert_eq!(args, expected);
+        assert_eq!(fs::read_to_string(copied_certs).unwrap(), "corporate CA");
+    }
+
+    #[test]
+    fn unreadable_user_ca_certs_are_skipped() {
+        let (flox, tempdir) = flox_instance();
+        let missing = tempdir.path().join("missing.pem");
+
+        assert_eq!(
+            ca_cert_args(&flox, None, missing.to_str()),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn user_ca_bundle_ignores_flox_default_and_empty_values() {
+        let select = |nix_ssl_cert_file: Option<&str>, ssl_cert_file: Option<&str>| {
+            user_ca_bundle(
+                nix_ssl_cert_file.map(OsString::from),
+                ssl_cert_file.map(OsString::from),
+            )
+        };
+        let flox_default = Some(NIXPKGS_CACERT_BUNDLE_CRT);
+        let nix = Some(PathBuf::from("/nix.pem"));
+        let system = Some(PathBuf::from("/system.pem"));
+
+        assert_eq!(select(None, None), None);
+        assert_eq!(select(flox_default, None), None);
+        assert_eq!(select(Some(""), Some("")), None);
+        assert_eq!(select(None, Some("/system.pem")), system);
+        assert_eq!(select(Some(""), Some("/system.pem")), system);
+        assert_eq!(select(flox_default, Some("/system.pem")), system);
+        assert_eq!(select(Some("/nix.pem"), Some("/system.pem")), nix);
+    }
 
     /// The FloxHub token must never appear in the proxy command's argv or in the
     /// command logged via `command.display()`/`stream_container` — both are
