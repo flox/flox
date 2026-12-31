@@ -805,12 +805,44 @@ impl GitCommandProvider {
 
         let flag = match GitCommandProvider::run_command(&mut command) {
             Ok(out) => PushFlag::from_stdout(&out.to_string_lossy())
-                .expect("canonical git output should parse"),
+                .map_err(|_| GitCommandError::InvalidOutput("missing push status".into()))?,
+            Err(GitCommandError::BadExit(_, stdout, stderr))
+                if stdout
+                    .lines()
+                    .any(|line| line.starts_with("!\t") && line.contains("[remote rejected]")) =>
+            {
+                // Only forward server messages, never Git's diagnostics or remote URL.
+                let reason = stderr
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("remote: "))
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                return Err(GitRemoteCommandError::Rejected(
+                    (!reason.is_empty()).then_some(reason),
+                ));
+            },
             Err(ref err @ GitCommandError::BadExit(_, _, ref stderr))
                 if stderr.contains("DENIED") || stderr.contains("Authentication failed") =>
             {
                 debug!("Access denied: {err}");
                 return Err(GitRemoteCommandError::AccessDenied);
+            },
+            // Only a failure establishing the initial connection rules out
+            // submission. A disconnect during RPC can mean a lost reply.
+            Err(GitCommandError::BadExit(_, stdout, stderr))
+                if stdout.is_empty()
+                    && stderr
+                        .strip_prefix("fatal: unable to access '")
+                        .and_then(|msg| msg.split_once("': "))
+                        .is_some_and(|(_, cause)| {
+                            cause.starts_with("Could not resolve host:")
+                                || cause.starts_with("Could not resolve proxy:")
+                                || cause.starts_with("Failed to connect to ")
+                        }) =>
+            {
+                return Err(GitRemoteCommandError::Unreachable);
             },
             Err(ref err @ GitCommandError::BadExit(_, ref stdout, _))
                 if PushFlag::from_stdout(stdout) == Ok(PushFlag::Rejected) =>
@@ -940,6 +972,10 @@ pub enum GitRemoteCommandError {
     Command(GitCommandError),
     #[error("access denied")]
     AccessDenied,
+    #[error("{}", .0.as_deref().unwrap_or("the server refused the change"))]
+    Rejected(Option<String>),
+    #[error("could not connect to the remote repository")]
+    Unreachable,
     #[error("branches diverged")]
     Diverged,
     #[error("ref not found")]
