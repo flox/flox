@@ -10,12 +10,13 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use flox_core::activate::context::{ActivateCtx, AttachCtx, AttachProjectCtx};
 use flox_core::activations::{
     ActivationState,
     StartIdentifier,
     StartOrAttachResult,
+    acquire_activations_json_lock,
     read_activations_json,
     state_json_path,
     write_activations_json,
@@ -31,7 +32,7 @@ use tracing::{debug, error, warn};
 use uuid::Uuid;
 
 use crate::attach_diff::assemble_activate_command;
-use crate::cli::executive::ExecutiveCtx;
+use crate::cli::executive::{ExecutiveCtx, shut_down_and_remove_state};
 use crate::process_compose::{
     ManagerSocketStatus,
     latest_services_log,
@@ -196,21 +197,50 @@ fn discard_failed_start(
 
 /// Start services with a new process-compose instance.
 ///
-/// The CLI has already decided that a new process-compose is needed.
-/// This function starts process-compose and then starts the specified services.
+/// Serializes service-manager startup across concurrent activations with a
+/// dedicated lockfile separate from `state.json`, so `executive` can update
+/// `state.json` without deadlocking. If a manager is already answering for
+/// `start_id`'s store path, requested services are started via its socket
+/// without restarting the manager.
 pub fn start_services_with_new_process_compose(
     activation_state_dir: &Path,
     project: &AttachProjectCtx,
+    start_id: &StartIdentifier,
 ) -> Result<(), anyhow::Error> {
+    let _services_lock =
+        acquire_activations_json_lock(activation_state_dir.join("services-start"))?;
+
     let activations_json_path = state_json_path(activation_state_dir);
     let (activations_opt, lock) = read_activations_json(&activations_json_path)?;
-    let activations = activations_opt.expect("state.json should exist");
+    let Some(activations) = activations_opt else {
+        // `cleanup_all` (or external removal) may have removed `state.json`
+        // while we waited on `services-start`, and locking recreated
+        // `activation_state_dir` with only empty lockfiles. Clean up while
+        // holding `lock` so we do not leak stale lockfiles or panic.
+        shut_down_and_remove_state(
+            &project.process_compose_bin,
+            &project.flox_services_socket,
+            activation_state_dir,
+        )
+        .context("failed to clean up after removed activation state")?;
+        bail!("activation state was removed before services could be started");
+    };
     let executive_pid = activations.executive_pid();
-    // Don't hold a lock because the executive will need it when starting `process-compose`
+    let is_current = activations.process_compose_is_current(Some(&start_id.store_path));
+    // Don't hold the state.json lock because the executive needs it when starting `process-compose`
     drop(lock);
 
+    if is_current && manager_responds(&project.flox_services_socket) {
+        debug!("process-compose is already running and current, starting services via socket");
+        return start_services_via_socket(
+            &project.process_compose_bin,
+            &project.flox_services_socket,
+            &project.services_to_start,
+        );
+    }
+
     debug!("starting new process-compose for services");
-    signal_new_process_compose(project, executive_pid)?;
+    signal_new_process_compose(project, executive_pid, is_current)?;
     start_services_via_socket(
         &project.process_compose_bin,
         &project.flox_services_socket,
@@ -220,10 +250,42 @@ pub fn start_services_with_new_process_compose(
     Ok(())
 }
 
+/// Stop an older service manager if one is answering and wait for its socket
+/// to stop responding before signaling the executive to start a new one.
+///
+/// Never tears down a manager whose store path already matches
+/// `start_id.store_path` (e.g. if it finished binding its socket between
+/// checks). Until an older manager stops answering, the executive declines to
+/// start another and `wait_for_socket_ready` would mistake it for the new one.
+fn ensure_old_manager_stopped(
+    process_compose_bin: &Path,
+    socket_path: &Path,
+    is_current: bool,
+    timeout: Duration,
+) -> Result<(), anyhow::Error> {
+    if is_current || !manager_responds(socket_path) {
+        return Ok(());
+    }
+
+    debug!("shutting down old process-compose");
+    if let Err(err) = process_compose_down(process_compose_bin, socket_path) {
+        error!(%err, "failed to stop process-compose");
+    }
+    if wait_for_manager_to_stop(socket_path, timeout) == ManagerSocketStatus::Responsive {
+        bail!(formatdoc! {"
+            Failed to restart services: the previous service manager did not stop within {timeout:.1?}.
+            It may still be shutting down.
+            Check with 'flox services status'."});
+    }
+
+    Ok(())
+}
+
 /// Start a new process-compose instance by signaling the executive.
 fn signal_new_process_compose(
     project: &AttachProjectCtx,
     executive_pid: i32,
+    is_current: bool,
 ) -> Result<(), anyhow::Error> {
     let process_compose_bin = project.process_compose_bin.as_path();
     let socket_path = project.flox_services_socket.as_path();
@@ -232,24 +294,13 @@ fn signal_new_process_compose(
         .and_then(|t| t.parse().ok())
         .map(Duration::from_secs_f64)
         .unwrap_or(DEFAULT_ACTIVATE_TIMEOUT);
-    // Stop first, if one is answering, so that we wait on the socket from the
-    // new instance. A socket with no listener has nothing to shut down.
-    // Until the old manager stops answering, the executive declines to start
-    // another and it would satisfy the readiness wait below.
-    if manager_responds(socket_path) {
-        debug!("shutting down old process-compose");
-        if let Err(err) = process_compose_down(process_compose_bin, socket_path) {
-            error!(%err, "failed to stop process-compose");
-        }
-        if wait_for_manager_to_stop(socket_path, activation_timeout)
-            == ManagerSocketStatus::Responsive
-        {
-            bail!(formatdoc! {"
-                Failed to restart services: the previous service manager did not stop within {activation_timeout:.1?}.
-                It may still be shutting down.
-                Check with 'flox services status'."});
-        }
-    }
+
+    ensure_old_manager_stopped(
+        process_compose_bin,
+        socket_path,
+        is_current,
+        activation_timeout,
+    )?;
 
     debug!(
         executive_pid,
@@ -446,5 +497,166 @@ fn wait_for_executive(child_pid: Pid, mut signals: Signals) -> Result<(), anyhow
         } else {
             unreachable!("Received unexpected signal or empty iterator over signals");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixListener;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread::JoinHandle;
+
+    use super::*;
+
+    struct LiveSocketGuard {
+        _dir: tempfile::TempDir,
+        socket: PathBuf,
+        keep_running: Arc<AtomicBool>,
+        server: Option<JoinHandle<()>>,
+    }
+
+    impl LiveSocketGuard {
+        fn start() -> Self {
+            let dir = tempfile::Builder::new()
+                .prefix("pcsock")
+                .tempdir_in("/tmp")
+                .unwrap();
+            let socket = dir.path().join("s.sock");
+            let listener = UnixListener::bind(&socket).unwrap();
+            let keep_running = Arc::new(AtomicBool::new(true));
+            let server_flag = Arc::clone(&keep_running);
+            let server = std::thread::spawn(move || {
+                listener.set_nonblocking(true).unwrap();
+                while server_flag.load(Ordering::Relaxed) {
+                    if let Ok((mut stream, _)) = listener.accept() {
+                        let _ = stream.set_nonblocking(false);
+                        let mut request = [0u8; 1024];
+                        let _ = stream.read(&mut request);
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                    } else {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                }
+            });
+
+            Self {
+                _dir: dir,
+                socket,
+                keep_running,
+                server: Some(server),
+            }
+        }
+    }
+
+    impl Drop for LiveSocketGuard {
+        fn drop(&mut self) {
+            self.keep_running.store(false, Ordering::Relaxed);
+            if let Some(server) = self.server.take() {
+                let _ = server.join();
+            }
+        }
+    }
+
+    fn test_project_ctx(socket: PathBuf, process_compose_bin: PathBuf) -> AttachProjectCtx {
+        AttachProjectCtx {
+            env_project: PathBuf::from("/tmp/project"),
+            dot_flox_path: PathBuf::from("/tmp/dot-flox"),
+            flox_env_log_dir: PathBuf::from("/tmp/log"),
+            process_compose_bin,
+            flox_services_socket: socket,
+            services_to_start: vec!["one".to_string()],
+        }
+    }
+
+    #[test]
+    fn start_services_errors_and_cleans_up_when_state_json_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_dir = dir.path().join("activation-state");
+        let project = test_project_ctx(
+            dir.path().join("missing.sock"),
+            PathBuf::from("/usr/bin/false"),
+        );
+        let start_id = StartIdentifier::new("/nix/store/aaaa-env");
+
+        let err =
+            start_services_with_new_process_compose(&state_dir, &project, &start_id).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("activation state was removed before services could be started"),
+            "unexpected error: {err:#}"
+        );
+        assert!(
+            !state_dir.exists(),
+            "recreated activation_state_dir should be cleaned up when state.json is missing"
+        );
+    }
+
+    #[test]
+    fn ensure_old_manager_stopped_skips_shutdown_when_current() {
+        let guard = LiveSocketGuard::start();
+
+        ensure_old_manager_stopped(
+            Path::new("/usr/bin/false"),
+            &guard.socket,
+            true,
+            Duration::from_millis(200),
+        )
+        .unwrap();
+        assert!(manager_responds(&guard.socket));
+    }
+
+    #[test]
+    fn ensure_old_manager_stopped_times_out_when_old_manager_stays_up() {
+        let guard = LiveSocketGuard::start();
+
+        let err = ensure_old_manager_stopped(
+            Path::new("/usr/bin/false"),
+            &guard.socket,
+            false,
+            Duration::from_millis(100),
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("previous service manager did not stop"),
+            "unexpected error: {err:#}"
+        );
+    }
+
+    #[test]
+    fn ensure_old_manager_stopped_succeeds_after_old_manager_stops() {
+        let dir = tempfile::Builder::new()
+            .prefix("pcsock")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let socket = dir.path().join("s.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        // Answers twice: once for the initial `manager_responds` check and once
+        // for the first `wait_for_manager_to_stop` poll before stopping.
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let mut request = [0u8; 1024];
+                    let _ = stream.read(&mut request);
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                }
+            }
+        });
+
+        ensure_old_manager_stopped(
+            Path::new("/usr/bin/false"),
+            &socket,
+            false,
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        server.join().unwrap();
     }
 }

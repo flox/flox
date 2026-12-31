@@ -2096,6 +2096,65 @@ EOF
   "${TESTS_DIR}"/services/wait_for_service_status.sh one:Stopped two:Stopped
 }
 
+# bats test_tags=services
+@test "services: concurrent activations do not restart services" {
+  MANIFEST_CONTENTS="$(cat << "EOF"
+    version = 1
+
+    [hook]
+    on-activate = '''
+      echo > "$FLOX_ENV_PROJECT/hook_entered"
+      timeout 10 cat "$FLOX_ENV_PROJECT/hook_release"
+    '''
+
+    [services.one]
+    command = 'echo $(($(cat "$FLOX_ENV_PROJECT/start_counter.one" 2>/dev/null || echo 0) + 1)) > "$FLOX_ENV_PROJECT/start_counter.one" && sleep infinity'
+
+    [services.two]
+    command = 'echo $(($(cat "$FLOX_ENV_PROJECT/start_counter.two" 2>/dev/null || echo 0) + 1)) > "$FLOX_ENV_PROJECT/start_counter.two" && sleep infinity'
+EOF
+  )"
+
+  "$FLOX_BIN" init
+  echo "$MANIFEST_CONTENTS" | "$FLOX_BIN" edit -f -
+
+  mkfifo hook_entered hook_release started_1 started_2
+  TEARDOWN_FIFO="$PROJECT_DIR/finished_1"
+  mkfifo "$TEARDOWN_FIFO"
+
+  # Hold the first activation in hook.on-activate before any process-compose
+  # manager exists so the second activation also computes non-empty
+  # services_to_start and reaches the AlreadyStarting barrier before proceeding.
+  "$FLOX_BIN" activate -s -- bash -c "echo > started_1 && echo > \"$TEARDOWN_FIFO\"" 3>&- &
+  pid_act1=$!
+
+  timeout 10 cat hook_entered
+
+  "$FLOX_BIN" activate -s -- bash -c "echo > started_2" 2>act2.err 3>&- &
+  pid_act2=$!
+
+  wait_for_partial_file_content act2.err "Waiting for another activation to complete"
+  echo > hook_release
+
+  timeout 10 cat started_1
+  timeout 10 cat started_2
+  wait "$pid_act2"
+
+  "${TESTS_DIR}"/services/wait_for_service_status.sh one:Running two:Running
+  wait_for_file_content start_counter.one 1
+  wait_for_file_content start_counter.two 1
+
+  # Verify only a single service manager was started
+  shopt -s nullglob
+  local logs=("$PROJECT_DIR"/.flox/log/services.*.log)
+  shopt -u nullglob
+  assert_equal "${#logs[@]}" 1
+
+  timeout 10 cat "$TEARDOWN_FIFO"
+  unset TEARDOWN_FIFO
+  wait "$pid_act1"
+}
+
 # bats test_tags=services:auto-deactivate
 @test "services stop after auto-activated environment is deactivated" {
   # The only services test that drives the prompt hook: it needs `_flox_hook`
