@@ -407,18 +407,26 @@ impl GoVersion {
     /// but would be satisfied by a previous major release.
     /// See: https://github.com/flox/flox/pull/1227#discussion_r1548737251
     fn parse_content_version_string(content: &str) -> Result<Option<String>> {
-        content
+        let invalid_file = || anyhow!("Flox found an invalid Go module system file");
+
+        let mut tokens = content
             .lines()
-            .find(|line| line.trim_start().starts_with("go"))
-            .and_then(|line| line.split_whitespace().nth(1))
-            .and_then(|version| {
-                version
-                    .parse::<semver::VersionReq>()
-                    .map_err(|err| anyhow!(err))
-                    .map(|semver| Some(semver.to_string()))
-                    .into()
+            .find_map(|line| {
+                // Strip `//` comments before tokenizing so `go 1.22//comment`
+                // still parses and commented-out directives are ignored.
+                let code = line.split_once("//").map_or(line, |(before, _)| before);
+                let mut tokens = code.split_whitespace();
+                (tokens.next() == Some("go")).then_some(tokens)
             })
-            .unwrap_or(Err(anyhow!("Flox found an invalid Go module system file")))
+            .ok_or_else(invalid_file)?;
+
+        let version = tokens.next().ok_or_else(invalid_file)?;
+        if tokens.next().is_some() {
+            return Err(invalid_file());
+        }
+
+        let semver = version.parse::<semver::VersionReq>()?;
+        Ok(Some(semver.to_string()))
     }
 }
 
@@ -474,6 +482,146 @@ mod tests {
         let version = GoVersion::parse_content_version_string(content);
 
         assert!(version.is_err());
+    }
+
+    #[test]
+    fn go_version_string_parsing_ignores_go_prefixed_dependencies_before_directive() {
+        let content = indoc! {r#"
+            module example.com/app
+
+            require (
+                golang.org/x/sync v0.6.0
+                go.uber.org/zap v1.27.0
+                gopkg.in/yaml.v3 v3.0.1
+                google.golang.org/protobuf v1.33.0
+            )
+
+            require golang.org/x/text v0.14.0
+
+            replace golang.org/x/net => ./vendor/net
+
+            godebug default=go1.21
+
+            go 1.22
+        "#};
+
+        let version = GoVersion::parse_content_version_string(content).unwrap();
+
+        assert_eq!(version, Some("^1.22".to_string()));
+    }
+
+    #[test]
+    fn go_version_string_parsing_succeeds_without_deps_for_two_part_version() {
+        let content = indoc! {r#"
+            module example.com/minimal
+
+            go 1.22
+        "#};
+
+        let version = GoVersion::parse_content_version_string(content).unwrap();
+
+        assert_eq!(version, Some("^1.22".to_string()));
+    }
+
+    #[test]
+    fn go_version_string_parsing_handles_gowork_and_toolchain_before_directive() {
+        let content = indoc! {r#"
+            use (
+                ./golang-service
+                go-app
+            )
+
+            replace (
+                golang.org/x/net => ./net
+            )
+
+            toolchain go1.22.5
+
+            go 1.22.1
+        "#};
+
+        let version = GoVersion::parse_content_version_string(content).unwrap();
+
+        assert_eq!(version, Some("^1.22.1".to_string()));
+    }
+
+    #[test]
+    fn go_version_string_parsing_handles_comments_and_whitespace() {
+        let cases = [
+            (
+                "inline comment with space",
+                "go 1.22 // minimum version\n",
+                "^1.22",
+            ),
+            (
+                "inline comment without space",
+                "go 1.22//minimum version\n",
+                "^1.22",
+            ),
+            (
+                "tab-indented require block before go directive",
+                "module example.com/app\n\nrequire (\n\tgolang.org/x/sync v0.6.0\n\tgo.uber.org/zap v1.27.0\n)\n\ngo 1.22\n",
+                "^1.22",
+            ),
+            (
+                "leading comments, tabs, spaces, and CRLF",
+                "// go 1.20\r\n\t//go 1.21\r\n\t  go\t \t1.22.3 \t \r\n",
+                "^1.22.3",
+            ),
+        ];
+
+        for (case_name, content, expected) in cases {
+            let version = GoVersion::parse_content_version_string(content)
+                .unwrap_or_else(|err| panic!("case '{case_name}' failed: {err}"));
+            assert_eq!(version, Some(expected.to_string()), "case: {case_name}");
+        }
+    }
+
+    #[test]
+    fn go_version_string_parsing_fails_when_go_directive_missing_or_malformed() {
+        let cases = [
+            (
+                "missing go directive with dependencies",
+                indoc! {r#"
+                    module example.com/app
+
+                    require (
+                        golang.org/x/sync v0.6.0
+                        go.uber.org/zap v1.27.0
+                    )
+                "#},
+            ),
+            (
+                "toolchain without go directive",
+                indoc! {r#"
+                    module example.com/app
+
+                    toolchain go1.22.5
+                "#},
+            ),
+            ("commented-out go directive only", "// go 1.22\n"),
+            (
+                "go directive without version",
+                "module example.com/app\n\ngo\n",
+            ),
+            (
+                "go directive with inline comment instead of version",
+                "go // 1.22\n",
+            ),
+            (
+                "go directive with trailing non-comment token",
+                "go 1.22 extra\n",
+            ),
+            ("empty file", ""),
+        ];
+
+        for (case_name, content) in cases {
+            let version = GoVersion::parse_content_version_string(content);
+            assert!(
+                version.is_err(),
+                "expected error for case '{case_name}', got {version:?}"
+            );
+        }
     }
 
     ///////////////////////////////////////////////////////////////////////////
