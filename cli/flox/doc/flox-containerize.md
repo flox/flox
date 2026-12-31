@@ -43,6 +43,29 @@ Running the container non-interactively with `docker run <container id>`
 allows you to run a command within the container without launching a subshell,
 similar to `flox activate --`.
 
+## Overriding the entrypoint
+
+Some environments, such as CI runners, replace the entrypoint of the image,
+which skips activation.
+The image provides an `/activate` script to activate the environment
+in that case.
+
+To activate the environment in the current Bash shell
+(`/bin/sh` in the image is Bash), run:
+
+```bash
+eval "$(/activate)"
+```
+
+To run a command in the activated environment, pass it as arguments:
+
+```bash
+/activate <command> [<arguments>...]
+```
+
+Running `/activate` without arguments from a terminal launches a subshell,
+like the entrypoint does.
+
 ## GPU access
 
 Container activation honors `[options] cuda-detection` in the environment
