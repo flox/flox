@@ -829,6 +829,21 @@ impl GitCommandProvider {
                 debug!("Access denied: {err}");
                 return Err(GitRemoteCommandError::AccessDenied);
             },
+            // Only a failure establishing the initial connection rules out
+            // submission. A disconnect during RPC can mean a lost reply.
+            Err(GitCommandError::BadExit(_, stdout, stderr))
+                if stdout.is_empty()
+                    && stderr
+                        .strip_prefix("fatal: unable to access '")
+                        .and_then(|msg| msg.split_once("': "))
+                        .is_some_and(|(_, cause)| {
+                            cause.starts_with("Could not resolve host:")
+                                || cause.starts_with("Could not resolve proxy:")
+                                || cause.starts_with("Failed to connect to ")
+                        }) =>
+            {
+                return Err(GitRemoteCommandError::Unreachable);
+            },
             Err(ref err @ GitCommandError::BadExit(_, ref stdout, _))
                 if PushFlag::from_stdout(stdout) == Ok(PushFlag::Rejected) =>
             {
@@ -959,6 +974,8 @@ pub enum GitRemoteCommandError {
     AccessDenied,
     #[error("{}", .0.as_deref().unwrap_or("the server refused the change"))]
     Rejected(Option<String>),
+    #[error("could not connect to the remote repository")]
+    Unreachable,
     #[error("branches diverged")]
     Diverged,
     #[error("ref not found")]

@@ -676,6 +676,10 @@ if [[ " $* " == *" push --porcelain dynamicorigin "* ]]; then
     edit)
       printf 'version = 1\n# newer draft\n' | "$FLOX_BIN" edit -d "$PROJECT_DIR" -f - >&2 || exit 1
       ;;
+    unreachable)
+      echo "fatal: unable to access 'https://example.invalid/': Could not resolve host: example.invalid" >&2
+      exit 128
+      ;;
     lose-reply)
       if [[ "$DROP_BEFORE" != 1 ]]; then
         "$REAL_SYNC_GIT" "$@" >/dev/null 2>&1
@@ -726,6 +730,19 @@ lose_push_reply() {
   refute_output --partial "Could not confirm"
   assert_equal "$(cat "$PUSH_LOG")" push
   git -C "$FLOXHUB_FLOXMETA_DIR" show test:2/env/manifest.toml | grep '# submitted'
+}
+
+@test "a connection failure before submission keeps the draft for a later push" {
+  make_empty_remote_env
+  printf 'version = 1\n# draft\n' | "$FLOX_BIN" edit -r owner/test -f -
+  intercept_push unreachable
+  run "$FLOX_BIN" push -r owner/test
+  assert_failure
+  assert_output --partial "Could not connect to FloxHub."
+  refute_output --partial "Could not confirm"
+  unset GIT_PKG
+  "$FLOX_BIN" push -r owner/test
+  git -C "$FLOXHUB_FLOXMETA_DIR" show test:2/env/manifest.toml | grep '# draft'
 }
 
 @test "a lost push response is confirmed without resubmitting" {

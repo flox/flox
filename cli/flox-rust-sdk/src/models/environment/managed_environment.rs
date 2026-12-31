@@ -134,6 +134,8 @@ pub enum ManagedEnvironmentError {
         "FloxHub accepted the push, but the local environment could not be updated.\nPull the latest changes before making another edit."
     )]
     PushSyncFailed(#[source] Box<EnvironmentError>),
+    #[error("Could not connect to FloxHub.\nCheck your network connection and retry the push.")]
+    PushUnreachable,
     #[error(
         "Could not confirm whether FloxHub accepted the push.\nCheck the environment on FloxHub for your changes before retrying."
     )]
@@ -1560,6 +1562,9 @@ impl ManagedEnvironment {
             },
             Err(err @ (GitRemoteCommandError::Rejected(_) | GitRemoteCommandError::Diverged)) => {
                 return Err(ManagedEnvironmentError::Push(err).into());
+            },
+            Err(GitRemoteCommandError::Unreachable) => {
+                return Err(ManagedEnvironmentError::PushUnreachable.into());
             },
             // A missing status can mean that only the reply was lost.
             Err(err) => {
