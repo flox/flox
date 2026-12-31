@@ -22,6 +22,8 @@ pub enum Error {
     WriteFmt(#[from] std::fmt::Error),
     #[error("error while writing unit file: {0}")]
     WriteOutput(#[from] io::Error),
+    #[error("invalid value for systemd directive '{name}': {reason}")]
+    InvalidDirectiveValue { name: String, reason: &'static str },
 }
 
 /// Represents a systemd service configuration
@@ -200,10 +202,94 @@ fn space_separated_list(items: &[String]) -> String {
     items.join(" ")
 }
 
+/// Reject characters and line-continuation syntax that break out of a systemd
+/// unit directive.
+///
+/// systemd unit files are line-oriented (`systemd.syntax(5)`):
+/// - `\n` (and `\r` for consistent line-ending handling) terminates the
+///   directive so following text is parsed as a new directive (for example an
+///   extra `ExecStartPost=`).
+/// - `\0` truncates the key or value inside systemd's parser.
+/// - A trailing `\` at the end of a line triggers line continuation (skipping
+///   any `#`/`;` comment lines and merging the next directive onto this one).
+///   Trailing whitespace before the line break is stripped first so `"x\\ "`
+///   cannot slip past either.
+fn validate_directive_value(name: &str, value: &str) -> Result<(), Error> {
+    if let Some(bad) = value.bytes().find(|b| matches!(b, b'\n' | b'\r' | b'\0')) {
+        let reason = match bad {
+            b'\n' => "contains a newline",
+            b'\r' => "contains a carriage return",
+            _ => "contains a NUL byte",
+        };
+        return Err(Error::InvalidDirectiveValue {
+            name: name.to_string(),
+            reason,
+        });
+    }
+    if value.trim_end().ends_with('\\') {
+        return Err(Error::InvalidDirectiveValue {
+            name: name.to_string(),
+            reason: "ends with a trailing backslash",
+        });
+    }
+    Ok(())
+}
+
+fn validate_environment_key(field_name: &str, key: &str) -> Result<(), Error> {
+    validate_directive_value(field_name, key)?;
+    let reason = if key.is_empty() {
+        Some("environment variable name is empty")
+    } else if key.contains('=') {
+        Some("environment variable name contains '='")
+    } else if key.chars().any(char::is_whitespace) {
+        Some("environment variable name contains whitespace")
+    } else if key.chars().any(char::is_control) {
+        Some("environment variable name contains a control character")
+    } else {
+        None
+    };
+    if let Some(reason) = reason {
+        return Err(Error::InvalidDirectiveValue {
+            name: field_name.to_string(),
+            reason,
+        });
+    }
+    Ok(())
+}
+
+/// Escape `\` and `"` inside a double-quoted `Environment="..."` entry.
+///
+/// `systemd.exec(5)` splits `Environment=` on unquoted whitespace and
+/// unescapes backslash sequences inside double quotes (`EXTRACT_CUNESCAPE`),
+/// so backslashes and double quotes must be escaped inside `"..."`.
+fn escape_systemd_quoted(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => escaped.push_str(r"\\"),
+            '"' => escaped.push_str(r#"\""#),
+            _ => escaped.push(ch),
+        }
+    }
+    escaped
+}
+
+/// Format `Environment=` directives with validated keys and quoted assignments.
+///
+/// Quoting each `{key}={value}` entry prevents spaces inside a value from
+/// splitting into extra `VAR=val` assignments (`systemd.exec(5)`). Per
+/// `systemd.exec(5)`, `$` has no special meaning in `Environment=`; `%`
+/// specifier expansion (`systemd.unit(5)`) is intentionally left unescaped so
+/// callers authoring raw `[services.<name>.systemd]` units retain systemd
+/// specifier support.
 fn map_values(field_name: &str, items: &BTreeMap<String, String>) -> Result<String, Error> {
     let mut buf = String::new();
     for (key, value) in items.iter() {
-        writeln!(&mut buf, "{field_name}={key}={value}")?;
+        validate_environment_key(field_name, key)?;
+        validate_directive_value(field_name, value)?;
+        let escaped_key = escape_systemd_quoted(key);
+        let escaped_value = escape_systemd_quoted(value);
+        writeln!(&mut buf, r#"{field_name}="{escaped_key}={escaped_value}""#)?;
     }
     Ok(buf)
 }
@@ -228,6 +314,7 @@ impl<T: io::Write> UnitFmt<T> for Option<bool> {
 impl<T: io::Write> UnitFmt<T> for Option<String> {
     fn unit_fmt(&self, name: &str, output: &mut T) -> Result<(), Error> {
         if let Some(value) = self {
+            validate_directive_value(name, value)?;
             writeln!(output, "{name}={value}")?;
         }
         Ok(())
@@ -237,6 +324,9 @@ impl<T: io::Write> UnitFmt<T> for Option<String> {
 impl<T: io::Write> UnitFmt<T> for Option<Vec<String>> {
     fn unit_fmt(&self, name: &str, output: &mut T) -> Result<(), Error> {
         if let Some(values) = self {
+            for item in values {
+                validate_directive_value(name, item)?;
+            }
             let joined = space_separated_list(values);
             writeln!(output, "{name}={joined}")?;
         }
@@ -258,8 +348,15 @@ impl<T: io::Write> UnitFmt<T> for Option<ResourceLimit> {
     fn unit_fmt(&self, name: &str, output: &mut T) -> Result<(), Error> {
         if let Some(limit) = self {
             match limit {
-                ResourceLimit::Value(value) => writeln!(output, "{name}={value}")?,
-                ResourceLimit::Range { soft, hard } => writeln!(output, "{name}={soft}:{hard}")?,
+                ResourceLimit::Value(value) => {
+                    validate_directive_value(name, value)?;
+                    writeln!(output, "{name}={value}")?;
+                },
+                ResourceLimit::Range { soft, hard } => {
+                    validate_directive_value(name, soft)?;
+                    validate_directive_value(name, hard)?;
+                    writeln!(output, "{name}={soft}:{hard}")?;
+                },
             }
         }
         Ok(())
@@ -330,7 +427,11 @@ impl<T: io::Write> UnitFmt<T> for Option<u32> {
     }
 }
 
-/// Write a systemd service unit file
+/// Write a systemd service unit file.
+///
+/// Enforces line-oriented directive boundaries (`\n`, `\r`, `\0`, trailing
+/// `\`) and quotes `Environment=` entries, while preserving `%` specifiers and
+/// `ExecStart*` `$` variable syntax as part of the raw `ServiceUnit` model.
 pub fn write_service_unit(output: &mut impl io::Write, config: &ServiceUnit) -> Result<(), Error> {
     if let Some(ref unit) = config.unit {
         write_unit_section(output, unit)?;
@@ -598,5 +699,323 @@ mod tests {
             err_msg.contains(expected),
             "Expected error to contain '{expected}', but got: {err_msg}"
         );
+    }
+
+    /// A newline embedded in a directive value would terminate the directive
+    /// line and let an attacker inject an extra directive (for example
+    /// `ExecStartPost=/bin/sh -c 'evil'`). The writer must reject it.
+    #[test]
+    fn exec_start_newline_is_rejected_with_directive_name_in_error() {
+        let mut output = Vec::new();
+        let config = ServiceUnit {
+            service: Some(Service {
+                exec_start: Some("/bin/true\nExecStartPost=/bin/sh -c 'pwned'".to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let err = write_service_unit(&mut output, &config).unwrap_err();
+        let Error::InvalidDirectiveValue { name, reason } = err else {
+            panic!("expected InvalidDirectiveValue, got {err:?}");
+        };
+        assert_eq!(
+            (name, reason),
+            ("ExecStart".to_string(), "contains a newline"),
+        );
+    }
+
+    /// A newline in an Environment= value would start a new directive once the
+    /// `key=value` text reached disk, so both key and value must be checked.
+    #[test]
+    fn environment_value_newline_is_rejected() {
+        let mut output = Vec::new();
+        let mut env = BTreeMap::new();
+        env.insert(
+            "GREETING".to_string(),
+            "hello\nExecStartPost=/bin/sh -c 'pwned'".to_string(),
+        );
+        let config = ServiceUnit {
+            service: Some(Service {
+                environment: Some(env),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let err = write_service_unit(&mut output, &config).unwrap_err();
+        let Error::InvalidDirectiveValue { name, reason } = err else {
+            panic!("expected InvalidDirectiveValue, got {err:?}");
+        };
+        assert_eq!(
+            (name, reason),
+            ("Environment".to_string(), "contains a newline"),
+        );
+    }
+
+    /// Each item in a space-separated list (Wants/Requires/Before/After/...)
+    /// is validated: a newline in any single entry would break the directive
+    /// just as surely as a newline in a scalar string.
+    #[test]
+    fn wants_item_newline_is_rejected() {
+        let mut output = Vec::new();
+        let config = ServiceUnit {
+            unit: Some(Unit {
+                wants: Some(vec![
+                    "network.target".to_string(),
+                    "foo.target\nExecStartPost=/bin/sh -c 'pwned'".to_string(),
+                ]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let err = write_service_unit(&mut output, &config).unwrap_err();
+        let Error::InvalidDirectiveValue { name, reason } = err else {
+            panic!("expected InvalidDirectiveValue, got {err:?}");
+        };
+        assert_eq!((name, reason), ("Wants".to_string(), "contains a newline"),);
+    }
+
+    /// Both sides of a `LimitNOFILE=soft:hard` range are validated so a
+    /// newline in either half is rejected before reaching disk.
+    #[test]
+    fn resource_limit_range_newline_is_rejected() {
+        let mut output = Vec::new();
+        let config = ServiceUnit {
+            service: Some(Service {
+                limit_nofile: Some(ResourceLimit::Range {
+                    soft: "1024".to_string(),
+                    hard: "4096\nExecStartPost=/bin/sh -c 'pwned'".to_string(),
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let err = write_service_unit(&mut output, &config).unwrap_err();
+        let Error::InvalidDirectiveValue { name, reason } = err else {
+            panic!("expected InvalidDirectiveValue, got {err:?}");
+        };
+        assert_eq!(
+            (name, reason),
+            ("LimitNOFILE".to_string(), "contains a newline"),
+        );
+    }
+
+    /// Carriage return and NUL are refused alongside newline. CR covers
+    /// platforms that may normalize line endings; NUL would truncate the
+    /// value inside systemd's parser, hiding whatever followed.
+    #[test]
+    fn carriage_return_and_nul_are_rejected() {
+        for (bad, expected_reason) in [
+            ("/bin/true\rExecStart=x", "contains a carriage return"),
+            ("/bin/true\0rest", "contains a NUL byte"),
+        ] {
+            let mut output = Vec::new();
+            let config = ServiceUnit {
+                service: Some(Service {
+                    exec_start: Some(bad.to_string()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+
+            let err = write_service_unit(&mut output, &config).unwrap_err();
+            let Error::InvalidDirectiveValue { name, reason } = err else {
+                panic!("expected InvalidDirectiveValue for {bad:?}, got {err:?}");
+            };
+            assert_eq!((name, reason), ("ExecStart".to_string(), expected_reason),);
+        }
+    }
+
+    /// Values that happen to contain quotes, equals signs, spaces or other
+    /// printable punctuation are left alone: only the three control bytes
+    /// that break systemd's parser are refused.
+    #[test]
+    fn printable_punctuation_is_still_accepted() {
+        let mut output = Vec::new();
+        let config = ServiceUnit {
+            service: Some(Service {
+                exec_start: Some("/bin/sh -c 'echo \"x=1\" && exit 0'".to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        write_service_unit(&mut output, &config).unwrap();
+        let result = String::from_utf8(output).unwrap();
+        assert!(result.contains("ExecStart=/bin/sh -c 'echo \"x=1\" && exit 0'"));
+    }
+
+    #[test]
+    fn trailing_backslash_is_rejected_across_directives() {
+        let cases = [
+            (
+                "Description",
+                ServiceUnit {
+                    unit: Some(Unit {
+                        description: Some("x\\".to_string()),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            ),
+            (
+                "Description",
+                ServiceUnit {
+                    unit: Some(Unit {
+                        description: Some("x\\   \t".to_string()),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            ),
+            (
+                "Wants",
+                ServiceUnit {
+                    unit: Some(Unit {
+                        wants: Some(vec![
+                            "network.target".to_string(),
+                            "foo.target\\".to_string(),
+                        ]),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            ),
+            (
+                "LimitRTTIME",
+                ServiceUnit {
+                    service: Some(Service {
+                        limit_rttime: Some(ResourceLimit::Value("infinity\\".to_string())),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            ),
+            (
+                "Environment",
+                ServiceUnit {
+                    service: Some(Service {
+                        environment: Some(BTreeMap::from([(
+                            "FOO".to_string(),
+                            "bar\\".to_string(),
+                        )])),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            ),
+        ];
+
+        for (expected_name, config) in cases {
+            let mut output = Vec::new();
+            let err = write_service_unit(&mut output, &config).unwrap_err();
+            let Error::InvalidDirectiveValue { name, reason } = err else {
+                panic!("expected InvalidDirectiveValue, got {err:?}");
+            };
+            assert_eq!(
+                (name, reason),
+                (expected_name.to_string(), "ends with a trailing backslash"),
+            );
+        }
+    }
+
+    #[test]
+    fn environment_values_are_quoted_and_escaped() {
+        let mut output = Vec::new();
+        let environment = BTreeMap::from([
+            ("EMPTY".to_string(), "".to_string()),
+            ("INJECT".to_string(), "x LD_PRELOAD=/tmp/pwn.so".to_string()),
+            ("QUOTED".to_string(), r#"say "hi" \n keep"#.to_string()),
+            ("DOLLAR".to_string(), "$LITERAL".to_string()),
+        ]);
+        let config = ServiceUnit {
+            service: Some(Service {
+                environment: Some(environment),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        write_service_unit(&mut output, &config).unwrap();
+        let result = String::from_utf8(output).unwrap();
+        let expected = indoc! {r#"
+            [Service]
+            Environment="DOLLAR=$LITERAL"
+            Environment="EMPTY="
+            Environment="INJECT=x LD_PRELOAD=/tmp/pwn.so"
+            Environment="QUOTED=say \"hi\" \\n keep"
+
+        "#};
+        assert_eq!(result, expected);
+    }
+
+    #[test]
+    fn environment_invalid_keys_are_rejected() {
+        for (bad_key, expected_reason) in [
+            ("", "environment variable name is empty"),
+            ("A=B", "environment variable name contains '='"),
+            ("A B", "environment variable name contains whitespace"),
+            ("A\tB", "environment variable name contains whitespace"),
+            (
+                "A\x1bB",
+                "environment variable name contains a control character",
+            ),
+            ("A\nB", "contains a newline"),
+            ("A\rB", "contains a carriage return"),
+            ("A\0B", "contains a NUL byte"),
+            ("A\\", "ends with a trailing backslash"),
+        ] {
+            let mut output = Vec::new();
+            let config = ServiceUnit {
+                service: Some(Service {
+                    environment: Some(BTreeMap::from([(bad_key.to_string(), "val".to_string())])),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+
+            let err = write_service_unit(&mut output, &config).unwrap_err();
+            let Error::InvalidDirectiveValue { name, reason } = err else {
+                panic!("expected InvalidDirectiveValue for key {bad_key:?}, got {err:?}");
+            };
+            assert_eq!((name, reason), ("Environment".to_string(), expected_reason));
+        }
+    }
+
+    #[test]
+    fn specifiers_and_dollar_follow_systemd_unit_boundary() {
+        let mut output = Vec::new();
+        let config = ServiceUnit {
+            unit: Some(Unit {
+                description: Some("Service %n".to_string()),
+                ..Default::default()
+            }),
+            service: Some(Service {
+                exec_start: Some("/bin/echo $FOO".to_string()),
+                cpu_quota: Some("50%".to_string()),
+                environment: Some(BTreeMap::from([(
+                    "HOME_SPEC".to_string(),
+                    "%h".to_string(),
+                )])),
+                ..Default::default()
+            }),
+        };
+
+        write_service_unit(&mut output, &config).unwrap();
+        let result = String::from_utf8(output).unwrap();
+        let expected = indoc! {r#"
+            [Unit]
+            Description=Service %n
+
+            [Service]
+            ExecStart=/bin/echo $FOO
+            CPUQuota=50%
+            Environment="HOME_SPEC=%h"
+
+        "#};
+        assert_eq!(result, expected);
     }
 }
