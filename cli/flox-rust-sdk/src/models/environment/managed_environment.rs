@@ -3192,7 +3192,8 @@ mod compare_remote_tests {
     }
 
     /// `flox activate -r` reads the current generation from the cached FloxMeta,
-    /// which a pull (or the async fetch of an earlier activation) refreshes.
+    /// which only a pull refreshes. The async fetch of an earlier activation
+    /// moves just the sync branch, which activation does not read.
     /// Generations recorded with `switch: false` do not become current
     /// until a switch is recorded.
     #[test]

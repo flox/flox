@@ -646,6 +646,7 @@ mod tests {
     use std::os::unix::fs::symlink;
     use std::str::FromStr;
 
+    use flox_manifest::MANIFEST_FILENAME;
     use flox_manifest::interfaces::{AsWritableManifest, WriteManifest};
     use flox_manifest::test_helpers::with_latest_schema;
     use flox_test_utils::GENERATED_DATA;
@@ -654,8 +655,14 @@ mod tests {
     use super::test_helpers::mock_remote_environment;
     use super::*;
     use crate::flox::test_helpers::flox_instance_with_optional_floxhub;
+    use crate::models::environment::ENV_DIR_NAME;
+    use crate::models::environment::floxmeta_branch::BranchOrd;
     use crate::models::environment::generations::HistoryKind;
-    use crate::models::environment::managed_environment::test_helpers::mock_managed_environment_from_env_files;
+    use crate::models::environment::managed_environment::test_helpers::{
+        mock_managed_environment_from_env_files,
+        mock_managed_environment_in,
+    };
+    use crate::models::environment::managed_environment::{PullResult, PushResult};
     use crate::providers::lock_manifest::RecoverableMergeError;
 
     #[test]
@@ -730,6 +737,118 @@ mod tests {
         else {
             panic!("expected CannotIncludeInRemote error, got: {err:?}");
         };
+    }
+
+    /// `flox activate -r` keeps using the cached generation after FloxHub
+    /// switches to another one, until a pull refreshes the cache. Neither
+    /// re-opening the environment nor the background fetch of an earlier
+    /// activation (which only moves the sync branch) is enough.
+    #[test]
+    fn activation_picks_up_a_generation_switch_only_after_pull() {
+        let owner: EnvironmentOwner = "owner".parse().unwrap();
+        let (flox, _temp_dir_handle) = flox_instance_with_optional_floxhub(Some(&owner));
+
+        // Another machine owns the environment upstream: generation 10 is
+        // live, then 11 to 13 are created with `switch: false`.
+        let project = flox.temp_dir.join("other-machine-project");
+        fs::create_dir_all(&project).unwrap();
+        let mut upstream =
+            mock_managed_environment_in(&flox, "version = 1", owner, &project, Some("name"));
+        for n in 2..=13 {
+            upstream
+                .edit(&flox, format!("version = 1\n\n# generation {n}"))
+                .unwrap();
+        }
+        let mut metadata =
+            serde_json::to_value(upstream.generations().metadata().unwrap()).unwrap();
+        for entry in metadata["history"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .skip(10)
+        {
+            entry["previous_generation"] = "10".into();
+            entry["switch"] = false.into();
+        }
+        upstream
+            .generations()
+            .writable(&flox.temp_dir, "author", "host", &[])
+            .unwrap()
+            .commit_metadata_for_test(
+                serde_json::from_value(metadata).unwrap(),
+                "record deferred generations",
+            )
+            .unwrap();
+        upstream
+            .reset_local_env_to_current_generation(&flox)
+            .unwrap();
+        assert_eq!(upstream.push(&flox, false).unwrap(), PushResult::Updated);
+
+        // What `flox activate -r` sees when it opens the cached checkout.
+        let checkout = flox.temp_dir.join("remote-checkout");
+        let pointer = upstream.pointer().clone();
+        let open = || {
+            let environment =
+                RemoteEnvironment::new_in(&flox, &checkout, pointer.clone(), None).unwrap();
+            // Activation copies the generation into `.flox/env` on first use
+            // and reads that copy from then on.
+            environment.manifest_without_migrating(&flox).unwrap();
+            let manifest = fs::read_to_string(
+                checkout
+                    .join(DOT_FLOX)
+                    .join(ENV_DIR_NAME)
+                    .join(MANIFEST_FILENAME),
+            )
+            .unwrap();
+            (environment, manifest)
+        };
+        let generation_10 = "version = 1\n\n# generation 10";
+        let generation_13 = "version = 1\n\n# generation 13";
+
+        // Warm the cache with the deferred creations pulled.
+        let (mut environment, _) = open();
+        environment.pull(&flox, false).unwrap();
+        let (environment, manifest) = open();
+        assert_eq!(
+            environment.generations_metadata().unwrap().current_gen(),
+            Some(GenerationId::from(10))
+        );
+        assert_eq!(manifest, generation_10);
+
+        // FloxHub switches from 10 to 13.
+        upstream
+            .switch_generation(&flox, GenerationId::from(13))
+            .unwrap();
+        assert_eq!(upstream.push(&flox, false).unwrap(), PushResult::Updated);
+
+        // Re-opening without a pull still resolves 10.
+        let (environment, manifest) = open();
+        assert_eq!(
+            environment.generations_metadata().unwrap().current_gen(),
+            Some(GenerationId::from(10))
+        );
+        assert_eq!(manifest, generation_10);
+
+        // The background fetch learns that the cache is behind but does not
+        // change what activation resolves.
+        environment.fetch_remote_state(&flox).unwrap();
+        let (environment, manifest) = open();
+        assert_eq!(environment.compare_remote().unwrap(), BranchOrd::Behind);
+        assert_eq!(
+            environment.generations_metadata().unwrap().current_gen(),
+            Some(GenerationId::from(10))
+        );
+        assert_eq!(manifest, generation_10);
+
+        // A pull moves the cache to 13.
+        let (mut environment, _) = open();
+        assert_eq!(environment.pull(&flox, false).unwrap(), PullResult::Updated);
+        let (environment, manifest) = open();
+        assert_eq!(
+            environment.generations_metadata().unwrap().current_gen(),
+            Some(GenerationId::from(13))
+        );
+        assert_eq!(manifest, generation_13);
     }
 
     #[test]

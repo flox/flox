@@ -40,6 +40,15 @@ Activating an environment from its cached lockfile does not require a FloxHub
 account. Activating a private remote environment (`-r`) requires login; see
 [`flox-auth(1)`](./flox-auth.md).
 
+Activating a remote environment (`-r`) uses the copy cached on your machine.
+Changes made on FloxHub, including switching the environment to another
+generation, are picked up after you run
+[`flox pull -r <owner>/<name>`](./flox-pull.md).
+Until then, `flox activate -r` keeps using the cached copy.
+When an interactive activation finds that the cached copy is behind FloxHub,
+it prints a notice that suggests running `flox pull`.
+The notice appears once a background check has seen the change.
+
 `flox activate` may run in one of four modes:
 
 * interactive: `flox activate` when invoked from an interactive shell\
