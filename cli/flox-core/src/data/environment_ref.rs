@@ -11,6 +11,10 @@ use thiserror::Error;
 pub static DEFAULT_NAME: &str = "default";
 pub static DEFAULT_OWNER: &str = "local";
 
+fn is_valid_ref_component(s: &str) -> bool {
+    !s.is_empty() && !s.chars().any(|c| c.is_whitespace() || c == '/')
+}
+
 #[derive(
     Debug,
     Clone,
@@ -32,8 +36,8 @@ impl FromStr for EnvironmentOwner {
     type Err = RemoteEnvironmentRefError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        if [' ', '/'].iter().any(|c| s.contains(*c)) {
-            Err(RemoteEnvironmentRefError::InvalidOwner(s.to_string()))?
+        if !is_valid_ref_component(s) {
+            return Err(RemoteEnvironmentRefError::InvalidOwner(s.to_string()));
         }
 
         Ok(EnvironmentOwner(s.to_string()))
@@ -48,7 +52,9 @@ impl proptest::arbitrary::Arbitrary for EnvironmentName {
     fn arbitrary_with(_: Self::Parameters) -> Self::Strategy {
         use proptest::prelude::Strategy;
 
-        "[^ /]".prop_map(|s| EnvironmentName(s.to_string())).boxed()
+        r"[^\s/]"
+            .prop_map(|s| EnvironmentName(s.to_string()))
+            .boxed()
     }
 }
 
@@ -72,8 +78,8 @@ impl FromStr for EnvironmentName {
     type Err = RemoteEnvironmentRefError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        if [' ', '/'].iter().any(|c| s.contains(*c)) {
-            Err(RemoteEnvironmentRefError::InvalidName(s.to_string()))?
+        if !is_valid_ref_component(s) {
+            return Err(RemoteEnvironmentRefError::InvalidName(s.to_string()));
         }
 
         Ok(EnvironmentName(s.to_string()))
@@ -88,7 +94,7 @@ impl proptest::arbitrary::Arbitrary for EnvironmentOwner {
     fn arbitrary_with(_: Self::Parameters) -> Self::Strategy {
         use proptest::prelude::Strategy;
 
-        "[^ /]"
+        r"[^\s/]"
             .prop_map(|s| EnvironmentOwner(s.to_string()))
             .boxed()
     }
@@ -119,7 +125,7 @@ impl FromStr for RemoteEnvironmentRef {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let (owner, name) = s
             .split_once('/')
-            .ok_or(RemoteEnvironmentRefError::InvalidOwner(s.to_string()))?;
+            .ok_or(RemoteEnvironmentRefError::InvalidRef(s.to_string()))?;
         Ok(Self {
             owner: EnvironmentOwner::from_str(owner)?,
             name: EnvironmentName::from_str(name)?,
@@ -140,17 +146,22 @@ impl JsonSchema for RemoteEnvironmentRef {
     }
 }
 
-#[derive(Error, Debug)]
+#[derive(Error, Debug, Clone, PartialEq, Eq)]
 pub enum RemoteEnvironmentRefError {
     #[error(
-        "Name '{0}' is invalid.\nEnvironment names may only contain alphanumeric characters, '.', '_', and '-'."
+        "Name '{0}' is invalid.\nEnvironment names must not be empty or contain whitespace or '/'."
     )]
     InvalidName(String),
 
     #[error(
-        "Owner '{0}' is invalid.\nEnvironment owners may only contain alphanumeric characters, '.', '_', and '-'."
+        "Owner '{0}' is invalid.\nEnvironment owners must not be empty or contain whitespace or '/'."
     )]
     InvalidOwner(String),
+
+    #[error(
+        "Environment reference '{0}' is invalid.\nEnvironment references must have the format '<owner>/<name>'."
+    )]
+    InvalidRef(String),
 }
 
 impl RemoteEnvironmentRef {
@@ -199,5 +210,84 @@ impl ActivateEnvironmentRef {
                 format!("-r {}", escape(remote.to_string().into()))
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_env_ref_from_str_classifies_missing_slash_owner_and_name_errors() {
+        assert_eq!(
+            RemoteEnvironmentRef::from_str("myenv"),
+            Err(RemoteEnvironmentRefError::InvalidRef("myenv".to_string()))
+        );
+        assert_eq!(
+            RemoteEnvironmentRef::from_str(""),
+            Err(RemoteEnvironmentRefError::InvalidRef("".to_string()))
+        );
+        assert_eq!(
+            RemoteEnvironmentRef::from_str("/"),
+            Err(RemoteEnvironmentRefError::InvalidOwner("".to_string()))
+        );
+        assert_eq!(
+            RemoteEnvironmentRef::from_str("/env"),
+            Err(RemoteEnvironmentRefError::InvalidOwner("".to_string()))
+        );
+        assert_eq!(
+            RemoteEnvironmentRef::from_str("alice/"),
+            Err(RemoteEnvironmentRefError::InvalidName("".to_string()))
+        );
+        assert_eq!(
+            RemoteEnvironmentRef::from_str("alice /env"),
+            Err(RemoteEnvironmentRefError::InvalidOwner(
+                "alice ".to_string()
+            ))
+        );
+        assert_eq!(
+            RemoteEnvironmentRef::from_str("alice\n/env"),
+            Err(RemoteEnvironmentRefError::InvalidOwner(
+                "alice\n".to_string()
+            ))
+        );
+        assert_eq!(
+            RemoteEnvironmentRef::from_str("alice/my env"),
+            Err(RemoteEnvironmentRefError::InvalidName("my env".to_string()))
+        );
+        assert_eq!(
+            RemoteEnvironmentRef::from_str("alice/\t"),
+            Err(RemoteEnvironmentRefError::InvalidName("\t".to_string()))
+        );
+        assert_eq!(
+            RemoteEnvironmentRef::from_str("alice/a/b"),
+            Err(RemoteEnvironmentRefError::InvalidName("a/b".to_string()))
+        );
+    }
+
+    #[test]
+    fn env_owner_and_name_from_str_reject_empty_and_whitespace() {
+        for invalid in ["", " ", "\t", "\n", "a b", "a/b"] {
+            assert_eq!(
+                EnvironmentOwner::from_str(invalid),
+                Err(RemoteEnvironmentRefError::InvalidOwner(invalid.to_string()))
+            );
+            assert_eq!(
+                EnvironmentName::from_str(invalid),
+                Err(RemoteEnvironmentRefError::InvalidName(invalid.to_string()))
+            );
+        }
+    }
+
+    #[test]
+    fn remote_env_ref_from_str_accepts_non_alphanumeric_without_whitespace_or_slash() {
+        let parsed = RemoteEnvironmentRef::from_str("alice+1/my.env_2-*").unwrap();
+        assert_eq!(
+            parsed,
+            RemoteEnvironmentRef::from_parts(
+                EnvironmentOwner::from_str("alice+1").unwrap(),
+                EnvironmentName::from_str("my.env_2-*").unwrap(),
+            )
+        );
     }
 }
